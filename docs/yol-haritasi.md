@@ -7,8 +7,8 @@ Aşamalar teknik bağımlılık sırasına göre dizilmiştir. Her aşama, kabul
 | Aşama | Kapsam                                                                                                                                       | Durum                  |
 | ----- | -------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
 | 1, 2  | Katalog, kanal kuralları, sipariş kaydı ve misafir menüsü                                                                                    | Tamamlandı (`b9af130`) |
-| A     | Sağlamlaştırma: denetimde bulunan güvenlik, kurtarma ve araç eksikleri. Mimari değişiklik içermez.                                           | Sürüyor                |
-| B     | Veri modeli: geçiş aracı, roller, işletme → marka → şube → alan → servis noktası, ayar kalıtımı, rastgele QR anahtarı, ziyaret yaşam döngüsü | Bekliyor               |
+| A     | Sağlamlaştırma: denetimde bulunan güvenlik, kurtarma ve araç eksikleri. Mimari değişiklik içermez.                                           | Tamamlandı (`ea84f78`) |
+| B     | Veri modeli: geçiş aracı, roller, işletme → marka → şube → alan → servis noktası, ayar kalıtımı, rastgele QR anahtarı, ziyaret yaşam döngüsü | Sürüyor                |
 | C     | Menü derinliği: seçenekler, set menü, şube menüsü ve fiyatı, vergi oranı, çeviri katmanı, sunucuda çizim                                     | Bekliyor               |
 | D     | Kimlik ve yönetim: personel hesapları, roller, denetim kaydı, işletme paneli (menü, masa, oda, QR, kurallar)                                 | Bekliyor               |
 | E     | Operasyon: açık adisyon, mutfak ve bar ekranı, sipariş durumu, garson çağırma, canlı güncelleme (aşağıda 3)                                  | Bekliyor               |
