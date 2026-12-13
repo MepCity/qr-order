@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 import { api, at, slot } from './points';
 
 // A phone opening the local demo over http://<LAN address> has no crypto.subtle (insecure

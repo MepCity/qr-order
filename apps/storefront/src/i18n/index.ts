@@ -82,3 +82,11 @@ export function createI18n(locale: string, currency: string): I18n {
     languageName,
   };
 }
+
+/**
+ * The document title of a guest page: the venue and "Menu" once a menu is known, else "Menu · QR".
+ * Never the QR token. The same on the server (generateMetadata) and after a language switch.
+ */
+export function menuTitle(i18n: Pick<I18n, 't'>, venue?: string): string {
+  return venue ? venue + ' · ' + i18n.t('menu.title') : i18n.t('menu.title') + ' · QR';
+}

@@ -142,6 +142,29 @@ describe('loading the menu in the guest language', () => {
     expect(await loadMenu('x', { browser: ['en'] }, signal, io)).toBe('busy');
     expect(seen).toEqual([null, ...Array<string>(MENU_RETRIES + 1).fill('en')]);
   });
+
+  it('counts attempts made elsewhere: the server tries once, the browser continues after it', async () => {
+    const server = scripted([limited]);
+    expect(
+      await loadMenu('x', { browser: ['en'] }, signal, server.io, { firstAttempt: MENU_RETRIES }),
+    ).toBe('busy');
+    expect(server.seen).toEqual([null]);
+    const browser = scripted([limited]);
+    expect(await loadMenu('x', { browser: ['en'] }, signal, browser.io, { firstAttempt: 1 })).toBe(
+      'busy',
+    );
+    // One request by the server, these by the browser: as many as one page alone would make.
+    expect(1 + browser.seen.length).toBe(MENU_RETRIES + 1);
+  });
+
+  it("gives the second locale its own retry budget, not the first request's firstAttempt", async () => {
+    const { io, seen } = scripted([() => ok('tr'), limited, limited, limited, limited]);
+    expect(
+      await loadMenu('x', { browser: ['en'] }, signal, io, { firstAttempt: MENU_RETRIES }),
+    ).toBe('busy');
+    // One request for the first menu, then the second locale retried in full.
+    expect(seen).toEqual([null, ...Array<string>(MENU_RETRIES + 1).fill('en')]);
+  });
 });
 
 describe('receipt labels', () => {

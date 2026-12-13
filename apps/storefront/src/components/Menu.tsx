@@ -67,6 +67,9 @@ function Wordmark({ logo }: { logo: NonNullable<GuestTheme['wordmark']> }) {
   );
 }
 
+/** The anchor of a category's section; category ids are slugs (SECTION_ID_PATTERN). */
+const sectionId = (categoryId: string) => 'section-' + categoryId;
+
 function Star() {
   return (
     <svg viewBox="0 0 32 32" className={styles.star} aria-hidden="true" fill="currentColor">
@@ -109,7 +112,8 @@ function LanguageSwitch({
         onChange={(event) => onChange(event.currentTarget.value)}
       >
         {data.locales.map((locale) => (
-          <option key={locale} value={locale} lang={locale}>
+          // Intl.DisplayNames words can differ between Node and the browser.
+          <option key={locale} value={locale} lang={locale} suppressHydrationWarning>
             {i18n.languageName(locale)}
           </option>
         ))}
@@ -364,6 +368,16 @@ export default function Menu({
           </button>
         </nav>
       </div>
+      <noscript>
+        {/* Without scripts the tabs above cannot filter; every section is listed, these jump. */}
+        <nav className={styles.anchors} aria-label={t('menu.categories')}>
+          {categories.map((category) => (
+            <a key={category.id} href={'#' + sectionId(category.id)} lang={i18n.locale}>
+              {category.name}
+            </a>
+          ))}
+        </nav>
+      </noscript>
       <main className={styles.results}>
         {!!term && (
           <p className={styles.summary} role="status">
@@ -380,7 +394,7 @@ export default function Menu({
           </section>
         )}
         {sections.map(({ category, items }) => (
-          <section key={category.id}>
+          <section key={category.id} id={sectionId(category.id)}>
             <h2 className={styles.heading} lang={i18n.locale}>
               {category.name}
             </h2>

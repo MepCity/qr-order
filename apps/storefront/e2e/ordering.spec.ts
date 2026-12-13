@@ -1,6 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, test } from './fixtures';
 import { switchLanguage } from './language';
-import { api, at } from './points';
+import { api, at, token } from './points';
 
 const itemNote = 'Az buz, şekersiz';
 const orderNote = 'İçecekler birlikte gelsin.';
@@ -115,7 +116,8 @@ test('Sepet sayfa yenilendiğinde korunur, başka masaya, odaya veya işletmeye 
 });
 
 test('Geçersiz QR ile sipariş başlatılamaz', async ({ page }) => {
-  await page.goto('/q/invalid');
+  const response = await page.goto('/q/invalid');
+  expect(response?.status()).toBe(404);
   await expect(page.getByTestId('point-error')).toBeVisible();
   await expect(page.getByTestId('open-cart')).toHaveCount(0);
   await expect(page.getByTestId('submit-order')).toHaveCount(0);
@@ -194,14 +196,16 @@ test('Sunucu kaydettikten sonra bağlantı koparsa tekrar aynı siparişi dönd�
 
 test('Menü bağlantısı geri geldiğinde aynı QR sayfasından yeniden denenebilir', async ({
   page,
+  stack,
 }) => {
-  const menuRoute = (url: URL) => url.pathname === api('salon-12', 'menu');
-  await page.route(menuRoute, (route) => route.abort('internetdisconnected'));
-  await page.goto(at('salon-12'));
+  // The API cannot be reached when the server renders the page (a storefront of its own).
+  const menuPath = '/v1/q/' + token('salon-12') + '/menu';
+  stack.answer = (request) => (request.path === menuPath ? 'drop' : undefined);
+  await page.goto(stack.origin + at('salon-12'));
   const error = page.getByTestId('point-error');
   await expect(error).toContainText('Menüye ulaşılamıyor');
   await expect(page.getByTestId('open-cart')).toHaveCount(0);
-  await page.unroute(menuRoute);
+  stack.answer = undefined;
   await error.getByRole('button', { name: 'Tekrar dene' }).click();
   await expect(page.getByTestId('product-iced-latte')).toBeVisible();
   await expect(page.getByText('Salon • Masa 12', { exact: false })).toBeVisible();
@@ -285,16 +289,19 @@ test('Kadıköy masası ortak ürünü Kadıköy fiyatıyla gösterir ve o fiyat
   await expect(page.getByTestId('receipt')).toContainText('120');
 });
 
-test('Bilinmeyen veya iptal edilmiş QR kodu tanınmadı ekranını gösterir', async ({ page }) => {
-  const menus: number[] = [];
-  page.on('response', (r) => {
-    if (new URL(r.url()).pathname.endsWith('/menu')) menus.push(r.status());
+test('Bilinmeyen veya iptal edilmiş QR kodu tanınmadı ekranını 404 ile gösterir', async ({
+  page,
+}) => {
+  const menus: string[] = [];
+  page.on('request', (r) => {
+    if (new URL(r.url()).pathname.endsWith('/menu')) menus.push(r.url());
   });
-  await page.goto('/q/' + 'A'.repeat(22));
+  const response = await page.goto('/q/' + 'A'.repeat(22));
+  expect(response?.status()).toBe(404);
   const error = page.getByTestId('point-error');
   await expect(error).toContainText('Bu QR kod tanınmadı');
   await expect(error.getByRole('button')).toHaveCount(0);
   await expect(page.getByTestId('open-cart')).toHaveCount(0);
-  expect(menus.length).toBeGreaterThan(0);
-  expect(menus.every((status) => status === 404)).toBe(true);
+  // The server asked the API; the browser never does.
+  expect(menus).toEqual([]);
 });

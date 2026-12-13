@@ -66,9 +66,35 @@ export function parseAcceptLanguage(header: string | undefined): string[] {
     .map((entry) => entry.tag);
 }
 
-function canonicalTag(tag: string): string {
+/** `en-gb` → `en-GB`; anything that is not a language tag stays as it is and never matches. */
+export function canonicalTag(tag: string): string {
   const [language = '', region] = tag.split('-');
   return region ? language.toLowerCase() + '-' + region.toUpperCase() : language.toLowerCase();
+}
+
+/**
+ * The best offered match for one preference: the exact tag, then its primary language, then any
+ * offered regional variant of that language. Undefined when the language is not offered at all.
+ */
+export function matchLocale(raw: string, available: readonly string[]): string | undefined {
+  const tag = canonicalTag(raw);
+  if (available.includes(tag)) return tag;
+  const language = tag.split('-')[0] ?? '';
+  if (available.includes(language)) return language;
+  return available.find((locale) => locale.split('-')[0] === language);
+}
+
+/** The match (matchLocale) of the first preference that has one; blanks are skipped. */
+export function firstOffered(
+  available: readonly string[],
+  preferences: readonly (string | null | undefined)[],
+): string | undefined {
+  for (const preference of preferences) {
+    if (!preference) continue;
+    const match = matchLocale(preference, available);
+    if (match) return match;
+  }
+  return undefined;
 }
 
 export interface LocaleRequest {
@@ -83,21 +109,10 @@ export interface LocaleRequest {
 
 /**
  * Chooses the response locale: the explicit request, then Accept-Language preferences (exact tag,
- * then its primary language, then any offered regional variant), then the branch default.
+ * then its primary language, then any offered regional variant), then the branch default. The
+ * guest storefront applies the same rule (firstOffered) to its own preference list.
  */
 export function negotiateLocale(request: LocaleRequest): string {
-  const { available, fallback } = request;
-  const candidates = [
-    ...(request.requested ? [request.requested] : []),
-    ...parseAcceptLanguage(request.acceptLanguage),
-  ];
-  for (const raw of candidates) {
-    const tag = canonicalTag(raw);
-    if (available.includes(tag)) return tag;
-    const language = tag.split('-')[0] ?? '';
-    if (available.includes(language)) return language;
-    const variant = available.find((locale) => locale.split('-')[0] === language);
-    if (variant) return variant;
-  }
-  return fallback;
+  const candidates = [request.requested, ...parseAcceptLanguage(request.acceptLanguage)];
+  return firstOffered(request.available, candidates) ?? request.fallback;
 }

@@ -8,6 +8,7 @@
     "e2e": "playwright test"
   },
   "dependencies": {
+    "@qr/domain": "workspace:*",
     "@qr/guest-theme": "workspace:*",
     "lucide-react": "catalog:",
     "next": "catalog:",

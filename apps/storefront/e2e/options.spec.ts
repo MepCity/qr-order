@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, test } from './fixtures';
 import { formatMoney } from '../src/i18n/format';
 import { api, at } from './points';
 
@@ -196,12 +197,17 @@ test('Zorunlu seçimli ürün yalnız klavyeyle seçim yapılmadan eklenemez, se
 
 test('Çok seçimli grupta üst sınıra ulaşınca kalan seçenekler devre dışı kalır', async ({
   page,
+  stack,
 }) => {
-  // The sample group allows all four; a lower maximum shows the limit with the real menu.
-  await patchMenu(page, 'salon-12', (item) => {
-    for (const group of item.optionGroups) if (group.id === 'cikarilacak-malzeme') group.max = 2;
-  });
-  await page.goto(at('salon-12'));
+  // The sample group allows all four; a lower maximum shows the limit with the real menu. The
+  // server renders the menu, so it is changed in front of a storefront of its own (stack.ts);
+  // the order still goes to the real API through it.
+  stack.menu = (menu) => {
+    for (const item of (menu as unknown as GuestMenu).sections.flatMap((s) => s.items))
+      for (const group of item.optionGroups) if (group.id === 'cikarilacak-malzeme') group.max = 2;
+    return menu;
+  };
+  await page.goto(stack.origin + at('salon-12'));
   await openProduct(page, 'tavuk-burger', 'tavuk burger');
   const group = page.getByRole('group', { name: 'Çıkarılacak malzeme' });
   await expect(group).toHaveAccessibleName(/en fazla 2/);
@@ -609,16 +615,21 @@ test('Ret sonrası menü alınamazsa misafire yenileme yolu gösterilir', async 
 
 test('Menü yenilenince satıştan kalkan seçim sessizce gönderilmez, düzeltilir', async ({
   page,
+  stack,
 }) => {
-  await page.goto(at('salon-12'));
+  // Reloading renders the menu on the server again: it is changed in front of a storefront of
+  // its own (stack.ts), which passes the order on to the real API.
+  await page.goto(stack.origin + at('salon-12'));
   await openProduct(page, 'iced-latte', 'iced latte');
   await choice(page, 'sut-secimi', 'yulaf').click();
   await page.getByTestId('add-item').click();
   await expect(page.getByTestId('view-cart')).toBeVisible();
-  await patchMenu(page, 'salon-12', (item) => {
-    for (const group of item.optionGroups)
-      for (const option of group.choices) if (option.id === 'yulaf') option.available = false;
-  });
+  stack.menu = (menu) => {
+    for (const item of (menu as unknown as GuestMenu).sections.flatMap((s) => s.items))
+      for (const group of item.optionGroups)
+        for (const option of group.choices) if (option.id === 'yulaf') option.available = false;
+    return menu;
+  };
   await page.reload();
   await page.getByTestId('view-cart').click();
   const line = page.getByTestId('line-iced-latte');

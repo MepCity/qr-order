@@ -235,6 +235,15 @@ describe('money', () => {
     expect(plain(formatMoney(1500, 'KWD', 'en'))).toBe('KWD 1.500');
   });
 
+  it('formats whole and fractional amounts of one currency from the cache, in any order', () => {
+    for (const _ of [1, 2]) {
+      expect(formatMoney(23050, 'TRY', 'tr')).toBe('₺230,50');
+      expect(formatMoney(23000, 'TRY', 'tr')).toBe('₺230');
+      expect(formatMoney(23005, 'TRY', 'tr')).toBe('₺230,05');
+      expect(formatMoney(0, 'TRY', 'tr')).toBe('₺0');
+    }
+  });
+
   it('keeps sign and amount together and survives an unusable code', () => {
     expect(formatMoney(150050, 'EUR', 'de')).toMatch(/^1\.500,50[\u00a0\u202f]€$/);
     // A well-formed code Intl does not know is written as the code itself.

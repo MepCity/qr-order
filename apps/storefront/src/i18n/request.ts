@@ -5,6 +5,6 @@ import { LOCALE_COOKIE, isLocale, parseAcceptLanguage, type Preferences } from '
 export async function requestPreferences(): Promise<Preferences> {
   const [jar, list] = await Promise.all([cookies(), headers()]);
   const stored = jar.get(LOCALE_COOKIE)?.value;
-  const browser = parseAcceptLanguage(list.get('accept-language'));
+  const browser = parseAcceptLanguage(list.get('accept-language') ?? undefined);
   return isLocale(stored) ? { stored, browser } : { browser };
 }

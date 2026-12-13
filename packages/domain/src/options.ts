@@ -57,10 +57,26 @@ export function offeredGroups(groups: readonly MenuOptionGroup[]): MenuOptionGro
 }
 
 /**
+ * What selection checking reads of a choice and a group. MenuOptionGroup has it; so does the
+ * guest storefront's localised copy of the menu, which applies the same rules before sending.
+ */
+export interface SelectableChoice {
+  readonly id: string;
+  readonly priceDeltaMinor: number;
+  readonly available: boolean;
+}
+export interface SelectableGroup {
+  readonly id: string;
+  readonly min: number;
+  readonly max: number;
+  readonly choices: readonly SelectableChoice[];
+}
+
+/**
  * Whether every group can still be satisfied with the choices on sale. A product whose required
  * group has too few available choices is shown as not orderable instead of failing the menu.
  */
-export function isOrderable(groups: readonly MenuOptionGroup[]): boolean {
+export function isOrderable(groups: readonly SelectableGroup[]): boolean {
   return groups.every((group) => group.choices.filter((c) => c.available).length >= group.min);
 }
 
@@ -86,16 +102,16 @@ export interface SelectionIssue {
   readonly groupId?: string;
 }
 
-export interface SelectedOption {
-  readonly group: MenuOptionGroup;
-  readonly choice: MenuOptionChoice;
+export interface SelectedOption<G extends SelectableGroup = MenuOptionGroup> {
+  readonly group: G;
+  readonly choice: G['choices'][number];
 }
 
-export type SelectionResult =
+export type SelectionResult<G extends SelectableGroup = MenuOptionGroup> =
   | {
       readonly ok: true;
       /** In the product's group order, then the group's choice order, whatever the input order. */
-      readonly selected: readonly SelectedOption[];
+      readonly selected: readonly SelectedOption<G>[];
       /** Sum of the selected price deltas, to be added to the menu price. */
       readonly deltaMinor: number;
     }
@@ -108,10 +124,10 @@ export type SelectionResult =
  * an empty choice list is ignored altogether, exactly as if it were absent (canonicalSelections
  * drops it too, so both forms fingerprint alike).
  */
-export function validateSelections(
-  groups: readonly MenuOptionGroup[],
+export function validateSelections<G extends SelectableGroup>(
+  groups: readonly G[],
   selections: readonly SelectionInput[],
-): SelectionResult {
+): SelectionResult<G> {
   const issues = new Map<string, SelectionIssue>();
   const report = (reason: SelectionIssueReason, groupId: string) => {
     const key = reason + '\0' + groupId;
@@ -162,7 +178,7 @@ export function validateSelections(
       report('MIN_NOT_MET', group.id);
   if (issues.size) return { ok: false, issues: [...issues.values()] };
 
-  const selected: SelectedOption[] = [];
+  const selected: SelectedOption<G>[] = [];
   for (const group of groups) {
     const chosen = picked.get(group.id);
     if (!chosen) continue;

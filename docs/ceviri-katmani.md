@@ -37,7 +37,7 @@ Misafir menüyü kendi dilinde görmeli, dili değiştirince sepeti, açık kate
 2. Tarayıcı dilleri (`Accept-Language`, başlık yoksa `navigator.languages`).
 3. Şubenin varsayılan dili.
 
-Her tercih şubenin dillerine şu sırayla eşlenir: tam etiket, ana dil, aynı dilin bölgesel türü. Eşleşme saf bir işlevdir (`src/i18n/locale.ts`); `@qr/domain` içindeki `negotiateLocale` ve `parseAcceptLanguage` ile aynı kuraldır. Vitrin `@qr/domain` paketine bağımlı olmadığı için kod kopyalanmıştır; biri değişirse diğeri de değişmelidir.
+Her tercih şubenin dillerine şu sırayla eşlenir: tam etiket, ana dil, aynı dilin bölgesel türü. Eşleşme saf bir işlevdir (`src/i18n/locale.ts`); kurallar `@qr/domain` içindedir (`negotiateLocale`, `parseAcceptLanguage`, `matchLocale`) ve vitrin onları oradan içe aktarır, kopya yoktur.
 
 Açık seçim bütün işletmeler için geçerlidir. Bir şubenin sunmadığı seçim atlanır ve sıra tarayıcı dillerine geçer. Seçim, menü o dilde gösterildikten sonra kaydedilir.
 

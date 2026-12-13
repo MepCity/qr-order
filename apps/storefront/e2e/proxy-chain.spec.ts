@@ -1,61 +1,25 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
-import { createServer as createNetServer } from 'node:net';
-import { resolve } from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 import { at } from './points';
+import { freePort, repo, startNext, stopped, waitUntil } from './stack';
 
 /*
- * The chain browser → edge → web server proxy → API, as in production (docs/kararlar.md 09). The
- * first tests start their own web server (the build under test) between the lab edge and a fake
- * API that records what arrives; the last one checks the real lab chain through the API log.
+ * The chain browser → edge → web server → API, as in production (docs/kararlar.md 09): the web
+ * server forwards the browser's /api/v1 requests (src/proxy.ts) and fetches the menu of the
+ * server-rendered page itself (src/server/menu.ts), both with the same trust headers. The first
+ * tests start their own web server (the build under test) between the lab edge and a fake API
+ * that records what arrives; the last one checks the real lab chain through the API log.
  */
 
-const app = resolve(__dirname, '..');
-const repo = resolve(app, '../..');
 const SECRET = 'e2e-proxy-secret-' + 'x'.repeat(24);
 const EDGE_HEADER = 'x-e2e-edge-address';
-
-async function freePort(): Promise<number> {
-  const server = createNetServer();
-  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
-  const { port } = server.address() as { port: number };
-  await new Promise((done) => server.close(done));
-  return port;
-}
-
-function startNext(port: number, env: Record<string, string>): ChildProcess {
-  return spawn(
-    process.execPath,
-    ['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', String(port)],
-    {
-      cwd: app,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, NEXT_TELEMETRY_DISABLED: '1', ...env },
-    },
-  );
-}
-
-async function waitUntil(probe: () => Promise<boolean>, what: string) {
-  for (let i = 0; i < 200; i++) {
-    if (await probe().catch(() => false)) return;
-    await new Promise((done) => setTimeout(done, 100));
-  }
-  throw new Error(what + ' did not start');
-}
-
-function stopped(child: ChildProcess): Promise<number | null> {
-  return new Promise((done) => {
-    if (child.exitCode !== null) done(child.exitCode);
-    else child.once('exit', (code) => done(code));
-  });
-}
 
 test.describe('proxy chain with a recording API', () => {
   test.skip(({ isMobile }) => isMobile, 'Server configuration; the browser size does not matter.');
 
-  const seen: IncomingHttpHeaders[] = [];
+  const seen: { path: string; headers: IncomingHttpHeaders }[] = [];
   let fakeApi: Server;
   let next: ChildProcess;
   let edge: ChildProcess;
@@ -63,7 +27,7 @@ test.describe('proxy chain with a recording API', () => {
 
   test.beforeAll(async () => {
     fakeApi = createServer((req, res) => {
-      seen.push(req.headers);
+      seen.push({ path: new URL(req.url ?? '/', 'http://fake').pathname, headers: req.headers });
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end('{"ok":true}');
     });
@@ -115,12 +79,60 @@ test.describe('proxy chain with a recording API', () => {
     );
     expect(status).toBe(200);
     expect(seen).toHaveLength(1);
-    const received = seen[0]!;
+    const received = seen[0]!.headers;
     expect(received['x-qr-proxy-secret']).toBe(SECRET);
     expect(received['x-qr-client-address']).toBe('127.0.0.1');
     const all = JSON.stringify(received);
     for (const value of ['forged-secret', '203.0.113.66', '198.51.100.77'])
       expect(all).not.toContain(value);
+  });
+  test('the server-rendered page fetches its menu with the same trust, nothing of the browser', async ({
+    browser,
+  }) => {
+    const code = 'B'.repeat(22);
+    const other = 'C'.repeat(22);
+    const context = await browser.newContext({
+      locale: 'en-GB',
+      extraHTTPHeaders: {
+        'x-qr-proxy-secret': 'forged-secret-' + 'y'.repeat(30),
+        'x-qr-client-address': '203.0.113.66',
+        [EDGE_HEADER]: '198.51.100.77',
+        'x-forwarded-for': '198.51.100.88',
+        // The root layout learns the page's point from src/proxy.ts alone.
+        'x-storefront-point': other,
+      },
+    });
+    await context.addCookies([{ name: 'session', value: 'secret-cookie', url: edgeOrigin }]);
+    seen.length = 0;
+    const page = await context.newPage();
+    await page.goto(edgeOrigin + '/q/' + code);
+    // The fake API answers no menu: the page says so, after exactly one request for its point.
+    await expect(page.getByTestId('point-error')).toBeVisible();
+    expect(seen.map((request) => request.path)).toEqual(['/v1/q/' + code + '/menu']);
+    const received = seen[0]!.headers;
+    expect(received['x-qr-proxy-secret']).toBe(SECRET);
+    expect(received['x-qr-client-address']).toBe('127.0.0.1');
+    expect(received['accept-language']).toMatch(/^en-GB/);
+    expect(received.cookie).toBeUndefined();
+    expect(received.referer).toBeUndefined();
+    const all = JSON.stringify(received);
+    for (const value of ['forged-secret', '203.0.113.66', '198.51.100.77', '198.51.100.88', other])
+      expect(all).not.toContain(value);
+    // A prefetch-looking navigation with a forged point header gets the same treatment: the
+    // proxy strips the header, so the API is only asked for the page's own point.
+    seen.length = 0;
+    const forged = 'D'.repeat(22);
+    const prefetch = await context.newPage();
+    await prefetch.setExtraHTTPHeaders({
+      purpose: 'prefetch',
+      'next-router-prefetch': '1',
+      'x-storefront-point': forged,
+    });
+    await prefetch.goto(edgeOrigin + '/q/' + code);
+    await expect(prefetch.getByTestId('point-error')).toBeVisible();
+    expect(seen.map((request) => request.path)).toEqual(['/v1/q/' + code + '/menu']);
+    expect(JSON.stringify(seen)).not.toContain(forged);
+    await context.close();
   });
 });
 
@@ -151,11 +163,14 @@ test.describe('web server configuration', () => {
 test('the lab API learns every guest client from the proxy, never as unknown', async ({ page }) => {
   const log = process.env.QR_API_LOG;
   test.skip(!log, 'Needs the API log of a pnpm verify:e2e run.');
-  const menu = page.waitForResponse((r) =>
-    /\/api\/v1\/q\/[^/]+\/menu$/.test(new URL(r.url()).pathname),
-  );
+  // The menu is fetched by the server for the page, the session and the order by the browser:
+  // each is limited per client address only if the API learns it from the web server.
   await page.goto(at('salon-12'));
-  expect((await menu).ok()).toBe(true);
+  await page.getByTestId('quick-add-iced-latte').click();
+  await page.getByTestId('view-cart').click();
+  await page.getByTestId('payment-PAY_LATER').click();
+  await page.getByTestId('submit-order').click();
+  await expect(page.getByTestId('receipt')).toBeVisible();
   let lines: { route?: string; client?: string }[] = [];
   await expect
     .poll(() => {
@@ -164,8 +179,8 @@ test('the lab API learns every guest client from the proxy, never as unknown', a
         .filter((line) => line.startsWith('{'))
         .map((line) => JSON.parse(line) as { route?: string; client?: string })
         .filter((line) => line.route?.startsWith('/v1/q/'));
-      return lines.length;
+      return lines.some((line) => line.route === '/v1/q/:token/menu');
     })
-    .toBeGreaterThan(0);
+    .toBe(true);
   expect(new Set(lines.map((line) => line.client))).toEqual(new Set(['proxy']));
 });

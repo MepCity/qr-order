@@ -384,6 +384,29 @@
 .results section {
   padding-top: 34px;
 }
+/* Below the sticky toolbar when reached through a category link (no-script index). */
+.results section[id] {
+  scroll-margin-top: 160px;
+}
+/* The category index without scripts: plain links to the sections. */
+.anchors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 18px;
+}
+.anchors a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: #f1ede7;
+  color: var(--ink);
+  font-weight: 700;
+  font-size: 0.875rem;
+  text-decoration: none;
+}
 .heading,
 .empty h2 {
   font: 500 clamp(1.6875rem, 2.5vw, 2.375rem)/1.18 var(--serif);

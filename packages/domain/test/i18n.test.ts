@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   canonicalJson,
+  canonicalTag,
+  firstOffered,
   isLocale,
   isLocalizedText,
   localize,
+  matchLocale,
   missingLocales,
   negotiateLocale,
   parseAcceptLanguage,
@@ -88,5 +91,32 @@ describe('canonical JSON and settings version input', () => {
         ['ONLINE', 'PAY_LATER'],
       ),
     ).not.toBe(base);
+  });
+});
+
+describe('locale matching shared with the storefront', () => {
+  it('matches exact tag, then primary language, then a regional variant', () => {
+    expect(canonicalTag('EN-gb')).toBe('en-GB');
+    expect(matchLocale('en-gb', ['tr', 'en-GB'])).toBe('en-GB');
+    expect(matchLocale('en-US', ['tr', 'en'])).toBe('en');
+    expect(matchLocale('en', ['tr', 'en-GB'])).toBe('en-GB');
+    expect(matchLocale('de', ['tr', 'en'])).toBeUndefined();
+  });
+
+  it('takes the first preference offered, skipping blanks', () => {
+    expect(firstOffered(['tr', 'en'], [undefined, '', 'de', 'en-US', 'tr'])).toBe('en');
+    expect(firstOffered(['tr'], ['de', null])).toBeUndefined();
+  });
+
+  it('negotiates the explicit request, then the header, through the same matching', () => {
+    const available = ['tr', 'en'];
+    for (const [requested, acceptLanguage] of [
+      ['de', 'en-GB,tr;q=0.5'],
+      [undefined, 'de, en;q=0.8'],
+      ['', 'en'],
+    ] as const)
+      expect(negotiateLocale({ available, fallback: 'tr', requested, acceptLanguage })).toBe(
+        firstOffered(available, [requested, ...parseAcceptLanguage(acceptLanguage)]),
+      );
   });
 });

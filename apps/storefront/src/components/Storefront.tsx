@@ -1,43 +1,51 @@
 'use client';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { QrCode } from 'lucide-react';
-import { createI18n } from '../i18n';
-import { localeCookie, type Preferences } from '../i18n/locale';
-import { guessUi, type MessageKey } from '../i18n/messages';
+import { createI18n, menuTitle } from '../i18n';
+import { localeCookie, negotiateLocale, type Preferences } from '../i18n/locale';
+import { guessUi } from '../i18n/messages';
 import type { MenuData } from '../types';
 import Menu from './Menu';
 import { TOKEN_PATTERN, toMenuData } from './menuData';
-import { fetchMenu, loadMenu } from './menuLoad';
+import { fetchMenu, loadMenu, type InitialMenu } from './menuLoad';
+import { menuRetryDelay, pause } from './menuRetry';
 import { IDLE, requestRefresh, requestSwitch, settle, type SwitchState } from './menuSwitch';
+import PointNotice, { type PointProblem } from './PointNotice';
 import Shopping from './Shopping';
 import { forgetLegacyKeys, storageSlot } from './storageSlot';
 
 type Loaded = { data: MenuData; slot: string };
-type Failure = 'invalid' | 'unavailable' | 'busy';
 
-const failures: Record<Failure, { title: MessageKey; body: MessageKey }> = {
-  invalid: { title: 'point.invalid.title', body: 'point.invalid.body' },
-  busy: { title: 'point.busy.title', body: 'point.busy.body' },
-  unavailable: { title: 'point.unavailable.title', body: 'point.unavailable.body' },
-};
-
-/** Remembers an explicit language choice for every venue, readable by the server (C3). */
+/** Remembers an explicit language choice for every venue, readable by the server. */
 function rememberChoice(locale: string) {
   try {
     document.cookie = localeCookie(locale, location.protocol === 'https:');
   } catch {}
 }
 
+const fromInitial = (initial: InitialMenu): Loaded | PointProblem =>
+  initial.kind === 'menu' ? { data: initial.data, slot: initial.slot } : initial.kind;
+
+/**
+ * The guest page of one point. The server fetched the first menu (src/server/menu.ts) and renders
+ * this component with it, so the page is complete before any script runs and the browser does not
+ * ask for the menu again. From then on the browser fetches through /api/v1 (src/proxy.ts): to
+ * switch the language, to refresh after a refused order, and to retry when the server could not
+ * get the menu (a 429 is retried automatically, menuRetry.ts, the server's attempt counting as
+ * the first).
+ */
 export default function Storefront({
   token: code,
   preferences,
+  initial,
 }: {
   token: string;
   /** From the request: the stored choice and Accept-Language (src/i18n/request.ts). */
   preferences: Preferences;
+  initial: InitialMenu;
 }) {
+  // 0 is the server's answer; every manual retry counts up and fetches in the browser.
   const [attempt, retry] = useState(0);
-  const [state, setState] = useState<Loaded | 'loading' | Failure>('loading');
+  const [state, setState] = useState<Loaded | 'loading' | PointProblem>(() => fromInitial(initial));
   // Which menu request may change the screen (menuSwitch.ts). The ref is read by requests as
   // they finish; the state renders the selector and the notices.
   const switches = useRef<SwitchState>(IDLE);
@@ -48,7 +56,9 @@ export default function Storefront({
   }, []);
   const choice = useRef(preferences);
   /** The locale on screen, read synchronously by requests. */
-  const shown = useRef<string>(undefined);
+  const shown = useRef<string | undefined>(
+    initial.kind === 'menu' ? initial.data.locale : undefined,
+  );
   const data = typeof state === 'object' ? state.data : undefined;
   const fallbackUi = useMemo(() => guessUi(preferences), [preferences]);
   const locale = data?.locale ?? fallbackUi;
@@ -56,11 +66,18 @@ export default function Storefront({
   const i18n = useMemo(() => createI18n(locale, currency), [locale, currency]);
   const venue = data?.venue;
 
+  // The server sent both for the first menu; they follow the menu in the browser from then on.
   useEffect(() => {
     document.documentElement.lang = i18n.locale;
-    document.title = (venue ? venue + ' · ' : '') + i18n.t('menu.title');
+    document.title = menuTitle(i18n, venue);
   }, [i18n, venue]);
   useEffect(() => {
+    forgetLegacyKeys();
+  }, []);
+  const retryAfter = initial.kind === 'busy' ? initial.retryAfter : undefined;
+  useEffect(() => {
+    // The server's menu needs nothing more; its 429 is retried after the delay it asked for.
+    if (attempt === 0 && retryAfter === undefined) return;
     if (!TOKEN_PATTERN.test(code)) {
       setState('invalid');
       return;
@@ -68,14 +85,17 @@ export default function Storefront({
     const controller = new AbortController();
     async function load() {
       try {
-        forgetLegacyKeys();
+        if (attempt === 0)
+          await pause(menuRetryDelay(retryAfter ?? null, 0) ?? 0, controller.signal);
         // Without an Accept-Language header on the request, the browser's own list stands in.
         const known = choice.current;
         const preferred: Preferences = known.browser.length
           ? known
           : { ...known, browser: [...navigator.languages] };
         const [loaded, slot] = await Promise.all([
-          loadMenu(code, preferred, controller.signal),
+          loadMenu(code, preferred, controller.signal, undefined, {
+            firstAttempt: attempt === 0 ? 1 : 0,
+          }),
           storageSlot(code),
         ]);
         if (controller.signal.aborted) return;
@@ -91,7 +111,7 @@ export default function Storefront({
     }
     void load();
     return () => controller.abort();
-  }, [code, attempt]);
+  }, [code, attempt, retryAfter]);
 
   const show = useCallback((next: MenuData) => {
     shown.current = next.locale;
@@ -119,7 +139,7 @@ export default function Storefront({
    * stored once the menu in that language is shown.
    */
   const changeLocale = useCallback(
-    async (next: string) => {
+    async (next: string, remember = true) => {
       const started = requestSwitch(switches.current, next, shown.current);
       commit(started.state);
       if (!started.fetch) return;
@@ -133,11 +153,28 @@ export default function Storefront({
       commit(settled.state);
       if (!settled.apply || !menu) return;
       show(menu);
+      if (!remember) return;
       choice.current = { ...choice.current, stored: next };
       rememberChoice(next);
     },
     [commit, request, show],
   );
+
+  // The request carried no Accept-Language and there is no stored choice, so the server could
+  // only negotiate an empty list: the browser's own languages decide once, through the same
+  // switch a guest's choice uses (a later choice supersedes it) but without storing anything.
+  useEffect(() => {
+    if (initial.kind !== 'menu' || preferences.stored || preferences.browser.length > 0) return;
+    const { locale: shownLocale, locales, defaultLocale } = initial.data;
+    const wanted = negotiateLocale({
+      available: locales,
+      fallback: defaultLocale,
+      preferences: [...navigator.languages],
+    });
+    if (wanted !== shownLocale) void changeLocale(wanted, false);
+    // Once, after mount: what the server sent is the input.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   /**
    * Fetches the shown menu again in place, keeping the bag and the page: after the server refused
@@ -166,15 +203,12 @@ export default function Storefront({
         {i18n.t('menu.loading')}
       </main>
     );
-  if (typeof state === 'string') {
-    const copy = failures[state];
+  if (typeof state === 'string')
     return (
-      <main className="pointState" data-testid="point-error">
-        <QrCode size={40} />
-        <h1>{i18n.t(copy.title)}</h1>
-        <p>{i18n.t(copy.body)}</p>
+      <PointNotice problem={state} ui={i18n.ui}>
         {state !== 'invalid' && (
           <button
+            type="button"
             onClick={() => {
               setState('loading');
               retry((v) => v + 1);
@@ -183,9 +217,8 @@ export default function Storefront({
             {i18n.t('action.retry')}
           </button>
         )}
-      </main>
+      </PointNotice>
     );
-  }
   return (
     <Shopping data={state.data} code={code} slot={state.slot} i18n={i18n} refreshMenu={refreshMenu}>
       {(props) => (

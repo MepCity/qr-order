@@ -43,6 +43,8 @@ Web istemcisi menü yüklemesinde 429 alırsa `Retry-After` süresine uyarak en 
 
 `GET /menu?locale=en` veya `Accept-Language` başlığıyla dil seçilir. Şubenin sunmadığı dilde şubenin varsayılan dili kullanılır. Bir adın seçilen dilde karşılığı yoksa varsayılan dildeki ad gelir. Bölüm, ürün, seçenek adları ve nokta etiketi (`point.label`) seçilen dilde gelir; `locales` şubenin sunduğu dillerdir, misafir arayüzünün dil seçicisi bunları listeler ([ceviri-katmani.md](ceviri-katmani.md)).
 
+Misafir sayfasının ilk menüsünü vitrin sunucusu ister (sunucuda çizim, [sunucuda-cizim.md](sunucuda-cizim.md)): `GET /v1/q/{token}/menu` doğrudan API'ye gider, misafirin `Accept-Language` başlığını, açık dil seçimi varsa `?locale=` değerini ve tarayıcı vekilinin kullandığı güven başlıklarını (`X-QR-Proxy-Secret`, `X-QR-Client-Address`) taşır; çerez, `Referer` veya tarayıcının `x-qr-*` başlıkları gitmez. Bu istek 429'u beklemez, tek denemedir. Misafirin dil tercihiyle eşleşen dil yanıttaki dilden farklıysa `?locale=` ile ikinci bir istek yapılır. Dil değişimi, ret sonrası yenileme ve sunucunun alamadığı menünün yeniden denenmesi tarayıcıdan `/api/v1` vekili üzerinden yapılır.
+
 ```json
 {
   "mode": "DEMO",

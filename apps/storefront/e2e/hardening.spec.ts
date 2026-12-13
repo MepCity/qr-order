@@ -1,5 +1,7 @@
-import { expect, test, type Browser, type Page, type Route } from '@playwright/test';
+import type { Browser, Page, Route } from '@playwright/test';
+import { expect, test } from './fixtures';
 import { switchLanguage } from './language';
+import type { Answer, Seen } from './stack';
 import { api, at, slot, token } from './points';
 
 const ordersPath = '**' + api('salon-12', 'orders');
@@ -280,38 +282,36 @@ test('Tarayıcı depolamasında QR anahtarı geçmez; eski anahtarlar temizlenir
 
 test('429 menüde sınırlı ve gecikmeli yeniden denenir, sonra yoğunluk mesajı çıkar', async ({
   page,
+  stack,
 }) => {
-  const menuPath = '**' + api('bahce-7', 'menu') + '*';
-  let limited = 0;
-  await page.route(menuPath, (route) => {
-    limited++;
-    return route.fulfill({
-      status: 429,
-      headers: { 'Retry-After': '1' },
-      json: { statusCode: 429, message: 'RATE_LIMITED' },
-    });
-  });
-  await page.goto(at('bahce-7'));
+  // The page is rendered by a storefront of its own: its menu request is the server's.
+  const menuPath = '/v1/q/' + token('bahce-7') + '/menu';
+  const limit = (request: Seen): Answer | undefined =>
+    request.path === menuPath
+      ? {
+          status: 429,
+          headers: { 'Retry-After': '1' },
+          json: { statusCode: 429, message: 'RATE_LIMITED' },
+        }
+      : undefined;
+  stack.answer = limit;
+  await page.goto(stack.origin + at('bahce-7'));
   const problem = page.getByTestId('point-error');
-  await expect(problem).toContainText('çok yoğunuz', { timeout: 15_000 });
-  // Only the guest's locale is fetched: tried once and retried at most twice.
-  expect(limited).toBeLessThanOrEqual(3);
-  const settled = limited;
-  await page.waitForTimeout(1000);
-  expect(limited).toBe(settled);
+  // The server tried once and says so at once; the browser retries after Retry-After.
+  await expect(problem).toContainText('çok yoğunuz');
+  // Tried once by the server and retried at most twice by the browser, then left to the guest.
+  await expect.poll(() => stack.menus(token('bahce-7')).length, { timeout: 15_000 }).toBe(3);
+  await page.waitForTimeout(2500);
+  expect(stack.menus(token('bahce-7'))).toHaveLength(3);
+  await expect(problem).toContainText('çok yoğunuz');
 
   // Recovers by itself when the limit clears between retries.
-  await page.unroute(menuPath);
   let first = true;
-  await page.route(menuPath, (route) => {
-    if (!first) return route.continue();
+  stack.answer = (request) => {
+    if (!first || request.path !== menuPath) return undefined;
     first = false;
-    return route.fulfill({
-      status: 429,
-      headers: { 'Retry-After': '1' },
-      json: { statusCode: 429, message: 'RATE_LIMITED' },
-    });
-  });
+    return limit(request);
+  };
   await page.getByRole('button', { name: 'Tekrar dene' }).click();
   await expect(page.getByTestId('quick-add-iced-latte')).toBeVisible({ timeout: 15_000 });
 });
@@ -407,32 +407,23 @@ test('Dil değişiminde sepetteki ürünler, notlar ve tutar korunur', async ({ 
   await check('Klasik Burger', 'Sepetim');
 });
 
-test('Tükenen ürün klavyeyle açılır, ayrıntısı okunur ama sipariş edilemez', async ({ page }) => {
+test('Tükenen ürün klavyeyle açılır, ayrıntısı okunur ama sipariş edilemez', async ({
+  page,
+  stack,
+}) => {
   // No sample product is sold out, so the menu reports what the API sends when every drink of
-  // the set has run out: the set cannot be ordered.
-  await page.route(
-    (url) => url.pathname === api('salon-12', 'menu'),
-    async (route) => {
-      const response = await route.fetch();
-      const menu = (await response.json()) as {
-        sections: {
-          items: {
-            id: string;
-            available: boolean;
-            optionGroups: { choices: { available: boolean }[] }[];
-          }[];
-        }[];
-      };
-      for (const item of menu.sections.flatMap((section) => section.items))
-        if (item.id === 'cajun-tavuk-icecek') {
-          item.available = false;
-          for (const group of item.optionGroups)
-            for (const choice of group.choices) choice.available = false;
-        }
-      await route.fulfill({ response, json: menu });
-    },
-  );
-  await page.goto(at('salon-12'));
+  // the set has run out: the set cannot be ordered. The server renders the page, so the menu is
+  // changed where it fetches it, in front of a storefront of its own.
+  stack.menu = (menu) => {
+    for (const item of menu.sections.flatMap((section) => section.items))
+      if (item.id === 'cajun-tavuk-icecek') {
+        item.available = false;
+        for (const group of item.optionGroups)
+          for (const choice of group.choices) choice.available = false;
+      }
+    return menu;
+  };
+  await page.goto(stack.origin + at('salon-12'));
   await expect(page.getByTestId('quick-add-cajun-tavuk-icecek')).toHaveCount(0);
   const sold = page.getByTestId('product-cajun-tavuk-icecek');
   await sold.focus();

@@ -1,7 +1,9 @@
-import { expect, test, type Browser, type Page, type Request } from '@playwright/test';
+import type { Browser, Page, Request } from '@playwright/test';
+import { expect, test } from './fixtures';
 import { formatMoney } from '../src/i18n/format';
 import { switchLanguage } from './language';
-import { api, at } from './points';
+import type { Stack } from './stack';
+import { api, at, token } from './points';
 
 /*
  * The storefront's language comes from data: the branch's locales, the guest's explicit choice,
@@ -38,19 +40,20 @@ const isMenuUrl = (alias: string) => (url: URL) => url.pathname === api(alias, '
 /**
  * Simulates a branch with a third language and another currency: the storefront has no German
  * catalog, so its interface falls back to English while the content is German (the English
- * names stand in for German ones).
+ * names stand in for German ones). The server renders the first menu, so the change is made in
+ * front of a storefront of its own (stack.ts), for the server's and the browser's requests alike.
  */
-async function threeLanguages(page: Page, alias = 'salon-12') {
-  await page.route(isMenuUrl(alias), async (route) => {
-    const url = new URL(route.request().url());
-    const german = url.searchParams.get('locale') === 'de';
-    if (german) url.searchParams.set('locale', 'en');
-    const response = await route.fetch({ url: url.toString() });
-    const menu = await response.json();
-    menu.locales = ['tr', 'en', 'de'];
-    menu.currency = 'EUR';
-    if (german) menu.locale = 'de';
-    await route.fulfill({ response, json: menu });
+function threeLanguages(stack: Stack) {
+  stack.upstream = ({ search }) => {
+    const query = new URLSearchParams(search);
+    if (query.get('locale') === 'de') query.set('locale', 'en');
+    return query;
+  };
+  stack.menu = (menu, { search }) => ({
+    ...menu,
+    locales: ['tr', 'en', 'de'],
+    currency: 'EUR',
+    ...(search.get('locale') === 'de' ? { locale: 'de' } : {}),
   });
 }
 
@@ -69,8 +72,8 @@ test('Tarayıcı dili İngilizce ise menü İngilizce, desteklenmeyen dilde şub
   await expect(select).toHaveValue('en');
   await expect(select.locator('option')).toHaveText(['Türkçe', 'English']);
   await expect(select.locator('option[value="tr"]')).toHaveAttribute('lang', 'tr');
-  // The API negotiated the browser language itself: one request, no second round.
-  expect(requests).toEqual(['']);
+  // The server fetched the menu in the browser language; the browser asked for nothing.
+  expect(requests).toEqual([]);
   await english.close();
 
   const german = await contextWith(browser, 'de-DE');
@@ -81,6 +84,27 @@ test('Tarayıcı dili İngilizce ise menü İngilizce, desteklenmeyen dilde şub
   await expect(other.getByTestId('search')).toHaveAccessibleName('Menüde ara');
   await expect(other.getByTestId('point')).toHaveText('Salon • Masa 12');
   await german.close();
+});
+
+test('Accept-Language yoksa tarayıcı dilleri kullanılır, seçim çereze yazılmaz', async ({
+  browser,
+  stack,
+}) => {
+  const context = await contextWith(browser, 'en-GB');
+  const page = await context.newPage();
+  // The server fetches the page without the header (a proxy dropped it); the browser keeps it.
+  await page.route(
+    (url) => url.pathname.startsWith('/q/'),
+    (route) => route.continue({ headers: { ...route.request().headers(), 'accept-language': '' } }),
+  );
+  await page.goto(stack.origin + at('salon-12'));
+  await expect(page.getByTestId('product-klasik-burger')).toContainText('Classic Burger');
+  // The server really saw no language (Node's fetch adds `*` itself); the browser negotiated.
+  expect(stack.menus(token('salon-12'))[0]?.headers['accept-language'] ?? '*').toBe('*');
+  await expect(html(page)).toHaveAttribute('lang', 'en');
+  await expect(page.getByTestId('language')).toHaveValue('en');
+  expect((await context.cookies()).some((c) => c.name === 'qr-locale')).toBe(false);
+  await context.close();
 });
 
 test('Açık dil seçimi yeniden yüklemede korunur ve tarayıcı dilinin önüne geçer', async ({
@@ -97,7 +121,8 @@ test('Açık dil seçimi yeniden yüklemede korunur ve tarayıcı dilinin önün
   await expect(page.getByTestId('product-klasik-burger')).toContainText('Klasik Burger');
   await expect(html(page)).toHaveAttribute('lang', 'tr');
   await expect(page.getByTestId('language')).toHaveValue('tr');
-  expect(requests).toEqual(['tr']);
+  // The server read the stored choice from the cookie; the browser asked for nothing.
+  expect(requests).toEqual([]);
   // Another point, a new tab: the choice is the guest's, not the point's.
   const second = await context.newPage();
   await second.goto(at('bahce-7'));
@@ -128,7 +153,7 @@ test('Dil değişiminde sepet, kategori ve arama korunur, içerik o dilde yenide
   await switchLanguage(page, 'en');
   await expect(page.getByTestId('search')).toHaveValue('burger');
   await expect(page.getByTestId('product-klasik-burger')).toContainText('Classic Burger');
-  expect(requests).toEqual(['', 'en']);
+  expect(requests).toEqual(['en']);
 
   // The open category survives the switch, under its name in the new language.
   await page.getByTestId('category-index').click();
@@ -139,7 +164,7 @@ test('Dil değişiminde sepet, kategori ve arama korunur, içerik o dilde yenide
   await expect(pressed).toHaveText('Soğuk Kahveler');
   // Every switch fetches the menu again, also back to a language shown before.
   await switchLanguage(page, 'en');
-  expect(requests).toEqual(['', 'en', 'tr', 'en']);
+  expect(requests).toEqual(['en', 'tr', 'en']);
   await expect(pressed).toHaveText('Iced Coffees');
 
   // The bag kept both lines and names them, options included, in the new language.
@@ -159,9 +184,10 @@ test('Dil değişiminde sepet, kategori ve arama korunur, içerik o dilde yenide
 
 test('Fiyatlar menünün para birimiyle Intl üzerinden yazılır, dil listesi veriden gelir', async ({
   page,
+  stack,
 }) => {
-  await threeLanguages(page);
-  await page.goto(at('salon-12'));
+  threeLanguages(stack);
+  await page.goto(stack.origin + at('salon-12'));
   const latte = page.getByTestId('product-iced-latte');
   await expect(latte).toBeVisible();
   await expect(latte).toContainText(/€\d/);
@@ -293,7 +319,7 @@ test('Dil her değişimde taze çekilir: geri dönüşte güncel fiyat görünü
   bump = 1000;
   await switchLanguage(page, 'tr');
   await expect(latte).toContainText(formatMoney(base + 1000, 'TRY', 'tr'));
-  expect(requests).toEqual(['', 'en', 'tr']);
+  expect(requests).toEqual(['en', 'tr']);
 });
 
 test('Geciken dil yanıtı, arada sipariş reddiyle yapılan yenilemeyi bozmaz', async ({ page }) => {
@@ -353,9 +379,10 @@ test('Geciken dil yanıtı, arada sipariş reddiyle yapılan yenilemeyi bozmaz',
 
 test('Dil seçici yalnız klavyeyle üç dil arasında gezilir, odak kontrolde kalır', async ({
   page,
+  stack,
 }) => {
-  await threeLanguages(page);
-  await page.goto(at('salon-12'));
+  threeLanguages(stack);
+  await page.goto(stack.origin + at('salon-12'));
   const select = page.getByTestId('language');
   await expect(select.locator('option')).toHaveText(['Türkçe', 'English', 'Deutsch']);
   // English answers only after German was chosen: the second change comes while the first is

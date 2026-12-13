@@ -1,41 +1,12 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { proxyTrust } from './proxy-config.mjs';
+import { apiOrigin, apiRequestHeaders } from './api-upstream';
+import { POINT_HEADER } from './point-header';
+
+export { apiRequestHeaders } from './api-upstream';
 
 const API_PREFIX = '/api/v1/';
 
-// next.config rewrites are frozen into the build output. Resolving the API origin here, at
-// request time, lets the same build run against whatever QR_API_ORIGIN it is started with.
-function apiOrigin() {
-  return new URL(process.env.QR_API_ORIGIN || 'http://127.0.0.1:3180').origin;
-}
-
-/** One address as the edge wrote it; the API parses it strictly (client-address.ts). */
-const SINGLE_ADDRESS = /^[0-9A-Fa-f:.]{2,45}$/;
-
-/**
- * Headers the API trusts from this proxy alone (apps/api/src/rate-limit/client-address.ts). Any
- * inbound copy is dropped, so a browser can never speak for the proxy. With QR_PROXY_SECRET and
- * QR_CLIENT_ADDRESS_HEADER set (always together, proxy-config.mjs), the secret is sent and the
- * client address is copied from the header that the edge in front of this server sets and
- * overwrites (e.g. a load balancer's client-IP header). Next itself offers no unspoofable client
- * address. A value that is not exactly one address (a list, a repeated header) is not forwarded:
- * nothing says which entry the edge wrote, and the API then limits the request per point.
- */
-export function apiRequestHeaders(
-  inbound: Headers,
-  env: Readonly<Record<string, string | undefined>> = process.env,
-): Headers {
-  const headers = new Headers();
-  inbound.forEach((value, name) => {
-    if (!name.toLowerCase().startsWith('x-qr-')) headers.set(name, value);
-  });
-  const trust = proxyTrust(env);
-  if (!trust) return headers;
-  headers.set('x-qr-proxy-secret', trust.secret);
-  const address = inbound.get(trust.addressHeader)?.trim();
-  if (address && SINGLE_ADDRESS.test(address)) headers.set('x-qr-client-address', address);
-  return headers;
-}
+const GUEST_PAGE = /^\/q\/([^/]+)$/;
 
 function contentSecurityPolicy(nonce: string) {
   const dev = process.env.NODE_ENV === 'development';
@@ -69,6 +40,9 @@ export function proxy(request: NextRequest) {
   const nonce = btoa(crypto.randomUUID());
   const policy = contentSecurityPolicy(nonce);
   const headers = new Headers(request.headers);
+  headers.delete(POINT_HEADER);
+  const point = GUEST_PAGE.exec(pathname)?.[1];
+  if (point) headers.set(POINT_HEADER, point);
   headers.set('x-nonce', nonce);
   headers.set('Content-Security-Policy', policy);
   const response = NextResponse.next({ request: { headers } });
@@ -77,13 +51,5 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: [
-    {
-      source: '/((?!_next/static|_next/image).*)',
-      missing: [
-        { type: 'header', key: 'next-router-prefetch' },
-        { type: 'header', key: 'purpose', value: 'prefetch' },
-      ],
-    },
-  ],
+  matcher: [{ source: '/((?!_next/static|_next/image).*)' }],
 };

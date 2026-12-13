@@ -189,6 +189,9 @@ importers:
 
   apps/storefront:
     dependencies:
+      '@qr/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
       '@qr/guest-theme':
         specifier: workspace:*
         version: link:../../packages/guest-theme
