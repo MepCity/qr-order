@@ -18,18 +18,18 @@ Hedef basit bir ilk sürüm değil, müşteriyle görüşmeden büyük oranda ta
 - Commit mesajı tek satır, kısa ve açıklayıcıdır. Yapay zekâ imzası eklenmez.
 - Müşteriyle henüz teknik görüşme yapılmadı. Müşteriye özgü her şey ayar veya bağlantı olarak kurulur, gerçek sağlayıcı yokken simülatör kullanılır. Simülatörde çalışan bağlantı canlıya hazır diye raporlanmaz.
 
-## Bugünkü durum (commit `1d5aa4f`)
+## Bugünkü durum (commit `d4b0c2d`)
 
 Çalışan: Türkçe ve İngilizce misafir menüsü (Luwi Ataşehir, 20 kategori, 147 fiyatlı satır), ürün penceresi, satır ve sipariş notları, nokta kapsamlı sepet, bağlantı kopmasında güvenli tekrar, sunucuda fiyat ve kural doğrulaması, satır düzeyinde güvenlikle işletme ayrımı, PostgreSQL'e sipariş turu kaydı.
 
-Yok: yönetim paneli, personel hesapları, mutfak ve bar ekranı, açık adisyon, tahsilat, oda hesabı, kasa ve yazarkasa bağlantısı, ürün seçenekleri, şube katmanı, şema sürümleme.
+Yok: yönetim paneli, personel hesapları, mutfak ve bar ekranı, açık adisyon, tahsilat, oda hesabı, kasa ve yazarkasa bağlantısı, ürün seçenekleri.
 
 Doğrulama (13 Aralık 2026, bu oturumda çalıştırıldı):
 
 | Komut               | Sonuç                                                                    |
 | ------------------- | ------------------------------------------------------------------------ |
-| `pnpm verify`       | 133 birim testi ve gerçek PostgreSQL üzerinde 29 entegrasyon testi geçti |
-| `pnpm verify:e2e`   | 64 tarayıcı testi geçti (telefon ve masaüstü), kendi açtığı ortamda      |
+| `pnpm verify`       | 224 birim testi ve gerçek PostgreSQL üzerinde 60 entegrasyon testi geçti |
+| `pnpm verify:e2e`   | 68 tarayıcı testi geçti (telefon ve masaüstü), kendi açtığı ortamda      |
 | `pnpm format:check` | Temiz                                                                    |
 
 Bağımsız denetim (`b9af130`) 4 kritik, 13 yüksek önemde bulgu çıkardı; A aşamasında 19 kalem kapandı. Hiçbiri yerel demoyu bozmaz, kritik olanlar herkese açık yayını engeller. Tam liste: [teknik-borc.md](teknik-borc.md).
@@ -57,4 +57,11 @@ Değişiklik geçmişi için `git log` esas alınır.
 
 ## Sıradaki iş
 
-A aşamasından kalan araç düzeni (ESLint, ortak `tsconfig`, sürüm sabitleme). Ardından B aşaması: [veri modeli](veri-modeli.md), geçiş aracı ve roller.
+Çalışma 13 Aralık 2026'da B aşamasının ortasında bilinçli olarak durduruldu. `main` dalı temiz ve doğrulanmış durumdadır.
+
+- **Tamamlanan:** A aşaması (sağlamlaştırma) ve B1 (sürümlü şema, şube hiyerarşisi, ayar kalıtımı, rastgele QR anahtarı, iki şubeli Luwi örnek verisi). Son doğrulama `d4b0c2d` üzerinde: 224 birim, 60 entegrasyon, 68 tarayıcı testi geçti.
+- **Yarım kalan (B2):** B1 incelemesindeki R1–R8 düzeltmeleri, ziyaret yaşam döngüsü, oturum açma hız sınırı ve temizlik işi. Görev yarıda durduruldu; yarım değişiklikler `git stash` içinde "B2 yarim" adıyla duruyor (61 dosya). **Doğrulanmadı ve gözden geçirilmedi.**
+- **Devam ederken:** `git stash list` ile kaydı bulun. Ya `git stash pop` ile açıp eksikleri tamamlayın ve `pnpm lint`, `pnpm format:check`, `pnpm verify`, `pnpm verify:e2e` komutlarının hepsini geçirin, ya da kaydı bırakıp görevi baştan verin. Görevin tam tanımı [teknik-borc.md](teknik-borc.md) içindeki R1–R8 kalemleri ile [veri-modeli.md](veri-modeli.md) içindeki ziyaret, hız sınırı ve temizlik bölümleridir.
+- **B2'den sonra:** C aşaması (ürün seçenekleri, set menü, çeviri katmanı, sunucuda çizim).
+
+3180 ve 3181 bağlantı noktalarında bu oturumdan önce başlatılmış eski bir demo çalışıyor olabilir; güncel kodla uyumsuzdur. Kapatıp `pnpm demo` ile yeniden başlatın.
