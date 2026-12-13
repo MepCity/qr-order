@@ -1,6 +1,6 @@
 # Veri modeli tasarımı (B aşaması)
 
-Durum: tasarım, uygulanmadı. A aşaması kapandıktan sonra uygulanır. Mevcut veritabanları geçici olduğundan veri taşıma gerekmez; şema yeni geçiş dosyalarıyla baştan kurulur.
+Durum: B1 uygulandı (şema, roller, geçişler, ayarlar, menü, QR anahtarları, örnek veri). Ziyaret yaşam döngüsü (`AUTO`/`STAFF`/`STAY` davranışı), oturum hız sınırı ve temizlik işi B2’ye kaldı; o zamana kadar ziyaretleri örnek veri açar. Uygulamadaki sapmalar en altta.
 
 ## Hedefler
 
@@ -96,3 +96,15 @@ Luwi örnek verisi `@qr/catalog` içinden ayrı bir örnek veri paketine taşın
 - `AUTO` ziyaret boşta kalma süresi dolunca kapanır; kapanan ziyaretin oturumu sipariş veremez.
 - Oturum açma hız sınırı aşıldığında 429 döner ve diğer servis noktaları etkilenmez.
 - A aşamasındaki tüm testler yeni modelde geçer.
+
+## Uygulama notları ve sapmalar (B1)
+
+- **Ek rol `qr_directory`.** `FORCE ROW LEVEL SECURITY` altında sahibi dahil kimse bağlamsız `qr_links` okuyamaz. Anahtar araması yapan `resolve_qr_link` işlevinin sahibi bu yüzden `qr_directory`’dir: giriş yapamaz, yalnız `qr_links` üzerinde sütun düzeyinde okuma ve kendine özel bir politika taşır. `qr_owner` işlevi devretmek için bu role geçebilir ama yetkilerini devralmaz (`INHERIT FALSE`). `qr_staff` ve `qr_worker` şimdilik yetkisiz, giriş yapamayan yer tutuculardır.
+- **Roller geçişte değil, hazırlık adımında kurulur** (`packages/database/src/provision.ts`). Rol ve parola ortama özeldir ve süper kullanıcı ister; geçişler yalnız `qr_owner` ile çalışır ve süper kullanıcıyla çalıştırılmayı reddeder.
+- **Sahip araçlarının işletme bağlamı.** Örnek veri, test verisi ve ayar yazıcısı `withTenant` (`packages/database/src/tenant-context.ts`) ile tek işlem içinde açıkça bir işletme bağlamı kurar. `set_config` yalnız bu yardımcıda ve API’deki `scopeToTenantOf`’ta geçer (ESLint ve birim testleriyle denetlenir). Bütün işletmelere dokunması gereken bir veri geçişi bunu kendi SQL dosyasında görünür biçimde yapar.
+- **Ayar sürümü** bir sayaç değil, noktaya katkı veren kayıtlı belgelerin (düzey, düğüm, içerik) ve işletme yeteneklerinin SHA-256 özetinin ilk 32 karakteridir. Herhangi bir katkı değişince değişir, aynı içeriğe dönünce eski değeri alır. `settings.version` sütunu düğüm başına yazma sayacı olarak kalır.
+- **Doğrulanamayan kayıtlı belge** atlanmaz; sipariş `SETTINGS_INVALID` nedeniyle kapanır, çünkü atlamak alt düzeyin daralttığını sessizce genişletebilir.
+- **Kilit protokolü.** Sipariş işletme, şube, alan ve nokta satırlarını, ziyareti ve sipariş edilen menü kalemlerini `FOR SHARE` ile kilitler; harcama limiti varsa ziyaret kilidi dışlayıcıdır. Ayar yazıcısı değiştirdiği düğümü kilitler. D aşamasındaki yönetim yazıcıları (menü bağlama dahil) aynı kuralı izlemelidir.
+- **Servis saatleri** şubenin saat diliminde değerlendirilir; gece yarısını aşan pencere (`22:00–02:00`) ve `24:00` kapanışı desteklenir.
+- **Varsayılan dil zorunluluğu** veritabanında değil, yazma katmanında (`checkTenantDefinition`) denetlenir; veritabanı çok dilli metnin biçimini ve varsayılan dilin şube dilleri arasında olmasını zorlar.
+- **Örnek veri** `@qr/catalog` yerine `@qr/sample-data` paketindedir ve `@qr/database`’in yazıcısını kullanır; `@qr/catalog` kaldırıldı.

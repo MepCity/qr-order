@@ -9,6 +9,7 @@ import type { Basket } from './requests.js';
  * Built from an explicit, positional list of fields rather than the parsed object, so key
  * order, schema defaults and fields added later cannot change it. A new field that changes
  * what is ordered requires a new version prefix; rows keep the version they were written with.
+ * v2: policyVersion became the settings version string.
  */
 export function fingerprint(input: Basket): string {
   const canonical = [
@@ -17,5 +18,5 @@ export function fingerprint(input: Basket): string {
     normalizeNote(input.note),
     input.items.map((i) => [i.productId, i.expectedUnitMinor, i.quantity, normalizeNote(i.note)]),
   ];
-  return 'v1:' + sha256Hex(JSON.stringify(canonical));
+  return 'v2:' + sha256Hex(JSON.stringify(canonical));
 }

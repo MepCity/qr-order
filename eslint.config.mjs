@@ -15,9 +15,10 @@ const root = fileURLToPath(new URL('.', import.meta.url));
 const projects = [
   'apps/api/tsconfig.test.json',
   'apps/storefront/tsconfig.json',
-  'packages/catalog/tsconfig.test.json',
+  'packages/database/tsconfig.test.json',
   'packages/domain/tsconfig.test.json',
   'packages/guest-theme/tsconfig.json',
+  'packages/sample-data/tsconfig.test.json',
 ];
 
 const tsFiles = ['**/*.{ts,tsx,mts,cts}'];
@@ -190,7 +191,7 @@ export default tseslint.config(
   // is the honest type and the assertions are the validation. A throwing `!` is also an
   // acceptable failure mode there. Production code keeps all of these rules.
   {
-    files: ['**/*.test.ts', 'apps/storefront/e2e/**/*.ts'],
+    files: ['**/*.test.ts', '**/test/**/*.ts', 'apps/storefront/e2e/**/*.ts'],
     rules: {
       '@typescript-eslint/no-unsafe-assignment': 'off',
       '@typescript-eslint/no-unsafe-member-access': 'off',
@@ -201,8 +202,10 @@ export default tseslint.config(
     },
   },
 
-  // Module boundaries. The dependency direction is domain <- catalog <- apps, and
-  // guest-theme is a leaf that apps consume. Apps never reach into one another.
+  // Module boundaries. The dependency direction is domain <- database <- sample-data, and apps
+  // depend on packages, never the reverse. guest-theme is a leaf that apps consume. Apps never
+  // reach into one another. sample-data is seed and fixture data: production code never imports
+  // it (apps may use it in tests only, enforced below).
   {
     files: ['packages/domain/**/*.ts'],
     rules: forbidImports([
@@ -210,11 +213,20 @@ export default tseslint.config(
     ]),
   },
   {
-    files: ['packages/catalog/**/*.ts'],
+    files: ['packages/database/**/*.ts'],
     rules: forbidImports([
       {
         group: ['@qr/*', '!@qr/domain'],
-        message: '@qr/catalog may depend on @qr/domain only.',
+        message: '@qr/database may depend on @qr/domain only.',
+      },
+    ]),
+  },
+  {
+    files: ['packages/sample-data/**/*.ts'],
+    rules: forbidImports([
+      {
+        group: ['@qr/*', '!@qr/domain', '!@qr/database'],
+        message: '@qr/sample-data may depend on @qr/domain and @qr/database only.',
       },
     ]),
   },
@@ -234,19 +246,32 @@ export default tseslint.config(
     ]),
   },
   {
+    files: ['apps/api/src/**/*.ts'],
+    rules: forbidImports([
+      { group: ['@qr/storefront', '@qr/storefront/*'], message: 'Apps must not import apps.' },
+      { group: ['@qr/sample-data'], message: 'Sample data is for seeds and tests only.' },
+    ]),
+  },
+  {
     files: ['apps/storefront/**/*.{ts,tsx}'],
     rules: forbidImports([
       { group: ['@qr/api', '@qr/api/*'], message: 'Apps must not import apps.' },
+      {
+        group: ['@qr/database', '@qr/sample-data'],
+        message: 'The storefront talks to the API only, never to the database packages.',
+      },
     ]),
   },
 
-  // The tenant context is set by exactly one helper (apps/api/src/database.ts). The unit test in
-  // apps/api/test/unit/tenant-scope.test.ts stays as well: it also catches `SET qr.tenant` and
-  // proves the call sits inside the helper. Integration tests call set_config on purpose to probe
-  // row-level security, which is why this rule covers source folders only.
+  // The tenant context is set by exactly one helper per side: scopeToTenantOf in
+  // apps/api/src/database.ts for the guest API, withTenant in packages/database/src/
+  // tenant-context.ts for owner tooling (seed, fixtures, admin writers). The unit tests in
+  // apps/api/test/unit/tenant-scope.test.ts and packages/database/test/unit/tenant-context.test.ts
+  // stay as well: they also catch `SET qr.tenant`. Integration tests call set_config on purpose
+  // to probe row-level security, which is why this rule covers source folders only.
   {
     files: ['apps/api/src/**/*.ts', 'packages/*/src/**/*.ts'],
-    ignores: ['apps/api/src/database.ts'],
+    ignores: ['apps/api/src/database.ts', 'packages/database/src/tenant-context.ts'],
     rules: {
       'no-restricted-syntax': [
         'error',

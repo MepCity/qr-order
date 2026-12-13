@@ -15,7 +15,7 @@ const TOKEN = /^[a-f0-9]{64}$/;
 
 export type StoredPending = Attempt & { token: string; expiresAt: number };
 
-const slot = (code: string) => 'qr:pending:v1:' + code;
+const slot = (code: string) => 'qr:pending:v2:' + code;
 
 function storage(): Storage | undefined {
   try {

@@ -3,9 +3,10 @@ import { useState, useEffect } from 'react';
 import { QrCode } from 'lucide-react';
 import type { Lang, MenuData } from '../types';
 import Menu from './Menu';
+import { TOKEN_PATTERN, isApiMenu, toMenuData } from './menuData';
 import Shopping from './Shopping';
 
-export default function Storefront({ code }: { code: string }) {
+export default function Storefront({ token: code }: { token: string }) {
   const [lang, setLang] = useState<Lang>('tr');
   const [attempt, retry] = useState(0);
   const [state, setState] = useState<MenuData | 'loading' | 'invalid' | 'unavailable'>('loading');
@@ -20,33 +21,33 @@ export default function Storefront({ code }: { code: string }) {
       (typeof state === 'object' ? state.venue + ' · ' : '') + (lang === 'tr' ? 'Menü' : 'Menu');
   }, [lang, state]);
   useEffect(() => {
-    if (!/^[a-z0-9-]{3,64}$/.test(code)) {
+    if (!TOKEN_PATTERN.test(code)) {
       setState('invalid');
       return;
     }
     const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]);
+    // Names come localised from the API; the language switch stays instant, so the branch default
+    // and English are fetched together. Unknown locales fall back to the branch default.
+    const fetchMenu = async (locale: string) => {
+      const response = await fetch('/api/v1/q/' + code + '/menu?locale=' + locale, {
+        cache: 'no-store',
+        signal,
+      });
+      if (response.status === 404) return 'invalid' as const;
+      if (!response.ok) throw Error();
+      const body: unknown = await response.json();
+      if (!isApiMenu(body)) throw Error();
+      return body;
+    };
     async function load() {
       try {
-        const response = await fetch('/api/v1/points/' + code + '/menu', {
-          cache: 'no-store',
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
-        });
-        if (response.status === 404) {
+        const [primary, english] = await Promise.all([fetchMenu('tr'), fetchMenu('en')]);
+        if (primary === 'invalid' || english === 'invalid') {
           setState('invalid');
           return;
         }
-        if (!response.ok) throw Error();
-        // The checks below reject a body that does not look like a menu.
-        const data = (await response.json()) as MenuData;
-        // `mode` only switches the demo notices; it never decides whether the menu opens.
-        if (
-          !Array.isArray(data.items) ||
-          !Array.isArray(data.categories) ||
-          !data.policy ||
-          !Array.isArray(data.policy.methods) ||
-          !Number.isSafeInteger(data.policy.version)
-        )
-          throw Error();
+        const data: MenuData = toMenuData(primary, english);
         if (!controller.signal.aborted) setState(data);
       } catch {
         if (!controller.signal.aborted) setState('unavailable');

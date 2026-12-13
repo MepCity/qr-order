@@ -14,7 +14,11 @@ const note = z
   })
   .default('');
 
-export const codeSchema = z.string().regex(/^[a-z0-9-]{3,64}$/);
+/** `?locale=` on the menu: a well-formed tag; whether the branch offers it is decided later. */
+export const localeQuery = z
+  .string()
+  .regex(/^[A-Za-z]{2,3}(-[A-Za-z]{2})?$/)
+  .optional();
 export const requestKey = z.uuid();
 
 const line = z.strictObject({
@@ -32,7 +36,8 @@ const line = z.strictObject({
 // each line is priced and stored separately.
 export const basket = z.strictObject({
   payment: z.enum(PAYMENT_METHODS),
-  policyVersion: z.int().positive(),
+  /** The settings version the guest saw in the menu (`settings.version`). */
+  policyVersion: z.string().regex(/^[a-f0-9]{32}$/),
   note,
   items: z.array(line).min(ORDER_LIMITS.minLines).max(ORDER_LIMITS.maxLines),
 });

@@ -1,6 +1,6 @@
 /**
  * Single source of truth for order input limits. The API schemas import these values;
- * the CHECK constraints in apps/api/sql/001_init.sql mirror them as a last line of defence.
+ * the CHECK constraints in packages/database/migrations mirror them as a last line of defence.
  */
 export const ORDER_LIMITS = Object.freeze({
   minQuantity: 1,

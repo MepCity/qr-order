@@ -1,28 +1,24 @@
 import { Pool, type PoolClient } from 'pg';
-import type { PaymentPolicyInput } from '@qr/domain';
+import { hashQrToken, isQrToken } from '@qr/database';
 import type { DatabaseConfig } from './config.js';
 import { notFound } from './errors.js';
 import { describeError, type LogSink } from './logging.js';
-
-export interface Point extends PaymentPolicyInput {
-  tenant_id: string;
-  id: string;
-  label: string;
-  venue: string;
-  brand: string;
-  currency: string;
-}
+import { loadPoint, type Point } from './point.repository.js';
 
 /**
- * The only place that sets the tenant context (enforced by a unit test). The setting is
- * transaction-local, so it cannot follow this client back into the pool.
+ * The only place in the guest API that sets the tenant context (enforced by a unit test and
+ * ESLint). resolve_qr_link is a SECURITY DEFINER lookup by token hash; an unknown and a revoked
+ * token both return no row and take this same path. The setting is transaction-local, so it
+ * cannot follow this client back into the pool.
  */
-async function scopeToTenantOf(db: PoolClient, code: string): Promise<void> {
-  const scope = await db.query<{ tenant: string }>(
-    "SELECT set_config('qr.tenant', tenant_for_code($1)::text, true) AS tenant",
-    [code],
+async function scopeToTenantOf(db: PoolClient, token: string): Promise<string> {
+  const scope = await db.query<{ tenant: string; point_id: string }>(
+    "SELECT set_config('qr.tenant', l.tenant_id::text, true) AS tenant, l.point_id FROM resolve_qr_link($1) AS l",
+    [hashQrToken(token)],
   );
-  if (!scope.rows[0]?.tenant) throw notFound('UNKNOWN_POINT');
+  const pointId = scope.rows[0]?.point_id;
+  if (!pointId) throw notFound('UNKNOWN_POINT');
+  return pointId;
 }
 
 export class Database {
@@ -52,22 +48,18 @@ export class Database {
     await this.pool.query('SELECT 1');
   }
 
-  /** Runs `fn` in one transaction scoped to the tenant that owns the point `code`. */
-  async atPoint<T>(code: string, fn: (db: PoolClient, p: Point) => Promise<T>): Promise<T> {
+  /**
+   * Runs `fn` in one transaction scoped to the tenant of the point behind QR token `token`.
+   * A malformed token never reaches the database but fails exactly like an unknown one.
+   */
+  async atPoint<T>(token: string, fn: (db: PoolClient, p: Point) => Promise<T>): Promise<T> {
+    if (!isQrToken(token)) throw notFound('UNKNOWN_POINT');
     const db = await this.pool.connect();
     let discard = false;
     try {
       await db.query('BEGIN');
-      await scopeToTenantOf(db, code);
-      // Unlocked read: menu, session and receipt only need a consistent statement snapshot.
-      // The order transaction re-reads and locks the policy columns it relies on.
-      const { rows } = await db.query<Point>(
-        `SELECT p.*,v.name as venue,v.brand,v.currency FROM points p
-     JOIN venues v ON v.id=p.tenant_id WHERE p.code=$1`,
-        [code],
-      );
-      if (!rows[0]) throw notFound('UNKNOWN_POINT');
-      const result = await fn(db, rows[0]);
+      const point = await loadPoint(db, await scopeToTenantOf(db, token));
+      const result = await fn(db, point);
       await db.query('COMMIT');
       return result;
     } catch (error) {

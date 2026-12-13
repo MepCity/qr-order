@@ -1,0 +1,166 @@
+import type { PaymentMethod, SettingsDocument } from '@qr/domain';
+import type { ProductDefinition, SectionDefinition, TenantDefinition } from '@qr/database';
+import { atasehirCatalog } from './atasehir-catalog.js';
+import { kadikoyProducts, kadikoySections } from './kadikoy-menu.js';
+
+/**
+ * VAT rates are placeholders that have not been checked with the venue or an accountant:
+ * 10% for food and drink served on site, 20% for merchandise.
+ */
+const FOOD_TAX_BP = 1000;
+const MERCHANDISE_TAX_BP = 2000;
+
+const BAR_SECTIONS = new Set([
+  'sicak-kahveler',
+  'soguk-kahveler',
+  'caylar',
+  'milkshakeler',
+  'frozenlar',
+  'mesrubatlar',
+]);
+
+/** Section order of the Ataşehir menu as guests saw it before menus were stored per branch. */
+const ATASEHIR_SECTION_ORDER = [
+  'sicak-kahveler',
+  'soguk-kahveler',
+  'tatlilar',
+  'kampanyalar',
+  'kahvalti',
+  'baslangiclar',
+  'salatalar',
+  'pizzalar',
+  'burgerler',
+  'tavuk-yemekleri',
+  'et-yemekleri',
+  'makarna-hamur',
+  'balik-yemekleri',
+  'pide-lahmacun',
+  'tostlar',
+  'atistirmalik',
+  'caylar',
+  'milkshakeler',
+  'frozenlar',
+  'mesrubatlar',
+] as const;
+
+/** Bundles that need a drink or burger choice before a ticket is actionable (no options yet). */
+export const BUNDLES_WITHOUT_OPTIONS: ReadonlySet<string> = new Set([
+  'cajun-tavuk-icecek',
+  'karisik-pizza-icecek',
+  'burger-cesitleri-icecek',
+  'kusbasi-kasarli-pide-icecek',
+  '2-lahmacun-icecek-sutlac',
+]);
+
+const KADIKOY_KITCHEN = new Set(['tatlilar', 'sandvicler']);
+
+function luwiProducts(): ProductDefinition[] {
+  const products: ProductDefinition[] = atasehirCatalog.items.map((item) => ({
+    id: item.id,
+    name: { tr: item.name, en: item.nameEn },
+    taxRateBp: FOOD_TAX_BP,
+    station: BAR_SECTIONS.has(item.categoryId) ? 'BAR' : 'KITCHEN',
+  }));
+  const sectionOf = new Map(
+    kadikoySections.flatMap((section) => section.items.map(([id]) => [id, section.id] as const)),
+  );
+  for (const product of kadikoyProducts) {
+    const section = sectionOf.get(product.id) ?? '';
+    products.push({
+      id: product.id,
+      name: product.name,
+      taxRateBp: product.merchandise ? MERCHANDISE_TAX_BP : FOOD_TAX_BP,
+      station: product.merchandise ? 'COUNTER' : KADIKOY_KITCHEN.has(section) ? 'KITCHEN' : 'BAR',
+    });
+  }
+  return products;
+}
+
+function atasehirSections(): SectionDefinition[] {
+  return ATASEHIR_SECTION_ORDER.map((id) => {
+    const category = atasehirCatalog.categories.find((c) => c.id === id);
+    if (!category) throw new Error('Unknown Ataşehir category ' + id);
+    return {
+      id,
+      name: { tr: category.name, en: category.nameEn },
+      items: atasehirCatalog.items
+        .filter((item) => item.categoryId === id)
+        .map((item) => ({
+          productId: item.id,
+          priceMinor: item.priceMinor,
+          available: !BUNDLES_WITHOUT_OPTIONS.has(item.id),
+        })),
+    };
+  });
+}
+
+function kadikoyMenuSections(): SectionDefinition[] {
+  return kadikoySections.map((section) => ({
+    id: section.id,
+    name: section.name,
+    items: section.items.map(([productId, lira]) => ({ productId, priceMinor: lira * 100 })),
+  }));
+}
+
+const methods = (...list: PaymentMethod[]): SettingsDocument => ({ payment: { methods: list } });
+
+const branch = {
+  currency: 'TRY',
+  timeZone: 'Europe/Istanbul',
+  locales: ['tr', 'en'],
+  defaultLocale: 'tr',
+} as const;
+
+export const luwi: TenantDefinition = {
+  name: 'Luwi House Coffee',
+  capabilities: ['ONLINE', 'PAY_LATER', 'ROOM_CHARGE'],
+  settings: methods('ONLINE', 'PAY_LATER', 'ROOM_CHARGE'),
+  products: luwiProducts(),
+  menus: [
+    { key: 'atasehir', name: 'Ataşehir', sections: atasehirSections() },
+    { key: 'kadikoy', name: 'Kadıköy', sections: kadikoyMenuSections() },
+  ],
+  brands: [
+    {
+      name: 'Luwi House Coffee',
+      theme: 'luwi',
+      branches: [
+        {
+          name: 'Ataşehir',
+          ...branch,
+          menu: 'atasehir',
+          areas: [
+            {
+              name: 'Salon',
+              settings: methods('PAY_LATER'),
+              points: [{ alias: 'salon-12', label: 'Salon • Masa 12', kind: 'TABLE' }],
+            },
+            {
+              name: 'Bahçe',
+              settings: methods('ONLINE'),
+              points: [{ alias: 'bahce-7', label: 'Bahçe • Masa 7', kind: 'TABLE' }],
+            },
+            {
+              // Rooms of the Livinton Hotel above the branch.
+              name: 'Otel',
+              settings: methods('ONLINE', 'ROOM_CHARGE'),
+              points: [{ alias: 'oda-204', label: 'Oda 204', kind: 'ROOM' }],
+            },
+          ],
+        },
+        {
+          name: 'Kadıköy',
+          ...branch,
+          menu: 'kadikoy',
+          areas: [
+            {
+              name: 'Salon',
+              settings: methods('PAY_LATER'),
+              points: [{ alias: 'kadikoy-5', label: 'Masa 5', kind: 'TABLE' }],
+            },
+          ],
+        },
+      ],
+    },
+  ],
+};

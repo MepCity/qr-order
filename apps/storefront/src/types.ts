@@ -9,7 +9,10 @@ export type MenuData = {
   brand: string;
   point: string;
   currency: string;
-  policy: { channel: 'CAFE' | 'ROOM'; methods: Method[]; version: number };
+  /** Methods are empty while ordering is closed; `version` is the API settings version. */
+  policy: { methods: Method[]; version: string };
+  /** Whether guests may add notes to lines and rounds at this point. */
+  notes: boolean;
   categories: Named[];
   items: Product[];
 };

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { api, at } from './points';
 
 const itemNote = 'Az buz, şekersiz';
 const orderNote = 'İçecekler birlikte gelsin.';
@@ -15,7 +16,7 @@ async function fitsViewport(page: Page) {
 }
 
 async function addLatte(page: Page, code: string) {
-  await page.goto('/' + code);
+  await page.goto(at(code));
   await page.getByTestId('search').fill('iced latte');
   const product = page.getByTestId('product-iced-latte');
   await expect(product).toBeVisible();
@@ -47,7 +48,7 @@ for (const [code, payment, state, price] of cases) {
     }
     await page.getByTestId('payment-' + payment).click();
     await fitsViewport(page);
-    const path = '/api/v1/points/' + code + '/orders';
+    const path = api(code, 'orders');
     const responsePromise = page.waitForResponse(
       (r) => new URL(r.url()).pathname === path && r.request().method() === 'POST',
     );
@@ -58,7 +59,7 @@ for (const [code, payment, state, price] of cases) {
     expect(await request.headerValue('idempotency-key')).toMatch(/^[a-f0-9-]{36}$/i);
     expect(request.postDataJSON()).toEqual({
       payment,
-      policyVersion: 1,
+      policyVersion: expect.stringMatching(/^[a-f0-9]{32}$/),
       note: orderNote,
       items: [{ productId: 'iced-latte', expectedUnitMinor: price, quantity: 1, note: itemNote }],
     });
@@ -91,7 +92,7 @@ test('Sepet sayfa yenilendiğinde korunur, başka masaya, odaya veya işletmeye 
   await page.reload();
   await expect(page.getByTestId('view-cart')).toBeVisible();
   for (const code of ['bahce-7', 'oda-204', 'diger-1']) {
-    await page.goto('/' + code);
+    await page.goto(at(code));
     await expect(page.getByTestId('open-cart')).toBeVisible();
     await page.getByTestId('open-cart').click();
     await expect(page.getByText('Sepetiniz henüz boş.')).toBeVisible();
@@ -99,12 +100,12 @@ test('Sepet sayfa yenilendiğinde korunur, başka masaya, odaya veya işletmeye 
     await expect(page.getByTestId('submit-order')).toBeHidden();
     await expect(page.getByText(itemNote)).toHaveCount(0);
   }
-  await page.goto('/salon-12');
+  await page.goto(at('salon-12'));
   await expect(page.getByTestId('view-cart')).toBeVisible();
 });
 
 test('Geçersiz QR ile sipariş başlatılamaz', async ({ page }) => {
-  await page.goto('/invalid');
+  await page.goto('/q/invalid');
   await expect(page.getByTestId('point-error')).toBeVisible();
   await expect(page.getByTestId('open-cart')).toHaveCount(0);
   await expect(page.getByTestId('submit-order')).toHaveCount(0);
@@ -157,7 +158,7 @@ test('Sunucu kaydettikten sonra bağlantı koparsa tekrar aynı siparişi dönd�
   await page.getByTestId('open-cart').click();
   await page.getByTestId('payment-PAY_LATER').click();
   const attempts: Array<{ key: string | null; id: string }> = [];
-  await page.route('**/api/v1/points/salon-12/orders', async (route) => {
+  await page.route('**' + api('salon-12', 'orders'), async (route) => {
     const response = await route.fetch();
     expect(response.ok()).toBe(true);
     const { id } = await response.json();
@@ -184,9 +185,9 @@ test('Sunucu kaydettikten sonra bağlantı koparsa tekrar aynı siparişi dönd�
 test('Menü bağlantısı geri geldiğinde aynı QR sayfasından yeniden denenebilir', async ({
   page,
 }) => {
-  const menuRoute = '**/api/v1/points/salon-12/menu';
+  const menuRoute = (url: URL) => url.pathname === api('salon-12', 'menu');
   await page.route(menuRoute, (route) => route.abort('internetdisconnected'));
-  await page.goto('/salon-12');
+  await page.goto(at('salon-12'));
   const error = page.getByTestId('point-error');
   await expect(error).toContainText('Menüye ulaşılamıyor');
   await expect(page.getByTestId('open-cart')).toHaveCount(0);
@@ -198,7 +199,7 @@ test('Menü bağlantısı geri geldiğinde aynı QR sayfasından yeniden deneneb
 });
 
 test('Ürün penceresi klavye odağını alır ve Escape ile ürüne geri verir', async ({ page }) => {
-  await page.goto('/salon-12');
+  await page.goto(at('salon-12'));
   const latte = page.getByTestId('product-iced-latte');
   await latte.focus();
   await page.keyboard.press('Enter');
@@ -213,7 +214,7 @@ test('Ürün penceresi klavye odağını alır ve Escape ile ürüne geri verir'
 });
 
 test('Uzun listenin sonunda kategori seçimi ilk sonucu görünür kılar', async ({ page }) => {
-  await page.goto('/salon-12');
+  await page.goto(at('salon-12'));
   const nav = page.getByRole('navigation', { name: 'Kategoriler' });
   await expect(nav).toBeVisible();
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
@@ -237,4 +238,48 @@ test('Uzun listenin sonunda kategori seçimi ilk sonucu görünür kılar', asyn
     .toBe(true);
   await nav.getByRole('button', { name: 'Tümü' }).click();
   await expect(page.getByTestId('product-iced-latte')).toBeInViewport();
+});
+
+test('Kadıköy masası ortak ürünü Kadıköy fiyatıyla gösterir ve o fiyatla kaydeder', async ({
+  page,
+}) => {
+  await page.goto(at('salon-12'));
+  await page.getByTestId('search').fill('espresso');
+  await expect(page.getByTestId('product-espresso')).toContainText('100');
+  await page.goto(at('kadikoy-5'));
+  await page.getByTestId('search').fill('espresso');
+  const espresso = page.getByTestId('product-espresso');
+  await expect(espresso).toContainText('120');
+  await page.getByTestId('quick-add-espresso').click();
+  await page.getByTestId('view-cart').click();
+  await page.getByTestId('payment-PAY_LATER').click();
+  const responsePromise = page.waitForResponse(
+    (r) =>
+      new URL(r.url()).pathname === api('kadikoy-5', 'orders') && r.request().method() === 'POST',
+  );
+  await page.getByTestId('submit-order').click();
+  const response = await responsePromise;
+  expect(response.ok()).toBe(true);
+  expect(response.request().postDataJSON().items).toEqual([
+    { productId: 'espresso', expectedUnitMinor: 12000, quantity: 1, note: '' },
+  ]);
+  expect(await response.json()).toMatchObject({
+    totalMinor: 12000,
+    items: [{ productId: 'espresso', unitMinor: 12000, quantity: 1 }],
+  });
+  await expect(page.getByTestId('receipt')).toContainText('120');
+});
+
+test('Bilinmeyen veya iptal edilmiş QR kodu tanınmadı ekranını gösterir', async ({ page }) => {
+  const menus: number[] = [];
+  page.on('response', (r) => {
+    if (new URL(r.url()).pathname.endsWith('/menu')) menus.push(r.status());
+  });
+  await page.goto('/q/' + 'A'.repeat(22));
+  const error = page.getByTestId('point-error');
+  await expect(error).toContainText('Bu QR kod tanınmadı');
+  await expect(error.getByRole('button')).toHaveCount(0);
+  await expect(page.getByTestId('open-cart')).toHaveCount(0);
+  expect(menus.length).toBeGreaterThan(0);
+  expect(menus.every((status) => status === 404)).toBe(true);
 });

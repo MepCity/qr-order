@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Catch, type ArgumentsHost, type ExceptionFilter } from '@nestjs/common';
 import { fromBodyParserError, toErrorResponse } from './error-response.js';
+import { sha256Hex } from './hash.js';
 import { describeError, type LogSink } from './logging.js';
 
 export const REQUEST_ID_HEADER = 'X-Request-Id';
@@ -10,6 +11,19 @@ const safeRequestId = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 /** Accepts a caller-supplied correlation id only if it cannot corrupt logs or headers. */
 export function resolveRequestId(inbound: string | string[] | undefined): string {
   return typeof inbound === 'string' && safeRequestId.test(inbound) ? inbound : randomUUID();
+}
+
+/**
+ * The path as logged. A QR token is a bearer credential for its point, so it is replaced by a
+ * short hash: still correlatable across log lines, useless for ordering. The query string is
+ * dropped; only `?locale=` exists.
+ */
+export function loggedPath(url: string | undefined): string {
+  const path = (url ?? '').split('?')[0] ?? '';
+  return path.replace(
+    /^\/v1\/q\/([^/]+)/,
+    (_, token: string) => '/v1/q/~' + sha256Hex(token).slice(0, 12),
+  );
 }
 
 function requestIdOf(res: ServerResponse): string | undefined {
@@ -34,8 +48,7 @@ export function requestLogger(log: LogSink) {
         event: 'http_request',
         requestId,
         method: req.method,
-        // The query string is not logged; the API does not use one.
-        path: (req.url ?? '').split('?')[0],
+        path: loggedPath(req.url),
         status: res.statusCode,
         aborted: !res.writableFinished,
         durationMs: Number((process.hrtime.bigint() - started) / 1000n) / 1000,

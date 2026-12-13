@@ -80,8 +80,9 @@ export function classifyFailure(
   }
   if (status === 409 && message === 'REQUEST_KEY_REUSED') return keep('unknown');
   if (status === 409 && message === 'IN_PROGRESS') return keep('retry');
-  if (status === 409 && message === 'POINT_CLOSED') return drop('closed');
-  if (message === 'TOTAL_LIMIT') return drop('limit');
+  if (status === 409 && (message === 'POINT_CLOSED' || message === 'ORDERING_CLOSED'))
+    return drop('closed');
+  if (message === 'TOTAL_LIMIT' || message === 'SPEND_LIMIT') return drop('limit');
   if (status === 400 || status === 422) return drop('invalid');
   if (status === 409) {
     const issues =

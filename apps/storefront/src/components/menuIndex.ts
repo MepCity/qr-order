@@ -11,9 +11,8 @@ const terms = (value: { name: string; nameEn: string }) =>
 // ID globally since the same ID can carry different prices across tenants.
 export function indexMenu(data: MenuData) {
   const theme = guestTheme(data.brand);
-  const ranks = new Map(theme.categoryOrder.map((id, i) => [id, i]));
-  const rank = (id: string) => ranks.get(id) ?? ranks.size;
-  const categories = [...data.categories].sort((a, b) => rank(a.id) - rank(b.id));
+  // Section order comes from the menu itself (menu_sections.position).
+  const categories = data.categories;
   const groups = categories.map((category) => ({
     category,
     terms: terms(category),

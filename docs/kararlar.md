@@ -4,7 +4,7 @@ Bu kayıt tasarım kararlarını ve sonraki aşamaların sınırlarını tanıml
 
 ## 01 · Aynı kurallar, farklı arayüzler
 
-İlk aşamada pnpm ile yönetilen tek bir TypeScript deposu kullanıyoruz. `@qr/domain` kanal ve ödeme kurallarını, `@qr/catalog` menü modelini ve örnek veriyi kapsar. Örnek fiyatlar, ürünler ve konumlar işletme onayı gerektirir.
+İlk aşamada pnpm ile yönetilen tek bir TypeScript deposu kullanıyoruz. `@qr/domain` saf iş kurallarını (fiyat, ödeme, ayar çözümleme, dil), `@qr/database` şemayı, geçişleri ve sahip araçlarını, `@qr/sample-data` örnek veriyi kapsar. Örnek fiyatlar, ürünler ve konumlar işletme onayı gerektirir.
 
 NestJS API, PostgreSQL'e `pg` üzerinden parametreli SQL ile erişir. İşlem bütünlüğü gerektiren yazmalar aynı bağlantıda yürütülür. İleride Next.js menüsü ve personel ekranları aynı API'yi kullanacak. Ürün fiyatını, satışa uygunluğu, seçenek farklarını ve toplamı sunucu yeniden hesaplayacak. Para tutarları en küçük para biriminde tamsayı olarak işlenecek.
 
@@ -46,3 +46,9 @@ Ayarlar işletme, şube, alan ve servis noktası düzeyinde verilir; alt düzey 
 ## 07 · Hazırlığa gönderim ayrı bir adımdır
 
 Sipariş kaydı, ödeme doğrulaması, mali kayıt ve hazırlığa gönderim ayrı durumlardır. Yazarkasa yükümlülüğü siparişin hazırlığa gönderildiği ana bağlı olduğundan, gönderim adımı önüne mali kayıt adımı takılabilecek şekilde tasarlanır. Mali kayıt bağlantısı kapalıyken adım atlanır, açıkken sonucu beklenir.
+
+## 08 · Sahip rolü de satır güvenliğine tabidir
+
+Tüm tablolarda `FORCE ROW LEVEL SECURITY` açıktır; `qr_owner` bile işletme bağlamı olmadan satır görmez. Örnek veri, test verisi ve yönetim yazıcıları bağlamı `withTenant` ile tek işlem içinde açıkça kurar; misafir API’si bağlamı QR anahtarının özetinden kurar. Anahtar araması, giriş yapamayan ve yalnız `qr_links` okuyabilen `qr_directory` rolüne ait bir `SECURITY DEFINER` işlevle yapılır. Böylece işletmeler arası okuma tek, dar ve denetlenebilir bir noktada kalır.
+
+Ayar sürümü, noktaya katkı veren ayar belgelerinin ve ödeme yeteneklerinin içerik özetidir. İstemci bu değeri siparişte geri gönderir; arada herhangi bir düzeyde değişiklik olduysa sipariş `POLICY_CHANGED` ile durur.

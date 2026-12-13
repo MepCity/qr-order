@@ -5,4 +5,5 @@ const config = loadConfig(process.env);
 const app = await createApp(config);
 app.enableShutdownHooks();
 await app.listen(config.port, config.host);
-console.log('QR demo: ' + (await app.getUrl()) + '/v1/points/salon-12/menu');
+// Demo links carry per-run QR tokens; scripts/lab.mjs prints them from the seed record.
+console.log('QR API: ' + (await app.getUrl()));

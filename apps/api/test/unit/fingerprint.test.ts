@@ -5,7 +5,7 @@ import { basket, type Basket } from '../../src/requests.js';
 const parsed = (raw: unknown) => basket.parse(raw);
 const body = {
   payment: 'PAY_LATER',
-  policyVersion: 1,
+  policyVersion: 'a'.repeat(32),
   note: 'Birlikte gelsin',
   items: [{ productId: 'iced-latte', expectedUnitMinor: 18000, quantity: 2, note: 'Az buzlu' }],
 };
@@ -13,7 +13,7 @@ const body = {
 describe('fingerprint', () => {
   it('is versioned and deterministic', () => {
     const a = fingerprint(parsed(body));
-    expect(a).toMatch(/^v1:[a-f0-9]{64}$/);
+    expect(a).toMatch(/^v2:[a-f0-9]{64}$/);
     expect(fingerprint(parsed(structuredClone(body)))).toBe(a);
   });
 
@@ -21,7 +21,7 @@ describe('fingerprint', () => {
     const reordered = {
       items: [{ note: 'Az buzlu', quantity: 2, expectedUnitMinor: 18000, productId: 'iced-latte' }],
       note: 'Birlikte gelsin',
-      policyVersion: 1,
+      policyVersion: 'a'.repeat(32),
       payment: 'PAY_LATER',
     };
     expect(fingerprint(parsed(reordered))).toBe(fingerprint(parsed(body)));
@@ -50,7 +50,7 @@ describe('fingerprint', () => {
 
   it.each([
     ['payment', { payment: 'ONLINE' }],
-    ['policy version', { policyVersion: 2 }],
+    ['policy version', { policyVersion: 'b'.repeat(32) }],
     ['round note', { note: 'Ayrı gelsin' }],
     ['quantity', { items: [{ ...body.items[0], quantity: 3 }] }],
     ['price', { items: [{ ...body.items[0], expectedUnitMinor: 19000 }] }],

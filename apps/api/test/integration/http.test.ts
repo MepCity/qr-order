@@ -1,0 +1,142 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import { describe, expect, it } from 'vitest';
+import { createApp } from '../../src/app.js';
+import { client, config, runtimeUrl, sha, tokenOf, useApi } from './support.js';
+
+const api = useApi();
+const { request, guest, cartFor } = client(api);
+const cafe = tokenOf('salon-12');
+
+describe('HTTP boundary', () => {
+  const post = (headers: Record<string, string>, body: string) =>
+    fetch(api.origin + '/v1/q/' + cafe + '/orders', { method: 'POST', headers, body }).then(
+      async (r) => ({
+        status: r.status,
+        data: await r.json(),
+      }),
+    );
+
+  it('requires a valid Idempotency-Key and Authorization header', async () => {
+    const token = await guest(cafe);
+    const json = { 'Content-Type': 'application/json' };
+    const body = JSON.stringify(await cartFor(cafe));
+    const auth = { Authorization: 'Bearer ' + token };
+    const invalid = { statusCode: 400, message: 'INVALID_REQUEST' };
+    expect(await post({ ...json, ...auth }, body)).toEqual({ status: 400, data: invalid });
+    expect(await post({ ...json, ...auth, 'Idempotency-Key': 'abc' }, body)).toEqual({
+      status: 400,
+      data: invalid,
+    });
+    const key = { 'Idempotency-Key': randomUUID() };
+    for (const [headers, message] of [
+      [{}, 'SESSION_REQUIRED'],
+      [{ Authorization: token }, 'SESSION_REQUIRED'],
+      [{ Authorization: 'Bearer ' + token.toUpperCase() }, 'SESSION_REQUIRED'],
+      [{ Authorization: 'Basic ' + token }, 'SESSION_REQUIRED'],
+      [{ Authorization: 'Bearer ' + 'a'.repeat(64) }, 'SESSION_INVALID'],
+    ] as const) {
+      expect(await post({ ...json, ...key, ...headers }, body)).toEqual({
+        status: 401,
+        data: { statusCode: 401, message },
+      });
+    }
+    const order = await request(cafe, 'orders/' + randomUUID());
+    expect(order.data).toEqual({ statusCode: 401, message: 'SESSION_REQUIRED' });
+    expect((await request(cafe, 'orders/not-a-uuid', 'GET', token)).status).toBe(400);
+  });
+
+  it('answers malformed, oversized and non-JSON bodies with the uniform error body', async () => {
+    const cart = await cartFor(cafe);
+    const headers = {
+      'Content-Type': 'application/json',
+      'Idempotency-Key': randomUUID(),
+      Authorization: 'Bearer ' + (await guest(cafe)),
+    };
+    expect(await post(headers, '{"payment":')).toEqual({
+      status: 400,
+      data: { statusCode: 400, message: 'INVALID_JSON' },
+    });
+    const huge = JSON.stringify({ ...cart, note: 'a'.repeat(70 * 1024) });
+    expect(await post(headers, huge)).toEqual({
+      status: 413,
+      data: { statusCode: 413, message: 'PAYLOAD_TOO_LARGE' },
+    });
+    expect(await post({ ...headers, 'Content-Type': 'text/plain' }, JSON.stringify(cart))).toEqual({
+      status: 400,
+      data: { statusCode: 400, message: 'INVALID_REQUEST' },
+    });
+  });
+
+  it('answers unknown routes with the uniform body and hides the framework', async () => {
+    const r = await fetch(api.origin + '/v1/nothing-here');
+    expect(r.status).toBe(404);
+    expect(await r.json()).toEqual({ statusCode: 404, message: 'NOT_FOUND' });
+    expect(r.headers.get('x-powered-by')).toBe(null);
+    expect((await fetch(api.origin + '/v1/q/' + cafe + '/menu')).headers.get('x-powered-by')).toBe(
+      null,
+    );
+    // The old code-based paths are gone.
+    expect((await fetch(api.origin + '/v1/points/salon-12/menu')).status).toBe(404);
+  });
+
+  it('echoes a safe request id, replaces an unsafe one and logs each request without the token', async () => {
+    const own = 'trace-' + randomBytes(4).toString('hex');
+    const echoed = await fetch(api.origin + '/v1/q/' + cafe + '/menu?locale=en', {
+      headers: { 'X-Request-Id': own },
+    });
+    expect(echoed.headers.get('x-request-id')).toBe(own);
+    const replaced = await fetch(api.origin + '/v1/q/' + cafe + '/menu', {
+      headers: { 'X-Request-Id': 'bad id; drop' },
+    });
+    const generated = replaced.headers.get('x-request-id');
+    expect(generated).toMatch(/^[0-9a-f-]{36}$/);
+    const failed = await fetch(api.origin + '/v1/q/' + 'B'.repeat(22) + '/menu');
+    expect(failed.headers.get('x-request-id')).toMatch(/^[0-9a-f-]{36}$/);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const line = api.logs.find((l) => l.requestId === own);
+    expect(line).toMatchObject({
+      level: 'info',
+      event: 'http_request',
+      method: 'GET',
+      path: '/v1/q/~' + sha(cafe).slice(0, 12) + '/menu',
+      status: 200,
+      aborted: false,
+    });
+    expect(typeof line?.durationMs).toBe('number');
+    expect(JSON.stringify(api.logs)).not.toContain(cafe);
+    expect(api.logs.find((l) => l.requestId === generated)).toMatchObject({ status: 200 });
+    expect(api.logs.find((l) => l.requestId === failed.headers.get('x-request-id'))).toMatchObject({
+      status: 404,
+    });
+  });
+
+  it('reports liveness and readiness outside /v1', async () => {
+    for (const path of ['/healthz', '/readyz']) {
+      const r = await fetch(api.origin + path);
+      expect(r.status).toBe(200);
+      expect(await r.json()).toEqual({ status: 'ok' });
+      expect(r.headers.get('cache-control')).toBe('no-store');
+    }
+    expect((await fetch(api.origin + '/v1/healthz')).status).toBe(404);
+  });
+
+  it('reports not ready when the database is unreachable but stays alive', async () => {
+    const unreachable = new URL(runtimeUrl);
+    unreachable.port = '1';
+    const down = await createApp(
+      { ...config, database: { ...config.database, url: unreachable.href } },
+      { log: () => undefined },
+    );
+    down.useLogger(false);
+    await down.listen(0, '127.0.0.1');
+    try {
+      const url = await down.getUrl();
+      expect((await fetch(url + '/healthz')).status).toBe(200);
+      const ready = await fetch(url + '/readyz');
+      expect(ready.status).toBe(503);
+      expect(await ready.json()).toEqual({ statusCode: 503, message: 'NOT_READY' });
+    } finally {
+      await down.close();
+    }
+  });
+});

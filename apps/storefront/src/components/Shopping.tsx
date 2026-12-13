@@ -407,6 +407,8 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
   }
   function noteField(isItem: boolean) {
     const value = isItem ? note : cart.note;
+    // The point does not take notes; a note already in the bag is still sent and refused clearly.
+    if (!data.notes && !value) return null;
     return (
       <label className={s.note}>
         <span>

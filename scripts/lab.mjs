@@ -1,14 +1,26 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, openSync, readFileSync, unlinkSync, writeSync, closeSync } from 'node:fs';
+import {
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  unlinkSync,
+  writeSync,
+  closeSync,
+} from 'node:fs';
 import { createServer } from 'node:net';
 import { hostname } from 'node:os';
+import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const SCOPE = 'qr.scope=local-demo';
 // The e2e build gets its own output folder so a running `pnpm demo` keeps serving `.next`.
 const E2E_DIST = '.local/next-e2e';
 const E2E_LOCK = 'apps/storefront/.local/e2e.lock';
+// Seed records hold the run's QR tokens (bearer credentials for the demo points): never in git.
+const SEED_DIR = '.local/seed';
+const DEMO_ALIASES = ['salon-12', 'bahce-7', 'oda-204', 'kadikoy-5', 'diger-1'];
 
 function docker(...args) {
   return execFileSync('docker', args, {
@@ -136,8 +148,49 @@ function build(mode, env) {
   }
 }
 
+/** Runs a child to completion; resolves with its exit code. */
+function runChild(command, args, env, track) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { stdio: 'inherit', env });
+    track(child);
+    child.once('error', reject);
+    child.once('exit', (code) => resolve(code));
+  });
+}
+
 /**
- * mode: `demo` (fixed ports, runs until Ctrl+C), `test` (API integration tests) or
+ * Bootstrap of a fresh cluster, in the order production will use: a superuser creates the roles
+ * and hands the database to qr_owner (provisioning), qr_owner applies the migrations, and the
+ * sample data is written as qr_owner under explicit tenant contexts.
+ */
+function bootstrap(superuser, owner, passwords, seedFile, env) {
+  const node = (script, extra) =>
+    execFileSync(process.execPath, [script], { stdio: 'inherit', env: { ...env, ...extra } });
+  node('packages/database/dist/cli/provision.js', {
+    QR_PROVISION_DATABASE: superuser,
+    QR_OWNER_PASSWORD: passwords.owner,
+    QR_RUNTIME_PASSWORD: passwords.runtime,
+  });
+  node('packages/database/dist/cli/migrate.js', { QR_MIGRATE_DATABASE: owner });
+  node('packages/sample-data/dist/cli/seed.js', {
+    QR_SEED_DATABASE: owner,
+    QR_SEED_OUTPUT: seedFile,
+  });
+}
+
+function demoLinks(webOrigin, seedFile) {
+  const { points } = JSON.parse(readFileSync(seedFile, 'utf8'));
+  console.log('\nDemo masaları (bu çalıştırmaya özel QR bağlantıları):');
+  for (const alias of DEMO_ALIASES) {
+    const point = points[alias];
+    if (point)
+      console.log('  ' + alias.padEnd(10) + webOrigin + '/q/' + point.token + '  ' + point.label);
+  }
+  console.log('');
+}
+
+/**
+ * mode: `demo` (fixed ports, runs until Ctrl+C), `test` (database and API integration tests) or
  * `e2e` (Playwright against a disposable stack on free ports, then tears it down).
  */
 export async function run(mode) {
@@ -171,7 +224,9 @@ async function runLocked(mode, e2e) {
   const secret = () => randomBytes(24).toString('hex');
   const root = secret(),
     app = secret(),
+    ownerSecret = secret(),
     runId = randomBytes(6).toString('hex');
+  const seedFile = resolve(SEED_DIR, (mode === 'demo' ? 'demo' : mode + '-' + runId) + '.json');
   const id = docker(
     'run',
     '--rm',
@@ -197,10 +252,12 @@ async function runLocked(mode, e2e) {
   let web,
     child,
     suite,
+    tests,
     stopping = false;
   const stop = () => {
     stopping = true;
     suite?.kill('SIGTERM');
+    tests?.kill('SIGTERM');
     child?.kill('SIGTERM');
     web?.kill('SIGTERM');
   };
@@ -214,7 +271,8 @@ async function runLocked(mode, e2e) {
       QR_MODE: 'local',
       QR_DEMO_DATABASE: 'postgresql://qr_runtime:' + app + endpoint,
     };
-    const owner = 'postgresql://postgres:' + root + endpoint;
+    const superuser = 'postgresql://postgres:' + root + endpoint;
+    const owner = 'postgresql://qr_owner:' + ownerSecret + endpoint;
     for (let i = 0; i < 90; i++) {
       if (stopping) return;
       try {
@@ -229,20 +287,30 @@ async function runLocked(mode, e2e) {
         await delay(350);
       }
     }
-    execFileSync(process.execPath, ['apps/api/seed.mjs'], {
-      stdio: 'inherit',
-      env: { ...env, QR_TEST_OWNER: owner },
-    });
+    bootstrap(superuser, owner, { owner: ownerSecret, runtime: app }, seedFile, env);
     if (stopping) return;
-    if (mode === 'test') env.QR_TEST_OWNER = owner;
-    else env.PORT = String(apiPort);
-    child =
-      mode === 'test'
-        ? spawn('pnpm', ['--filter', '@qr/api', 'integration'], { stdio: 'inherit', env })
-        : spawn(process.execPath, ['apps/api/dist/main.js'], {
-            stdio: e2e ? ['ignore', 'ignore', 'inherit'] : 'inherit',
-            env,
-          });
+    if (mode === 'test') {
+      const testEnv = { ...env, QR_TEST_OWNER: owner, QR_SEED_FILE: seedFile };
+      const track = (proc) => (tests = proc);
+      const suites = [
+        ['@qr/database', { ...testEnv, QR_TEST_SUPERUSER: superuser }],
+        ['@qr/api', testEnv],
+      ];
+      for (const [name, suiteEnv] of suites) {
+        const code = await runChild('pnpm', ['--filter', name, 'integration'], suiteEnv, track);
+        if (stopping) return;
+        if (code !== 0) {
+          process.exitCode = 1;
+          return;
+        }
+      }
+      return;
+    }
+    env.PORT = String(apiPort);
+    child = spawn(process.execPath, ['apps/api/dist/main.js'], {
+      stdio: e2e ? ['ignore', 'ignore', 'inherit'] : 'inherit',
+      env,
+    });
 
     const watch = (proc, expected) =>
       new Promise((resolve, reject) => {
@@ -252,11 +320,7 @@ async function runLocked(mode, e2e) {
           resolve(code);
         });
       });
-    const apiExit = watch(child, mode === 'test');
-    if (mode === 'test') {
-      await apiExit;
-      return;
-    }
+    const apiExit = watch(child, false);
     web = spawn(
       process.execPath,
       [
@@ -275,19 +339,23 @@ async function runLocked(mode, e2e) {
     );
     const webExit = watch(web, false);
     if (!e2e) {
+      demoLinks(webOrigin, seedFile);
       await Promise.race([apiExit, webExit]);
       stop();
       await Promise.all([apiExit, webExit]);
       return;
     }
     const down = () => stopping || child.exitCode !== null || web.exitCode !== null;
-    if (!(await waitFor(apiOrigin + '/v1/points/salon-12/menu', 'API', down))) return;
+    if (!(await waitFor(apiOrigin + '/readyz', 'API', down))) return;
     if (!(await waitFor(webOrigin + '/', 'Web', down))) return;
     console.log('e2e stack: web ' + webOrigin + ', API ' + apiOrigin + ', run ' + runId);
     suite = spawn(
       'pnpm',
       ['--filter', '@qr/storefront', 'exec', 'playwright', 'test', ...process.argv.slice(2)],
-      { stdio: 'inherit', env: { ...process.env, QR_WEB_ORIGIN: webOrigin } },
+      {
+        stdio: 'inherit',
+        env: { ...process.env, QR_WEB_ORIGIN: webOrigin, QR_SEED_FILE: seedFile },
+      },
     );
     const code = await new Promise((resolve, reject) => {
       suite.once('error', reject);
@@ -305,5 +373,7 @@ async function runLocked(mode, e2e) {
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
     docker('rm', '-f', id);
+    // The tokens die with the database; only the demo record stays for `pnpm demo` e2e runs.
+    if (mode !== 'demo') rmSync(seedFile, { force: true });
   }
 }

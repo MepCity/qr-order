@@ -160,11 +160,12 @@ export function validAttempt(value: unknown): value is Attempt {
     typeof body.note === 'string' &&
     [...body.note].length <= 300 &&
     METHODS.includes(body.payment) &&
-    Number.isSafeInteger(body.policyVersion)
+    typeof body.policyVersion === 'string' &&
+    /^[a-f0-9]{32}$/.test(body.policyVersion)
   );
 }
 
-const slot = (code: string) => 'qr:cart:v1:' + code;
+const slot = (code: string) => 'qr:cart:v2:' + code;
 
 export function saveCart(code: string, cart: Cart): boolean {
   try {
@@ -209,7 +210,7 @@ export class ApiError extends Error {
 }
 
 async function post(code: string, token?: string, attempt?: Attempt) {
-  const path = '/api/v1/points/' + encodeURIComponent(code) + (attempt ? '/orders' : '/sessions');
+  const path = '/api/v1/q/' + encodeURIComponent(code) + (attempt ? '/orders' : '/sessions');
   const response = await fetch(path, {
     method: 'POST',
     cache: 'no-store',

@@ -76,11 +76,11 @@ describe('shopping bag', () => {
 
   it('retains key, original policy and payload after a lost response and reload', async () => {
     installSession();
-    const pending = attemptFor(cart, 'PAY_LATER', 3);
+    const pending = attemptFor(cart, 'PAY_LATER', '3'.repeat(32));
     expect(pending.key).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
     );
-    expect(attemptFor(cart, 'PAY_LATER', 3).key).not.toBe(pending.key);
+    expect(attemptFor(cart, 'PAY_LATER', '3'.repeat(32)).key).not.toBe(pending.key);
     saveCart('salon-12', { ...cart, pending });
     const response = {
       id: 'demo-order',
@@ -95,16 +95,16 @@ describe('shopping bag', () => {
     vi.stubGlobal('fetch', mock);
     await expect(sendOrder('salon-12', cart.token!, pending)).rejects.toThrow('offline');
     const saved = readCart('salon-12');
-    const retry = attemptFor(saved, 'ONLINE', 4);
+    const retry = attemptFor(saved, 'ONLINE', '4'.repeat(32));
     expect(retry).toEqual(pending);
     expect(await sendOrder('salon-12', saved.token!, retry)).toEqual(response);
     for (const [url, init] of mock.mock.calls) {
-      expect(url).toBe('/api/v1/points/salon-12/orders');
+      expect(url).toBe('/api/v1/q/salon-12/orders');
       expect(init.headers['Idempotency-Key']).toBe(pending.key);
       expect(init.headers.Authorization).toBe('Bearer test-token');
       expect(JSON.parse(init.body)).toEqual({
         payment: 'PAY_LATER',
-        policyVersion: 3,
+        policyVersion: '3'.repeat(32),
         note: cart.note,
         items: cart.items,
       });
@@ -112,7 +112,7 @@ describe('shopping bag', () => {
   });
 
   it('rejects bad receipts and exposes explicit price conflicts', async () => {
-    const pending = attemptFor(cart, 'ONLINE', 1);
+    const pending = attemptFor(cart, 'ONLINE', '1'.repeat(32));
     const mock = vi
       .fn()
       .mockResolvedValueOnce(Response.json({ token: 'demo' }))
@@ -120,7 +120,7 @@ describe('shopping bag', () => {
       .mockResolvedValueOnce(Response.json({}));
     vi.stubGlobal('fetch', mock);
     expect(await startGuest('oda-204')).toBe('demo');
-    expect(mock.mock.calls[0]![0]).toBe('/api/v1/points/oda-204/sessions');
+    expect(mock.mock.calls[0]![0]).toBe('/api/v1/q/oda-204/sessions');
     await expect(sendOrder('oda-204', 'demo', pending)).rejects.toMatchObject({
       status: 409,
       message: 'PRICE_CHANGED',
@@ -141,7 +141,7 @@ describe('quick add and undo', () => {
     const second = addProduct(first, latte);
     const previous = first.items.at(-1)!;
     expect(undoAddition(second, previous)).toBe(second);
-    const frozen = { ...first, pending: attemptFor(first, 'PAY_LATER', 2) };
+    const frozen = { ...first, pending: attemptFor(first, 'PAY_LATER', '2'.repeat(32)) };
     expect(undoAddition(frozen, previous)).toBe(frozen);
     expect(addProduct(frozen, latte)).toBe(frozen);
   });
@@ -186,7 +186,7 @@ describe('payment selection', () => {
     ).toBeUndefined();
   });
   it('replays the previous payment even if a refreshed menu differs', () => {
-    const pending = attemptFor(cart, 'ROOM_CHARGE', 2);
+    const pending = attemptFor(cart, 'ROOM_CHARGE', '2'.repeat(32));
     expect(chosenMethod({ ...cart, pending }, ['ONLINE'])).toBe('ROOM_CHARGE');
   });
 });

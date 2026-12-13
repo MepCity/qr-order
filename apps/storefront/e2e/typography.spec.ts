@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { at } from './points';
 
 // Range rectangles measure rendered text, including wrapped flex labels without their own element.
 // Each rail button is checked in its own coordinate space. The rail is supposed to scroll.
@@ -74,7 +75,7 @@ for (const lang of ['tr', 'en']) {
       for (const width of widths) {
         const page = await context.newPage();
         await page.setViewportSize({ width, height: width < 768 ? 680 : 900 });
-        await page.goto('/oda-204');
+        await page.goto(at('oda-204'));
         const product = page.getByTestId('product-karisik-tost-tabagi-fincan-cay');
         await expect(product).toBeVisible();
         if (lang === 'en' && (await page.locator('html').getAttribute('lang')) !== 'en') {

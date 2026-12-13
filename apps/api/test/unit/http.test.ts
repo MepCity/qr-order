@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveRequestId } from '../../src/http.js';
+import { loggedPath, resolveRequestId } from '../../src/http.js';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -23,5 +23,21 @@ describe('resolveRequestId', () => {
     const resolved = resolveRequestId(id);
     expect(resolved).toMatch(uuid);
     expect(resolveRequestId(id)).not.toBe(resolved);
+  });
+});
+
+describe('loggedPath', () => {
+  it('replaces the QR token with a short stable hash and drops the query', () => {
+    const token = 'AbCdEfGhIjKlMnOpQrStUv';
+    const menu = loggedPath('/v1/q/' + token + '/menu?locale=en');
+    expect(menu).toMatch(/^\/v1\/q\/~[a-f0-9]{12}\/menu$/);
+    expect(menu).not.toContain(token);
+    expect(loggedPath('/v1/q/' + token + '/orders')).toBe(menu.replace('/menu', '/orders'));
+    expect(loggedPath('/v1/q/' + token.toLowerCase() + '/menu')).not.toBe(menu);
+  });
+
+  it('leaves other paths alone', () => {
+    expect(loggedPath('/readyz')).toBe('/readyz');
+    expect(loggedPath(undefined)).toBe('');
   });
 });

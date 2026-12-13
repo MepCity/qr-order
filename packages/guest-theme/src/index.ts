@@ -12,7 +12,6 @@ export interface GuestTheme {
   readonly link?: { categoryId: string; label: Label };
   readonly selection: Label;
   readonly featured: readonly string[];
-  readonly categoryOrder: readonly string[];
   readonly photoFor: (id: string) => string | undefined;
 }
 
@@ -21,7 +20,6 @@ const standard: GuestTheme = {
   title: { tr: 'Menü', en: 'Menu' },
   selection: { tr: 'Seçki', en: 'Picks' },
   featured: [],
-  categoryOrder: [],
   photoFor: () => undefined,
 };
 const luwi: GuestTheme = {
@@ -35,7 +33,6 @@ const luwi: GuestTheme = {
   },
   selection: { tr: 'Luwi Seçkisi', en: 'Luwi Picks' },
   featured: ['iced-latte', 'frambuazli-cheesecake', 'cappuccino', 'cevizli-brownie'],
-  categoryOrder: ['sicak-kahveler', 'soguk-kahveler', 'tatlilar', 'kampanyalar', 'kahvalti'],
   photoFor: imageFor,
 };
 export function guestTheme(brand: string): GuestTheme {

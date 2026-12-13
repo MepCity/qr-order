@@ -5,24 +5,17 @@ export const PAYMENT_METHODS = Object.freeze([
   'ON_DELIVERY',
 ] as const);
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
-export type Channel = 'CAFE' | 'ROOM';
-export type PolicyVersion = number | string;
 
-export interface PaymentPolicyInput {
-  readonly channel: Channel;
-  /** The venue's policy for this channel, in presentation order. */
-  readonly allowed: readonly PaymentMethod[];
-  /** Methods the venue can actually process at order time. */
-  readonly capabilities: readonly PaymentMethod[];
-  /** An area or table may narrow the choices. An empty list disables ordering. */
-  readonly overrides?: readonly PaymentMethod[];
-  readonly version: PolicyVersion;
+export function isPaymentMethod(value: unknown): value is PaymentMethod {
+  return typeof value === 'string' && (PAYMENT_METHODS as readonly string[]).includes(value);
 }
 
+/** The methods a guest may choose at one service point, and the settings version they come from. */
 export interface PaymentPolicy {
-  readonly channel: Channel;
+  /** Presentation order of the most specific level that lists methods. */
   readonly methods: readonly PaymentMethod[];
-  readonly version: PolicyVersion;
+  /** Changes whenever any settings document or capability that contributed to it changes. */
+  readonly version: string;
 }
 
 export interface PaymentSnapshot extends PaymentPolicy {
@@ -31,34 +24,10 @@ export interface PaymentSnapshot extends PaymentPolicy {
   readonly requiresPrepayment: boolean;
 }
 
-function checkIdentity(channel: Channel, version: PolicyVersion): void {
-  if (channel !== 'CAFE' && channel !== 'ROOM') {
-    throw new RangeError('Geçersiz sipariş kanalı.');
+function checkVersion(version: string): void {
+  if (typeof version !== 'string' || !version.trim()) {
+    throw new RangeError('Geçersiz ayar sürümü.');
   }
-  if (
-    typeof version === 'string' ? !version.trim() : !Number.isSafeInteger(version) || version < 0
-  ) {
-    throw new RangeError('Geçersiz ödeme kuralı sürümü.');
-  }
-}
-
-function knownMethods(values: readonly PaymentMethod[]): PaymentMethod[] {
-  // Checked through an `unknown` alias so `values` keeps its type (isArray narrows readonly arrays to any[]).
-  const runtimeValue: unknown = values;
-  if (!Array.isArray(runtimeValue)) return [];
-  return [...new Set(values.filter((method) => PAYMENT_METHODS.includes(method)))];
-}
-
-/** No implicit fallback, even when a payment provider goes offline. */
-export function resolvePaymentPolicy(input: PaymentPolicyInput): PaymentPolicy {
-  const { channel, version, allowed, capabilities, overrides } = input;
-  checkIdentity(channel, version);
-  const active = knownMethods(capabilities);
-  const local = overrides === undefined ? undefined : knownMethods(overrides);
-  const methods = knownMethods(allowed).filter(
-    (method) => active.includes(method) && (local === undefined || local.includes(method)),
-  );
-  return Object.freeze({ channel, version, methods: Object.freeze(methods) });
 }
 
 /** Snapshot a freshly resolved server policy. ROOM_CHARGE still requires PMS confirmation. */
@@ -67,9 +36,9 @@ export function snapshotPayment(
   method: PaymentMethod,
   at: Date,
 ): PaymentSnapshot {
-  const { channel, version } = policy;
-  checkIdentity(channel, version);
-  const methods = knownMethods(policy.methods);
+  const { version } = policy;
+  checkVersion(version);
+  const methods = [...new Set(policy.methods.filter(isPaymentMethod))];
   if (!methods.includes(method)) {
     throw new RangeError('Bu siparişte seçilen ödeme yöntemi kullanılamıyor.');
   }
@@ -77,7 +46,6 @@ export function snapshotPayment(
     throw new RangeError('Geçersiz sipariş zamanı.');
   }
   return Object.freeze({
-    channel,
     version,
     methods: Object.freeze(methods),
     method,

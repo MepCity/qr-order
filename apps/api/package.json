@@ -5,7 +5,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "vitest run test/unit",
-    "integration": "vitest run test/integration.test.ts",
+    "integration": "vitest run test/integration",
     "start": "node dist/main.js",
     "typecheck": "tsc -p tsconfig.test.json"
   },
@@ -13,7 +13,7 @@
     "@nestjs/common": "catalog:",
     "@nestjs/core": "catalog:",
     "@nestjs/platform-express": "catalog:",
-    "@qr/catalog": "workspace:*",
+    "@qr/database": "workspace:*",
     "@qr/domain": "workspace:*",
     "pg": "catalog:",
     "reflect-metadata": "catalog:",
@@ -21,6 +21,7 @@
     "zod": "catalog:"
   },
   "devDependencies": {
+    "@qr/sample-data": "workspace:*",
     "@types/node": "catalog:",
     "@types/pg": "catalog:",
     "typescript": "catalog:",

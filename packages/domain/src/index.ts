@@ -2,3 +2,8 @@ export * from './limits.js';
 export * from './note.js';
 export * from './pricing.js';
 export * from './payment.js';
+export * from './i18n.js';
+export * from './catalog.js';
+export * from './service-hours.js';
+export * from './settings.js';
+export * from './canonical.js';

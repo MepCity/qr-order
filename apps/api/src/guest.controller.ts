@@ -1,53 +1,43 @@
-import { Body, Controller, Get, Header, Headers, Inject, Param, Post } from '@nestjs/common';
-import { resolvePaymentPolicy } from '@qr/domain';
+import { Body, Controller, Get, Header, Headers, Inject, Param, Post, Query } from '@nestjs/common';
 import { Database } from './database.js';
+import { guestMenu } from './menu.js';
 import { guestAt, openGuest, place, receipt } from './orders.js';
-import { basket, codeSchema, parse, requestKey } from './requests.js';
+import { basket, localeQuery, parse, requestKey } from './requests.js';
 
-@Controller('v1/points/:code')
+/** Guest API. `token` is the 22-character QR token printed on the point; see database.ts. */
+@Controller('v1/q/:token')
 export class GuestController {
   constructor(@Inject(Database) private readonly store: Database) {}
 
   @Get('menu')
   @Header('Cache-Control', 'no-store')
-  menu(@Param('code') code: string) {
-    return this.store.atPoint(parse(codeSchema, code), async (db, p) => {
-      const items = await db.query(
-        'SELECT id,name,name_en AS "nameEn",category_id AS "categoryId",price_minor AS "priceMinor",available FROM products ORDER BY id',
-      );
-      const categories = await db.query(
-        'SELECT id,name,name_en AS "nameEn" FROM categories ORDER BY position',
-      );
-      return {
-        mode: 'DEMO',
-        venue: p.venue,
-        brand: p.brand,
-        point: p.label,
-        currency: p.currency,
-        policy: resolvePaymentPolicy(p),
-        categories: categories.rows,
-        items: items.rows,
-      };
-    });
+  @Header('Vary', 'Accept-Language')
+  menu(
+    @Param('token') token: string,
+    @Query('locale') locale: unknown,
+    @Headers('accept-language') acceptLanguage: string | undefined,
+  ) {
+    const requested = parse(localeQuery, locale);
+    return this.store.atPoint(token, (db, p) => guestMenu(db, p, { requested, acceptLanguage }));
   }
 
   @Post('sessions')
   @Header('Cache-Control', 'no-store')
-  open(@Param('code') code: string) {
-    return this.store.atPoint(parse(codeSchema, code), openGuest);
+  open(@Param('token') token: string) {
+    return this.store.atPoint(token, openGuest);
   }
 
   @Post('orders')
   @Header('Cache-Control', 'no-store')
   create(
-    @Param('code') code: string,
+    @Param('token') token: string,
     @Headers('authorization') auth: string | undefined,
     @Headers('idempotency-key') key: string | undefined,
     @Body() raw: unknown,
   ) {
     const input = parse(basket, raw),
       id = parse(requestKey, key);
-    return this.store.atPoint(parse(codeSchema, code), async (db, p) =>
+    return this.store.atPoint(token, async (db, p) =>
       place(db, p, await guestAt(db, p, auth), id, input),
     );
   }
@@ -55,12 +45,12 @@ export class GuestController {
   @Get('orders/:id')
   @Header('Cache-Control', 'no-store')
   read(
-    @Param('code') code: string,
+    @Param('token') token: string,
     @Headers('authorization') auth: string | undefined,
     @Param('id') id: string,
   ) {
     const orderId = parse(requestKey, id);
-    return this.store.atPoint(parse(codeSchema, code), async (db, p) =>
+    return this.store.atPoint(token, async (db, p) =>
       receipt(db, await guestAt(db, p, auth), orderId),
     );
   }

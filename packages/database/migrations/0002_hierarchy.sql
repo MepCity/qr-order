@@ -1,0 +1,122 @@
+-- Tenant -> brand -> branch -> area -> service point, the QR links that lead to a point and one
+-- settings document per node.
+--
+-- Every tenant-owned row carries tenant_id and is referenced through (tenant_id, id), so a row of
+-- one tenant can never point at a row of another. Row-level security is enabled and forced on
+-- every table, the owner included.
+
+CREATE TABLE tenants (
+  id uuid PRIMARY KEY,
+  name text NOT NULL CHECK (btrim(name) <> ''),
+  -- What the tenant can actually process. Until provider connections exist (stage G) this list
+  -- is maintained by hand. Settings can only narrow it.
+  payment_capabilities text[] NOT NULL DEFAULT '{}'
+    CHECK (payment_capabilities <@ ARRAY['ONLINE', 'PAY_LATER', 'ROOM_CHARGE', 'ON_DELIVERY']),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE tenants ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_scope ON tenants USING (id = current_tenant());
+
+CREATE TABLE brands (
+  tenant_id uuid NOT NULL REFERENCES tenants (id),
+  id uuid NOT NULL,
+  name text NOT NULL CHECK (btrim(name) <> ''),
+  -- Key of the guest theme (@qr/guest-theme). Unknown keys fall back to the neutral theme.
+  theme text NOT NULL DEFAULT 'default' CHECK (theme ~ '^[a-z0-9][a-z0-9-]{0,31}$'),
+  PRIMARY KEY (tenant_id, id)
+);
+ALTER TABLE brands ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_scope ON brands USING (tenant_id = current_tenant());
+
+CREATE TABLE branches (
+  tenant_id uuid NOT NULL,
+  id uuid NOT NULL,
+  brand_id uuid NOT NULL,
+  name text NOT NULL CHECK (btrim(name) <> ''),
+  -- Mirrors CURRENCIES in @qr/domain: all use two minor-unit digits.
+  currency text NOT NULL CHECK (currency IN ('TRY', 'EUR', 'USD', 'GBP')),
+  -- IANA zone name. Its existence is checked by the writer (isTimeZone in @qr/domain).
+  time_zone text NOT NULL CHECK (time_zone ~ '^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+)*$'),
+  locales text[] NOT NULL CHECK (is_locale_list(locales)),
+  default_locale text NOT NULL,
+  PRIMARY KEY (tenant_id, id),
+  CHECK (default_locale = ANY (locales)),
+  FOREIGN KEY (tenant_id, brand_id) REFERENCES brands (tenant_id, id)
+);
+CREATE INDEX branches_brand ON branches (tenant_id, brand_id);
+ALTER TABLE branches ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_scope ON branches USING (tenant_id = current_tenant());
+
+CREATE TABLE areas (
+  tenant_id uuid NOT NULL,
+  id uuid NOT NULL,
+  branch_id uuid NOT NULL,
+  name text NOT NULL CHECK (btrim(name) <> ''),
+  PRIMARY KEY (tenant_id, id),
+  -- Lets a service point prove that its area belongs to its own branch.
+  UNIQUE (tenant_id, branch_id, id),
+  FOREIGN KEY (tenant_id, branch_id) REFERENCES branches (tenant_id, id)
+);
+ALTER TABLE areas ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_scope ON areas USING (tenant_id = current_tenant());
+
+CREATE TABLE service_points (
+  tenant_id uuid NOT NULL,
+  id uuid NOT NULL,
+  branch_id uuid NOT NULL,
+  -- Optional: a branch without areas binds points directly.
+  area_id uuid,
+  -- Only the format is checked here; known kinds live in SERVICE_POINT_KINDS (@qr/domain) so a
+  -- new kind needs no schema change.
+  kind text NOT NULL CHECK (kind ~ '^[A-Z][A-Z_]{1,31}$'),
+  -- Display only. The QR token, not the label, identifies the point.
+  label text NOT NULL CHECK (btrim(label) <> ''),
+  PRIMARY KEY (tenant_id, id),
+  FOREIGN KEY (tenant_id, branch_id) REFERENCES branches (tenant_id, id),
+  FOREIGN KEY (tenant_id, branch_id, area_id) REFERENCES areas (tenant_id, branch_id, id)
+);
+CREATE INDEX service_points_branch ON service_points (tenant_id, branch_id);
+CREATE INDEX service_points_area ON service_points (tenant_id, area_id) WHERE area_id IS NOT NULL;
+ALTER TABLE service_points ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_scope ON service_points USING (tenant_id = current_tenant());
+
+CREATE TABLE qr_links (
+  tenant_id uuid NOT NULL,
+  id uuid NOT NULL,
+  point_id uuid NOT NULL,
+  -- SHA-256 of the 128-bit token printed in the QR code. The token itself is never stored.
+  token_hash bytea NOT NULL CHECK (octet_length(token_hash) = 32),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  -- A point may have several active links while a reprint is rolled out.
+  revoked_at timestamptz CHECK (revoked_at >= created_at),
+  PRIMARY KEY (tenant_id, id),
+  FOREIGN KEY (tenant_id, point_id) REFERENCES service_points (tenant_id, id)
+);
+CREATE UNIQUE INDEX qr_links_token ON qr_links (token_hash);
+CREATE INDEX qr_links_point ON qr_links (tenant_id, point_id) WHERE revoked_at IS NULL;
+ALTER TABLE qr_links ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_scope ON qr_links USING (tenant_id = current_tenant());
+
+-- At most one settings document per node. The document schema is SettingsDocument in
+-- @qr/domain, validated on every write and read. The generated columns turn the polymorphic
+-- scope into real foreign keys, so a document cannot belong to another tenant's node.
+CREATE TABLE settings (
+  tenant_id uuid NOT NULL REFERENCES tenants (id),
+  scope_type text NOT NULL CHECK (scope_type IN ('TENANT', 'BRANCH', 'AREA', 'POINT')),
+  scope_id uuid NOT NULL,
+  document jsonb NOT NULL CHECK (jsonb_typeof(document) = 'object'),
+  -- Incremented by every write (optimistic concurrency for editors). The settings version a guest
+  -- sees is a hash of the documents themselves, see settingsVersionInput in @qr/domain.
+  version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  branch_id uuid GENERATED ALWAYS AS (CASE WHEN scope_type = 'BRANCH' THEN scope_id END) STORED,
+  area_id uuid GENERATED ALWAYS AS (CASE WHEN scope_type = 'AREA' THEN scope_id END) STORED,
+  point_id uuid GENERATED ALWAYS AS (CASE WHEN scope_type = 'POINT' THEN scope_id END) STORED,
+  PRIMARY KEY (tenant_id, scope_type, scope_id),
+  CHECK (scope_type <> 'TENANT' OR scope_id = tenant_id),
+  FOREIGN KEY (tenant_id, branch_id) REFERENCES branches (tenant_id, id),
+  FOREIGN KEY (tenant_id, area_id) REFERENCES areas (tenant_id, id),
+  FOREIGN KEY (tenant_id, point_id) REFERENCES service_points (tenant_id, id)
+);
+ALTER TABLE settings ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_scope ON settings USING (tenant_id = current_tenant());

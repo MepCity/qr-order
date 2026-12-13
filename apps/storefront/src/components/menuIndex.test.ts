@@ -7,7 +7,8 @@ const menu: MenuData = {
   venue: 'Luwi',
   point: 'Salon',
   currency: 'TRY',
-  policy: { channel: 'CAFE', methods: ['PAY_LATER'], version: 1 },
+  policy: { methods: ['PAY_LATER'], version: 'a'.repeat(32) },
+  notes: true,
   categories: [
     { id: 'tatlilar', name: 'Tatlılar', nameEn: 'Desserts' },
     { id: 'soguk-kahveler', name: 'Soğuk Kahveler', nameEn: 'Iced Coffees' },
@@ -65,6 +66,7 @@ describe('guest menu index', () => {
     expect(at(at(other.select('', '').sections, 0).items, 0).priceMinor).toBe(9000);
     expect(at(first.select('', '').featured, 0).priceMinor).toBe(18000);
     expect(other.categories).toEqual(menu.categories);
-    expect(at(first.categories, 0).id).toBe('soguk-kahveler');
+    // The API's section order is kept as is.
+    expect(first.categories).toEqual(menu.categories);
   });
 });

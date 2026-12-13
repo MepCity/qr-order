@@ -1,7 +1,8 @@
 import { expect, test, type Browser, type Page, type Route } from '@playwright/test';
+import { api, at, token } from './points';
 
-const ordersPath = '**/api/v1/points/salon-12/orders';
-const isOrder = (url: string) => new URL(url).pathname === '/api/v1/points/salon-12/orders';
+const ordersPath = '**' + api('salon-12', 'orders');
+const isOrder = (url: string) => new URL(url).pathname === api('salon-12', 'orders');
 
 async function quickAdd(page: Page, ...ids: string[]) {
   for (const id of ids) {
@@ -13,7 +14,7 @@ async function quickAdd(page: Page, ...ids: string[]) {
 }
 
 async function openBag(page: Page, code = 'salon-12', ...ids: string[]) {
-  await page.goto('/' + code);
+  await page.goto(at(code));
   await quickAdd(page, ...(ids.length ? ids : ['iced-latte']));
   await page.getByTestId('view-cart').click();
   await expect(page.getByTestId('submit-order')).toBeVisible();
@@ -55,7 +56,7 @@ test('Kök adres karşılama sayfasıdır ve sipariş sunmaz', async ({ page }) 
   await expect(page.locator('[data-testid^="product-"]')).toHaveCount(0);
   await expect(page.locator('img')).toHaveCount(0);
   expect(api).toEqual([]);
-  await page.goto('/salon-12/yok');
+  await page.goto(at('salon-12') + '/yok');
   await expect(page.getByTestId('not-found')).toContainText('Sayfa bulunamadı');
 });
 
@@ -71,7 +72,7 @@ test('Sayfalar sıkı CSP altında ihlal olmadan çalışır', async ({ page }) 
   page.on('console', (m) => {
     if (m.type() === 'error') errors.push(m.text());
   });
-  for (const path of ['/', '/salon-12']) {
+  for (const path of ['/', at('salon-12')]) {
     const response = await page.goto(path);
     const policy = (await response?.headerValue('content-security-policy')) ?? '';
     expect(policy).toContain("default-src 'self'");
@@ -178,7 +179,7 @@ test('Bekleyen sipariş yeni sekmede aynı anahtarla sürer ve ikinci sipariş o
   expect(seen).toHaveLength(1);
 
   const rescan = await context.newPage();
-  await rescan.goto('/salon-12');
+  await rescan.goto(at('salon-12'));
   await expect(rescan.getByTestId('order-problem')).toContainText('aynı siparişi');
   await expect(rescan.getByTestId('line-iced-latte')).toBeVisible();
   await expect(rescan.getByTestId('line-klasik-burger')).toBeVisible();
@@ -196,7 +197,7 @@ test('Bekleyen sipariş yeni sekmede aynı anahtarla sürer ve ikinci sipariş o
 
   // Once resolved, a third tab starts with an empty, editable bag.
   const later = await context.newPage();
-  await later.goto('/salon-12');
+  await later.goto(at('salon-12'));
   await later.getByTestId('open-cart').click();
   await expect(later.getByText('Sepetiniz henüz boş.')).toBeVisible();
 });
@@ -237,7 +238,9 @@ test('POLICY_CHANGED bekleyen denemeyi bırakır ve menü yenilemesi ister', asy
   await page.getByTestId('open-cart').click();
   await expect(page.getByTestId('submit-order')).toContainText('Sipariş ver');
   await expect(page.getByTestId('order-note')).toBeEnabled();
-  expect(await page.evaluate(() => localStorage.getItem('qr:pending:v1:salon-12'))).toBeNull();
+  expect(
+    await page.evaluate((key) => localStorage.getItem(key), 'qr:pending:v2:' + token('salon-12')),
+  ).toBeNull();
 });
 
 test('ITEM_UNAVAILABLE ayrıntısı yalnız ilgili satırı işaretler', async ({ page }) => {
@@ -281,7 +284,7 @@ test('ITEM_UNAVAILABLE ayrıntısız gelirse menü yenilemesi istenir', async ({
 });
 
 test('Dil değişiminde sepetteki ürünler, notlar ve tutar korunur', async ({ page }) => {
-  await page.goto('/salon-12');
+  await page.goto(at('salon-12'));
   await page.getByTestId('product-klasik-burger').click();
   await page.getByTestId('item-note').fill('Soğansız');
   await page.getByRole('button', { name: 'Artır' }).click();
@@ -311,7 +314,7 @@ test('Dil değişiminde sepetteki ürünler, notlar ve tutar korunur', async ({ 
 });
 
 test('Tükenen ürün klavyeyle açılır, ayrıntısı okunur ama sipariş edilemez', async ({ page }) => {
-  await page.goto('/salon-12');
+  await page.goto(at('salon-12'));
   const sold = page.getByTestId('product-cajun-tavuk-icecek');
   await sold.focus();
   await expect(sold).toBeFocused();
@@ -330,7 +333,7 @@ test('Görseli olmayan ürün listede, pencerede ve sepette görselsiz düzgün 
 }, info) => {
   await page.goto('/');
   await page.screenshot({ path: info.outputPath('landing.png') });
-  await page.goto('/salon-12');
+  await page.goto(at('salon-12'));
   await page.getByTestId('search').fill('double espresso');
   const product = page.getByTestId('product-double-espresso');
   await expect(product).toContainText('Double Espresso');

@@ -9,6 +9,9 @@ export type ErrorCode =
   | 'ORDER_NOT_FOUND'
   | 'NOT_FOUND'
   | 'POINT_CLOSED'
+  | 'ORDERING_CLOSED'
+  | 'NOTES_DISABLED'
+  | 'SPEND_LIMIT'
   | 'POLICY_CHANGED'
   | 'METHOD_UNAVAILABLE'
   | 'ITEM_UNAVAILABLE'
@@ -29,9 +32,17 @@ export interface ItemIssue {
   readonly currentUnitMinor?: number;
 }
 
-export interface ErrorDetails {
-  readonly items: readonly ItemIssue[];
-}
+/** Why a point does not take orders right now; see orderingStatus in settings.ts. */
+export type ClosedReason =
+  | 'SETTINGS_INVALID'
+  | 'ORDERING_DISABLED'
+  | 'NO_PAYMENT_METHOD'
+  | 'OUTSIDE_SERVICE_HOURS'
+  | 'NO_MENU'
+  | 'POINT_CLOSED';
+
+export type ErrorDetails =
+  { readonly items: readonly ItemIssue[] } | { readonly reason: ClosedReason };
 
 export interface ErrorBody {
   readonly statusCode: number;
@@ -57,3 +68,4 @@ export const unauthorized = (code: ErrorCode) => new ApiError(401, code);
 export const notFound = (code: ErrorCode) => new ApiError(404, code);
 export const conflict = (code: ErrorCode, details?: ErrorDetails) =>
   new ApiError(409, code, details);
+export const unprocessable = (code: ErrorCode) => new ApiError(422, code);
