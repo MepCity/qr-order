@@ -36,6 +36,24 @@ CREATE INDEX visits_idle ON visits (last_activity_at) WHERE closed_at IS NULL AN
 ALTER TABLE visits ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON visits USING (tenant_id = current_tenant());
 
+-- Activity only moves forward, and never past the database clock: an update may not make a visit
+-- look idle (or busy in the future). When the clock steps back, an update keeps the later stamp
+-- instead of failing, so requests on that visit go on working. An update that also rewrites
+-- opened_at moves the whole visit in time and is exempt; only the owner can do that (fixtures).
+CREATE FUNCTION visits_activity_forward() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog
+AS $$
+BEGIN
+  IF NEW.opened_at = OLD.opened_at THEN
+    NEW.last_activity_at :=
+      greatest(OLD.last_activity_at, least(NEW.last_activity_at, clock_timestamp()));
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE TRIGGER activity_forward BEFORE UPDATE OF last_activity_at ON visits
+  FOR EACH ROW EXECUTE FUNCTION visits_activity_forward();
+
 CREATE TABLE guests (
   tenant_id uuid NOT NULL,
   id uuid NOT NULL,
@@ -58,6 +76,11 @@ CREATE POLICY tenant_scope ON guests USING (tenant_id = current_tenant());
 -- A round keeps everything needed to explain it later without the live configuration: where it
 -- was ordered (branch, area, point and its label at that time), which menu priced it, the
 -- currency, the payment method and the resolved settings actually applied with their version.
+--
+-- The database, not the writer, guarantees what a round may be (triggers below): its visit is
+-- open and at its point, its guest session is live, branch, area, label and currency come from
+-- the point (the guest API does not send them), its menu is the one bound to the point, its
+-- total is the sum of its lines, and its ROUND_SUBMITTED event is written by the database.
 CREATE TABLE rounds (
   tenant_id uuid NOT NULL,
   id uuid NOT NULL,
@@ -79,11 +102,18 @@ CREATE TABLE rounds (
   -- ResolvedSettings (@qr/domain) as applied to this round.
   settings jsonb NOT NULL CHECK (jsonb_typeof(settings) = 'object'),
   state text NOT NULL CHECK (state IN ('AWAITING_PAYMENT', 'AWAITING_ROOM_APPROVAL', 'AWAITING_STAFF')),
+  -- Equal to the sum of the lines; checked at commit by round_total_matches_lines.
   total_minor bigint NOT NULL CHECK (total_minor > 0),
   note text NOT NULL CHECK (char_length(note) <= 300),
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (tenant_id, id),
   UNIQUE (tenant_id, guest_id, request_key),
+  -- The state a round starts in follows from its payment method. Mirrors initialRoundState in
+  -- @qr/domain, the source of truth (a schema test compares the two). Stage E adds later states.
+  CONSTRAINT rounds_state_follows_method CHECK (state = CASE payment_method
+    WHEN 'ONLINE' THEN 'AWAITING_PAYMENT'
+    WHEN 'ROOM_CHARGE' THEN 'AWAITING_ROOM_APPROVAL'
+    ELSE 'AWAITING_STAFF' END),
   FOREIGN KEY (tenant_id, visit_id, guest_id) REFERENCES guests (tenant_id, visit_id, id),
   FOREIGN KEY (tenant_id, visit_id, point_id) REFERENCES visits (tenant_id, id, point_id),
   FOREIGN KEY (tenant_id, branch_id) REFERENCES branches (tenant_id, id),
@@ -96,6 +126,76 @@ CREATE INDEX rounds_branch ON rounds (tenant_id, branch_id, created_at);
 CREATE INDEX rounds_menu ON rounds (tenant_id, menu_id);
 ALTER TABLE rounds ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON rounds USING (tenant_id = current_tenant());
+
+-- Admits a new round only for an open, usable visit at its point and a live session of that visit
+-- (the visit row is locked until commit, so nobody closes it meanwhile), and fills in or checks
+-- what the hierarchy decides: branch, area, the point label and the branch currency. The menu
+-- must be the one bound to the point now (point, then area, then branch, skipping archived
+-- menus): a binding changed after the order read it makes the insert fail with
+-- rounds_bound_menu, which the guest API answers like a settings change. Runs with the rights of
+-- the writer, whose row-level security limits every lookup to its own tenant.
+CREATE FUNCTION round_admission() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog
+AS $$
+DECLARE
+  place record;
+  bound uuid;
+BEGIN
+  PERFORM 1 FROM public.visits AS v
+  WHERE (v.tenant_id, v.id, v.point_id) = (NEW.tenant_id, NEW.visit_id, NEW.point_id)
+    AND v.closed_at IS NULL
+    AND (v.idle_minutes IS NULL OR public.idle_deadline(v.last_activity_at, v.idle_minutes) > now())
+  FOR NO KEY UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'round needs an open visit at its point'
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'rounds_open_visit';
+  END IF;
+  PERFORM 1 FROM public.guests AS g
+  WHERE (g.tenant_id, g.id, g.visit_id) = (NEW.tenant_id, NEW.guest_id, NEW.visit_id)
+    AND g.expires_at > now();
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'round needs a live guest session of its visit'
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'rounds_live_guest';
+  END IF;
+  SELECT p.branch_id, p.area_id, p.label, b.currency INTO place
+  FROM public.service_points AS p
+  JOIN public.branches AS b ON (b.tenant_id, b.id) = (p.tenant_id, p.branch_id)
+  JOIN public.brands AS br ON (br.tenant_id, br.id) = (b.tenant_id, b.brand_id)
+  LEFT JOIN public.areas AS a ON (a.tenant_id, a.id) = (p.tenant_id, p.area_id)
+  WHERE (p.tenant_id, p.id) = (NEW.tenant_id, NEW.point_id) AND p.archived_at IS NULL
+    AND b.archived_at IS NULL AND br.archived_at IS NULL AND a.archived_at IS NULL;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'round needs a live service point'
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'rounds_live_point';
+  END IF;
+  IF (NEW.branch_id IS NOT NULL AND NEW.branch_id <> place.branch_id)
+     OR (NEW.area_id IS NOT NULL AND NEW.area_id IS DISTINCT FROM place.area_id)
+     OR (NEW.point_label IS NOT NULL AND NEW.point_label <> place.label)
+     OR (NEW.currency IS NOT NULL AND NEW.currency <> place.currency) THEN
+    RAISE EXCEPTION 'round place or currency differs from its point'
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'rounds_point_hierarchy';
+  END IF;
+  NEW.branch_id := place.branch_id;
+  NEW.area_id := place.area_id;
+  NEW.point_label := place.label;
+  NEW.currency := place.currency;
+  SELECT mb.menu_id INTO bound
+  FROM public.menu_bindings AS mb
+  JOIN public.menus AS m ON (m.tenant_id, m.id) = (mb.tenant_id, mb.menu_id) AND m.archived_at IS NULL
+  WHERE mb.tenant_id = NEW.tenant_id
+    AND ((mb.scope_type = 'POINT' AND mb.scope_id = NEW.point_id)
+      OR (mb.scope_type = 'AREA' AND mb.scope_id = place.area_id)
+      OR (mb.scope_type = 'BRANCH' AND mb.scope_id = place.branch_id))
+  ORDER BY CASE mb.scope_type WHEN 'POINT' THEN 0 WHEN 'AREA' THEN 1 ELSE 2 END
+  LIMIT 1;
+  IF NEW.menu_id IS DISTINCT FROM bound THEN
+    RAISE EXCEPTION 'round menu is not the menu bound to its point'
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'rounds_bound_menu';
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE TRIGGER admission BEFORE INSERT ON rounds FOR EACH ROW EXECUTE FUNCTION round_admission();
 
 -- Each line keeps what was sold: the name in the branch default locale, unit price and tax rate.
 CREATE TABLE lines (
@@ -115,6 +215,48 @@ CREATE TABLE lines (
 CREATE INDEX lines_product ON lines (tenant_id, product_id);
 ALTER TABLE lines ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON lines USING (tenant_id = current_tenant());
+
+-- At commit, every round touched by the transaction has at least one line and its total equals
+-- the sum of its lines. Deferred, because a round is inserted before its lines; firing on lines
+-- too means a line added to (or removed from) an existing round is checked as well.
+CREATE FUNCTION round_total_matches_lines() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog
+AS $$
+DECLARE
+  tenant uuid;
+  round uuid;
+  total bigint;
+  line_count bigint;
+  line_total bigint;
+BEGIN
+  IF TG_TABLE_NAME = 'rounds' THEN
+    tenant := NEW.tenant_id;
+    round := NEW.id;
+  ELSIF TG_OP = 'DELETE' THEN
+    tenant := OLD.tenant_id;
+    round := OLD.round_id;
+  ELSE
+    tenant := NEW.tenant_id;
+    round := NEW.round_id;
+  END IF;
+  SELECT r.total_minor INTO total FROM public.rounds AS r WHERE (r.tenant_id, r.id) = (tenant, round);
+  IF NOT FOUND THEN
+    RETURN NULL;
+  END IF;
+  SELECT count(*), coalesce(sum(l.unit_minor::bigint * l.quantity), 0) INTO line_count, line_total
+  FROM public.lines AS l WHERE (l.tenant_id, l.round_id) = (tenant, round);
+  IF line_count = 0 OR line_total <> total THEN
+    RAISE EXCEPTION 'round total % does not match the sum of its % lines (%)',
+      total, line_count, line_total
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'rounds_total_matches_lines';
+  END IF;
+  RETURN NULL;
+END
+$$;
+CREATE CONSTRAINT TRIGGER total_matches_lines AFTER INSERT OR UPDATE ON rounds
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION round_total_matches_lines();
+CREATE CONSTRAINT TRIGGER total_matches_lines AFTER INSERT OR UPDATE OR DELETE ON lines
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION round_total_matches_lines();
 
 -- Durable hand-off written in the same transaction as the change it reports. A consumer arrives
 -- with stage E; until then rows are only written. Recording a round is not a kitchen release.
@@ -140,3 +282,19 @@ CREATE TABLE outbox (
 CREATE INDEX outbox_pending ON outbox (created_at) WHERE processed_at IS NULL;
 ALTER TABLE outbox ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON outbox USING (tenant_id = current_tenant());
+
+-- The ROUND_SUBMITTED event of every round, written by the database from the round row itself, so
+-- no writer can forge its content (the total is the round's, which must match its lines at
+-- commit). SECURITY DEFINER: the guest API has no right on outbox at all.
+CREATE FUNCTION round_submitted_event() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog
+AS $$
+BEGIN
+  INSERT INTO public.outbox (tenant_id, id, event_type, round_id, payload)
+  VALUES (NEW.tenant_id, gen_random_uuid(), 'ROUND_SUBMITTED', NEW.id, jsonb_build_object(
+    'roundId', NEW.id, 'visitId', NEW.visit_id, 'pointId', NEW.point_id,
+    'totalMinor', NEW.total_minor, 'state', NEW.state));
+  RETURN NULL;
+END
+$$;
+CREATE TRIGGER submitted AFTER INSERT ON rounds FOR EACH ROW EXECUTE FUNCTION round_submitted_event();

@@ -130,8 +130,9 @@ CREATE TABLE settings (
   scope_type text NOT NULL CHECK (scope_type IN ('TENANT', 'BRANCH', 'AREA', 'POINT')),
   scope_id uuid NOT NULL,
   document jsonb NOT NULL CHECK (jsonb_typeof(document) = 'object'),
-  -- Incremented by every write (optimistic concurrency for editors). The settings version a guest
-  -- sees is a hash of the documents themselves, see settingsVersionInput in @qr/domain.
+  -- Incremented by every write (optimistic concurrency for editors), by the trigger below, never
+  -- by the writer. The settings version a guest sees is a hash of the documents themselves, see
+  -- settingsVersionInput in @qr/domain.
   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
@@ -153,23 +154,28 @@ CREATE TRIGGER touch BEFORE UPDATE ON settings FOR EACH ROW EXECUTE FUNCTION tou
 ALTER TABLE settings ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON settings USING (tenant_id = current_tenant());
 
--- Every accepted settings write, in the same transaction as the write (putSettings). Append-only:
--- the trigger below refuses UPDATE, DELETE and TRUNCATE for every role.
+-- Every change of a settings row, written by the triggers below in the same transaction, whoever
+-- writes settings and however (putSettings, a direct INSERT, UPDATE or DELETE). Append-only: the
+-- append_only triggers refuse UPDATE, DELETE and TRUNCATE for every role. Only a table owner can
+-- disable triggers; separating the owner from the writers is stage D work (docs/veri-modeli.md).
 CREATE TABLE settings_history (
   tenant_id uuid NOT NULL REFERENCES tenants (id),
   id bigint GENERATED ALWAYS AS IDENTITY,
   scope_type text NOT NULL CHECK (scope_type IN ('TENANT', 'BRANCH', 'AREA', 'POINT')),
   scope_id uuid NOT NULL,
-  -- settings.version after the write.
+  -- settings.version after the write; for a deletion, the version the deletion would have had.
   version integer NOT NULL CHECK (version > 0),
   -- NULL when the node had no document before.
   old_document jsonb CHECK (old_document IS NULL OR jsonb_typeof(old_document) = 'object'),
-  new_document jsonb NOT NULL CHECK (jsonb_typeof(new_document) = 'object'),
-  -- Who changed it. Unknown until staff accounts exist (stage D), which will add the reference.
+  -- NULL when the document was deleted.
+  new_document jsonb CHECK (new_document IS NULL OR jsonb_typeof(new_document) = 'object'),
+  -- Who changed it (current_actor()). Unknown until staff accounts exist (stage D), which will add
+  -- the reference.
   actor_id uuid,
   changed_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (tenant_id, id),
-  UNIQUE (tenant_id, scope_type, scope_id, version)
+  UNIQUE (tenant_id, scope_type, scope_id, version),
+  CHECK (old_document IS NOT NULL OR new_document IS NOT NULL)
 );
 CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON settings_history
   FOR EACH ROW EXECUTE FUNCTION reject_change();
@@ -177,3 +183,47 @@ CREATE TRIGGER append_only_truncate BEFORE TRUNCATE ON settings_history
   FOR EACH STATEMENT EXECUTE FUNCTION reject_change();
 ALTER TABLE settings_history ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON settings_history USING (tenant_id = current_tenant());
+
+-- Every write moves settings.version forward. A node whose document was deleted and written again
+-- continues after its history, so (node, version) stays unique in settings_history.
+CREATE FUNCTION settings_next_version() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog
+AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' THEN
+    NEW.version := OLD.version + 1;
+  ELSE
+    NEW.version := coalesce((
+      SELECT max(h.version) FROM public.settings_history AS h
+      WHERE (h.tenant_id, h.scope_type, h.scope_id) = (NEW.tenant_id, NEW.scope_type, NEW.scope_id)
+    ), 0) + 1;
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE TRIGGER next_version BEFORE INSERT OR UPDATE ON settings
+  FOR EACH ROW EXECUTE FUNCTION settings_next_version();
+
+-- SECURITY DEFINER: writers need no INSERT right on settings_history, so nobody can add a forged
+-- row; the history is only ever written here.
+CREATE FUNCTION settings_record_history() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog
+AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    INSERT INTO public.settings_history
+      (tenant_id, scope_type, scope_id, version, old_document, new_document, actor_id)
+    VALUES (OLD.tenant_id, OLD.scope_type, OLD.scope_id, OLD.version + 1, OLD.document, NULL,
+            public.current_actor());
+  ELSE
+    INSERT INTO public.settings_history
+      (tenant_id, scope_type, scope_id, version, old_document, new_document, actor_id)
+    VALUES (NEW.tenant_id, NEW.scope_type, NEW.scope_id, NEW.version,
+            CASE WHEN TG_OP = 'UPDATE' THEN OLD.document END, NEW.document,
+            public.current_actor());
+  END IF;
+  RETURN NULL;
+END
+$$;
+CREATE TRIGGER record_history AFTER INSERT OR UPDATE OR DELETE ON settings
+  FOR EACH ROW EXECUTE FUNCTION settings_record_history();

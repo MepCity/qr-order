@@ -1,13 +1,26 @@
 -- Access for the roles created by provisioning (src/provision.ts):
 --   qr_runtime    guest API: reads catalogue and settings, opens AUTO visits and records their
---                 activity, inserts sessions, rounds, lines and ROUND_SUBMITTED events
+--                 activity, inserts sessions, rounds and lines (the database writes the event)
 --   qr_worker     cleanup job (apps/worker): closes idle AUTO visits and deletes expired, unused
 --                 sessions across tenants, nothing else
---   qr_directory  NOLOGIN; owns resolve_qr_link and may read qr_links across tenants, nothing else
+--   qr_directory  NOLOGIN; owns the two cross-tenant lookups (resolve_qr_link, guest_has_rounds)
+--                 and may read exactly the columns they need, nothing else
 --   qr_staff      NOLOGIN placeholder for the staff API (stage D): no grants yet
 --
 -- Every INSERT and UPDATE grant is column-level: columns the server decides (created_at,
 -- opened_at, expires_at, attempts, processed_at, …) keep their defaults and cannot be chosen.
+--
+-- No function is executable by PUBLIC (default privileges in 0001_foundation.sql); each one is
+-- granted below to the roles that call it, directly or through a policy they are subject to.
+-- Trigger functions need no grant: PostgreSQL does not check EXECUTE when a trigger fires.
+REVOKE ALL ON FUNCTION current_tenant(), current_actor(), is_locale(text),
+  is_localized_text(jsonb), is_locale_list(text[]), touch_updated_at(), reject_change(),
+  idle_deadline(timestamptz, integer), settings_next_version(), settings_record_history(),
+  visits_activity_forward(), round_admission(), round_total_matches_lines(),
+  round_submitted_event() FROM PUBLIC;
+-- Every tenant_scope policy calls current_tenant(), so each role subject to one needs it.
+GRANT EXECUTE ON FUNCTION current_tenant() TO qr_runtime, qr_worker, qr_directory;
+GRANT EXECUTE ON FUNCTION idle_deadline(timestamptz, integer) TO qr_runtime, qr_worker;
 
 -- QR token -> (tenant, point). The guest API calls this before any tenant context exists and
 -- uses the result to set it (scopeToTenantOf in apps/api/src/database.ts). Unknown and revoked
@@ -51,33 +64,29 @@ GRANT UPDATE (last_activity_at, closed_at) ON visits TO qr_runtime;
 CREATE POLICY runtime_opens_auto ON visits AS RESTRICTIVE FOR INSERT TO qr_runtime
   WITH CHECK (mode = 'AUTO');
 -- It records activity on open visits and may close an AUTO visit only once it is idle, at the
--- moment it became idle. Activity is stamped with clock_timestamp(), not now() or
--- statement_timestamp(): concurrent requests on one visit queue on its row lock, and the one that
--- waited re-evaluates the new value after the other committed. With a timestamp fixed before the
--- wait, the stamp written by the other request would already lie in this request's "future" and
--- fail this check; a transaction that began before a first scan opened the visit would move
--- last_activity_at before opened_at.
+-- moment it became idle. The activity_forward trigger (0004_ordering.sql) keeps last_activity_at
+-- monotonic and never later than clock_timestamp(), so it needs no check here; a check against
+-- the clock would fail every request on a visit after the server clock stepped back. Activity is
+-- stamped with clock_timestamp(), not now(): concurrent requests on one visit queue on its row
+-- lock, and the one that waited re-evaluates the new value after the other committed.
 CREATE POLICY runtime_touches_open ON visits AS RESTRICTIVE FOR UPDATE TO qr_runtime
   USING (closed_at IS NULL)
   WITH CHECK (
-    last_activity_at <= clock_timestamp()
-    AND (closed_at IS NULL OR (
+    closed_at IS NULL OR (
       mode = 'AUTO'
       AND closed_at = idle_deadline(last_activity_at, idle_minutes)
       AND closed_at <= now()
-    ))
+    )
   );
 
 GRANT INSERT (tenant_id, id, visit_id, token_hash) ON guests TO qr_runtime;
-GRANT INSERT (tenant_id, id, visit_id, guest_id, branch_id, area_id, point_id, point_label,
-  menu_id, currency, request_key, fingerprint, payment_method, settings_version, settings, state,
-  total_minor, note) ON rounds TO qr_runtime;
+-- Branch, area, point label and currency are filled in from the point by round_admission, and
+-- the ROUND_SUBMITTED event is written by round_submitted_event: the guest API can choose none of
+-- them and has no right on outbox.
+GRANT INSERT (tenant_id, id, visit_id, guest_id, point_id, menu_id, request_key, fingerprint,
+  payment_method, settings_version, settings, state, total_minor, note) ON rounds TO qr_runtime;
 GRANT INSERT (tenant_id, round_id, position, product_id, name, unit_minor, tax_rate_bp, quantity,
   note) ON lines TO qr_runtime;
-GRANT INSERT (tenant_id, id, event_type, round_id, payload) ON outbox TO qr_runtime;
--- The guest API reports submitted rounds and nothing else.
-CREATE POLICY runtime_round_events ON outbox AS RESTRICTIVE FOR INSERT TO qr_runtime
-  WITH CHECK (event_type = 'ROUND_SUBMITTED');
 
 -- ---------------------------------------------------------------------------------------------
 -- qr_worker
@@ -111,6 +120,19 @@ CREATE POLICY worker_deletes_expired ON guests FOR DELETE TO qr_worker USING (ex
 CREATE POLICY worker_expired_only ON guests AS RESTRICTIVE FOR ALL TO qr_worker
   USING (expires_at < now()) WITH CHECK (false);
 
--- Which sessions still own rounds; no amounts, notes or anything else of the round.
-GRANT SELECT (tenant_id, guest_id) ON rounds TO qr_worker;
-CREATE POLICY worker_round_owners ON rounds FOR SELECT TO qr_worker USING (true);
+-- Whether a session still owns rounds, one session at a time: the worker cannot read rounds, so
+-- it can neither list them nor learn which tenants have any. The answer comes from a definer
+-- function owned by qr_directory, which may read exactly (tenant_id, guest_id) of rounds.
+GRANT SELECT (tenant_id, guest_id) ON rounds TO qr_directory;
+CREATE POLICY directory_round_owners ON rounds FOR SELECT TO qr_directory USING (true);
+
+CREATE FUNCTION guest_has_rounds(tenant uuid, guest uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
+AS $$
+  SELECT EXISTS (SELECT 1 FROM public.rounds AS r WHERE r.tenant_id = tenant AND r.guest_id = guest)
+$$;
+REVOKE ALL ON FUNCTION guest_has_rounds(uuid, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION guest_has_rounds(uuid, uuid) TO qr_worker;
+GRANT CREATE ON SCHEMA public TO qr_directory;
+ALTER FUNCTION guest_has_rounds(uuid, uuid) OWNER TO qr_directory;
+REVOKE CREATE ON SCHEMA public FROM qr_directory;

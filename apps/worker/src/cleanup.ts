@@ -46,14 +46,13 @@ const closeIdleVisits = `
 /**
  * Deletes expired sessions that never placed a round. Sessions with rounds stay: rounds reference
  * them as the guest share of the order history, and their token hash is useless once expired.
+ * The worker cannot read rounds; guest_has_rounds answers for one session at a time.
  */
 const deleteExpiredSessions = `
   WITH doomed AS (
     SELECT g.tenant_id, g.id FROM guests AS g
     WHERE g.expires_at < now() - make_interval(mins => $2)
-      AND NOT EXISTS (
-        SELECT 1 FROM rounds AS r WHERE r.tenant_id = g.tenant_id AND r.guest_id = g.id
-      )
+      AND NOT guest_has_rounds(g.tenant_id, g.id)
     ORDER BY g.expires_at
     LIMIT $1
     FOR UPDATE SKIP LOCKED

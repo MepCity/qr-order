@@ -1,4 +1,6 @@
-import { putSettings } from '@qr/database';
+import { randomInt, randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { bindMenu, putSettings, withTenant } from '@qr/database';
 import { Client } from 'pg';
 import { describe, expect, it } from 'vitest';
 import {
@@ -213,5 +215,101 @@ describe('concurrency', () => {
     );
     for (const row of rows.slice(1)) expect(versions.get(row.version)).toBe(row.limit);
     expect(rows[0]).toEqual({ version: cart.policyVersion, limit: 900000 });
+  });
+
+  it('keeps one snapshot of settings and menu while every level changes during the order', async () => {
+    const v = await fixture(api, {
+      settings: { ordering: { spendLimitMinor: 900000, notes: true } },
+      methods: ['PAY_LATER', 'ONLINE'],
+    });
+    const cart = await cartFor(v.token);
+    const levels = [
+      {
+        level: 'BRANCH' as const,
+        scopeId: v.branchId,
+        document: { ordering: { spendLimitMinor: 800000 } },
+      },
+      { level: 'AREA' as const, scopeId: v.areaId, document: { ordering: { notes: false } } },
+      {
+        level: 'POINT' as const,
+        scopeId: v.pointId,
+        document: { payment: { methods: ['PAY_LATER' as const] } },
+      },
+    ];
+    const other = randomUUID();
+    await owned(api, v.tenant, 'INSERT INTO menus (tenant_id, id, name) VALUES ($1, $2, $3)', [
+      v.tenant,
+      other,
+      'Yeni',
+    ]);
+
+    // A barrier inside the order, after it read point, settings and menu in one statement:
+    // touching the visit waits for an advisory lock this test holds. Only this tenant's visits.
+    const key = randomInt(1, 2 ** 31 - 1);
+    const gate = new Client({ connectionString: ownerUrl });
+    await gate.connect();
+    const barrier = 'order_barrier_' + key;
+    try {
+      await gate.query(`CREATE FUNCTION ${barrier}() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN PERFORM pg_advisory_xact_lock_shared(${key}); RETURN NEW; END $$`);
+      await gate.query(
+        `CREATE TRIGGER ${barrier} BEFORE UPDATE ON visits FOR EACH ROW
+         WHEN (NEW.tenant_id = '${v.tenant}'::uuid) EXECUTE FUNCTION ${barrier}()`,
+      );
+      const paused = async (basket: typeof cart, run: () => Promise<void>) => {
+        // Session first: opening one touches the visit too, and must not wait at the barrier.
+        const session = await guest(v.token);
+        await gate.query('SELECT pg_advisory_lock($1)', [key]);
+        const order = submit(v.token, session, basket);
+        // Proven overlap: the order is waiting at the barrier before anything changes.
+        for (let waited = 0; ; waited += 10) {
+          const { rows } = await gate.query<{ n: number }>(
+            `SELECT count(*)::int AS n FROM pg_locks
+             WHERE locktype = 'advisory' AND NOT granted AND classid = 0 AND objid = $1`,
+            [key],
+          );
+          if (rows[0]?.n === 1) break;
+          if (waited > 5000) throw new Error('the order never reached the barrier');
+          await delay(10);
+        }
+        await run();
+        await gate.query('SELECT pg_advisory_unlock($1)', [key]);
+        return order;
+      };
+      const changed = await paused(cart, async () => {
+        for (const { level, scopeId, document } of levels)
+          await setSettings(api, { tenantId: v.tenant, level, scopeId }, document);
+      });
+      expect(changed.status).toBe(201);
+      const { rows } = await owned(
+        api,
+        v.tenant,
+        `SELECT settings_version AS version, settings, menu_id FROM rounds WHERE id = $1`,
+        [changed.data.id],
+      );
+      expect(rows[0].version).toBe(cart.policyVersion);
+      expect(rows[0].menu_id).toBe(v.menuId);
+      expect(rows[0].settings.ordering).toMatchObject({ spendLimitMinor: 900000, notes: true });
+      expect([...rows[0].settings.payment.methods].sort()).toEqual(['ONLINE', 'PAY_LATER']);
+
+      // A menu rebound while the order waits: the database refuses the stale menu.
+      const fresh = await cartFor(v.token);
+      expect(fresh.policyVersion).not.toBe(cart.policyVersion);
+      const count = async () =>
+        (await owned(api, v.tenant, 'SELECT count(*)::int AS n FROM rounds')).rows[0].n as number;
+      const roundsBefore = await count();
+      const rebound = await paused(fresh, async () => {
+        await withTenant(api.admin, v.tenant, () =>
+          bindMenu(api.admin, v.tenant, 'POINT', v.pointId, other),
+        );
+      });
+      expect(rebound.data).toEqual({ statusCode: 409, message: 'POLICY_CHANGED' });
+      expect(await count()).toBe(roundsBefore);
+    } finally {
+      await gate.query('SELECT pg_advisory_unlock_all()');
+      await gate.query(`DROP TRIGGER IF EXISTS ${barrier} ON visits`);
+      await gate.query(`DROP FUNCTION IF EXISTS ${barrier}()`);
+      await gate.end();
+    }
   });
 });

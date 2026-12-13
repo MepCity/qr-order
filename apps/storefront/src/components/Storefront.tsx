@@ -8,7 +8,7 @@ import { menuRetryDelay, pause } from './menuRetry';
 import Shopping from './Shopping';
 import { forgetLegacyKeys, storageSlot } from './storageSlot';
 
-type Loaded = { data: MenuData; slot: string | null };
+type Loaded = { data: MenuData; slot: string };
 
 export default function Storefront({ token: code }: { token: string }) {
   const [lang, setLang] = useState<Lang>('tr');

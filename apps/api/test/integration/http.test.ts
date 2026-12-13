@@ -142,6 +142,21 @@ describe('HTTP boundary', () => {
     expect(JSON.stringify(api.logs).toLowerCase()).not.toContain(cafe.toLowerCase());
   });
 
+  it('answers a percent-encoded token like an unknown point, on every guest route', async () => {
+    const hex = (c: string) => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0');
+    const encoded = [hex(cafe[0] ?? ''), cafe.slice(1)].join('');
+    const whole = [...cafe].map(hex).join('');
+    for (const token of [encoded, whole]) {
+      const menu = await fetch(api.origin + '/v1/q/' + token + '/menu');
+      expect(menu.status).toBe(404);
+      expect(await menu.json()).toEqual({ statusCode: 404, message: 'UNKNOWN_POINT' });
+      const session = await fetch(api.origin + '/v1/q/' + token + '/sessions', { method: 'POST' });
+      expect(session.status).toBe(404);
+    }
+    // The decoded token itself still works.
+    expect((await fetch(api.origin + '/v1/q/' + cafe + '/menu')).status).toBe(200);
+  });
+
   it('reports liveness and readiness outside /v1', async () => {
     for (const path of ['/healthz', '/readyz']) {
       const r = await fetch(api.origin + path);

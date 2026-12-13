@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { withTenant, writeTenant, type TenantDefinition } from '@qr/database';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { EXIT, cleanupCommand } from '../../src/cli-main.js';
 import { runCleanup } from '../../src/cleanup.js';
 
 /**
@@ -119,28 +120,33 @@ async function guest(t: Tenant, visitId: string, expiredFor: number): Promise<st
   return id;
 }
 
+/** A round with one line; the guest session must still be live (round_admission). */
 async function round(t: Tenant, point: number, visitId: string, guestId: string): Promise<void> {
-  const p = t.points[point];
+  const id = randomUUID();
+  await asOwner(t, async () => {
+    await owner.query(
+      `INSERT INTO rounds (tenant_id, id, visit_id, guest_id, point_id, menu_id, request_key,
+         fingerprint, payment_method, settings_version, settings, state, total_minor, note)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 'f', 'PAY_LATER', $8, '{}', 'AWAITING_STAFF', 5000, '')`,
+      [t.id, id, visitId, guestId, t.points[point]?.id, t.menuId, randomUUID(), '0'.repeat(32)],
+    );
+    await owner.query(
+      `INSERT INTO lines (tenant_id, round_id, position, product_id, name, unit_minor, tax_rate_bp,
+         quantity, note)
+       VALUES ($1, $2, 0, 'tea', 'Çay', 5000, 1000, 1, '')`,
+      [t.id, id],
+    );
+  });
+}
+
+/** Lets a session expire `expiredFor` minutes ago, after it was used. */
+async function expire(t: Tenant, guestId: string, expiredFor: number): Promise<void> {
   await asOwner(t, () =>
     owner.query(
-      `INSERT INTO rounds (tenant_id, id, visit_id, guest_id, branch_id, area_id, point_id,
-         point_label, menu_id, currency, request_key, fingerprint, payment_method,
-         settings_version, settings, state, total_minor, note)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'TRY', $10, 'f', 'PAY_LATER', $11, '{}',
-         'AWAITING_STAFF', 5000, '')`,
-      [
-        t.id,
-        randomUUID(),
-        visitId,
-        guestId,
-        p?.branchId,
-        p?.areaId,
-        p?.id,
-        p?.label,
-        t.menuId,
-        randomUUID(),
-        '0'.repeat(32),
-      ],
+      `UPDATE guests SET created_at = now() - make_interval(mins => $2 + 240),
+         expires_at = now() - make_interval(mins => $2)
+       WHERE id = $1`,
+      [guestId, expiredFor],
     ),
   );
 }
@@ -199,8 +205,9 @@ describe('cleanup job', () => {
     const stale = await guest(t, v, 120);
     const inGrace = await guest(t, v, 10);
     const valid = await guest(t, v, -60);
-    const ordered = await guest(t, v, 600);
+    const ordered = await guest(t, v, -60);
     await round(t, 0, v, ordered);
+    await expire(t, ordered, 600);
 
     await runCleanup(worker, { sessionGraceMinutes: 60 });
 
@@ -322,8 +329,15 @@ describe('qr_worker role', () => {
     await denied('SELECT point_id FROM visits');
     await denied('SELECT token_hash FROM guests');
     await denied('SELECT visit_id FROM guests');
-    await denied('SELECT total_minor FROM rounds');
-    for (const table of ['tenants', 'settings', 'service_points', 'menu_items', 'lines', 'outbox'])
+    for (const table of [
+      'tenants',
+      'settings',
+      'service_points',
+      'menu_items',
+      'rounds',
+      'lines',
+      'outbox',
+    ])
       await denied(`SELECT 1 FROM ${table}`);
   });
 
@@ -368,6 +382,23 @@ describe('qr_worker role', () => {
     expect((await visitState(t, idleAuto))?.closed_at).toBeNull();
   });
 
+  it('learns only whether a session has rounds, through guest_has_rounds', async () => {
+    const v = await visit(t, 3, { mode: 'STAFF' });
+    const ordered = await guest(t, v, -60);
+    await round(t, 3, v, ordered);
+    const has = async (tenant: string, id: string) =>
+      (await worker.query<{ has: boolean }>('SELECT guest_has_rounds($1, $2) AS has', [tenant, id]))
+        .rows[0]?.has;
+    expect(await has(t.id, ordered)).toBe(true);
+    expect(await has(t.id, liveGuest)).toBe(false);
+    expect(await has(randomUUID(), ordered)).toBe(false);
+    const { rows } = await worker.query<{ owner: string; definer: boolean }>(
+      `SELECT p.proowner::regrole::text AS owner, p.prosecdef AS definer FROM pg_proc AS p
+       WHERE p.oid = 'public.guest_has_rounds(uuid, uuid)'::regprocedure`,
+    );
+    expect(rows[0]).toEqual({ owner: 'qr_directory', definer: true });
+  });
+
   it('deletes only expired sessions and can never extend one', async () => {
     const live = await worker.query('DELETE FROM guests WHERE id = $1', [liveGuest]);
     expect(live.rowCount).toBe(0);
@@ -376,11 +407,62 @@ describe('qr_worker role', () => {
     ]);
     await denied('TRUNCATE guests');
     await denied('DELETE FROM rounds');
+    await denied('SELECT guest_id FROM rounds');
     await denied(
       'INSERT INTO outbox (tenant_id, id, event_type, payload) VALUES ($1, $2, $3, $4)',
       [t.id, randomUUID(), 'X', '{}'],
     );
     expect(await guestExists(t, liveGuest)).toBe(true);
     expect(await guestExists(t, expiredGuest)).toBe(true);
+  });
+});
+
+describe('cleanup command against the lab database', () => {
+  const lines = () => {
+    const logged: string[] = [];
+    return { logged, sink: (line: string) => logged.push(line) };
+  };
+
+  it('runs once and reports one JSON line', async () => {
+    const { logged, sink } = lines();
+    const code = await cleanupCommand({
+      env: { QR_WORKER_DATABASE: workerUrl },
+      out: sink,
+      err: sink,
+    });
+    expect(code).toBe(EXIT.ok);
+    expect(logged.map((line) => JSON.parse(line) as object)).toEqual([
+      {
+        time: expect.any(String),
+        event: 'cleanup',
+        closedVisits: expect.any(Number),
+        deletedSessions: expect.any(Number),
+      },
+    ]);
+  });
+
+  it('exits 3 on a refused login and never logs the password', async () => {
+    const wrong = new URL(workerUrl);
+    wrong.password = 'wrong-password-' + randomUUID();
+    const { logged, sink } = lines();
+    const code = await cleanupCommand({
+      env: { QR_WORKER_DATABASE: wrong.href },
+      out: sink,
+      err: sink,
+    });
+    expect(code).toBe(EXIT.connect);
+    expect(logged.map((line) => JSON.parse(line) as object)).toEqual([
+      {
+        time: expect.any(String),
+        event: 'cleanup_failed',
+        stage: 'connect',
+        error: {
+          message: expect.stringContaining('password authentication failed'),
+          code: '28P01',
+        },
+      },
+    ]);
+    expect(logged.join('')).not.toContain(wrong.password);
+    expect(logged.join('')).not.toContain(new URL(workerUrl).password);
   });
 });

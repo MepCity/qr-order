@@ -1,5 +1,11 @@
+import { proxyTrust } from './src/proxy-config.mjs';
+
 // /api/v1 is forwarded to QR_API_ORIGIN by src/proxy.ts at request time, not by `rewrites`:
 // rewrites are frozen into the build output and would ignore the origin given to `next start`.
+// The proxy trust settings are read the same way; checking them here makes `next start` fail at
+// once on an inconsistent pair instead of serving with weaker rate limits.
+proxyTrust(process.env);
+
 export default {
   distDir: process.env.QR_NEXT_DIST_DIR || '.next',
   transpilePackages: ['@qr/guest-theme'],

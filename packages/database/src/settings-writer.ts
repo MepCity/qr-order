@@ -24,11 +24,6 @@ export interface SettingsTarget {
   readonly scopeId: string;
 }
 
-export interface SettingsWriteOptions {
-  /** Who made the change, recorded in settings_history. Unknown (null) until staff accounts. */
-  readonly actorId?: string | null;
-}
-
 async function ancestorsOf(client: ClientBase, chain: NodeChain, level: SettingsLevel) {
   const scopes: [SettingsLevel, string | undefined][] = [
     ['TENANT', chain.tenant],
@@ -56,17 +51,17 @@ async function ancestorsOf(client: ClientBase, chain: NodeChain, level: Settings
 }
 
 /**
- * Validates and stores the settings document of one node, replacing any previous one,
- * incrementing its version and appending the change to settings_history in the same
- * transaction. Must run inside the tenant's context (withTenant). Rejects a document that widens
- * what a parent allows (payment methods, ordering.enabled, spend limit) or names a method the
- * tenant cannot process. Locking follows lockNode.
+ * Validates and stores the settings document of one node, replacing any previous one. Must run
+ * inside the tenant's context (withTenant, which also names the actor). The database increments
+ * the version and appends the change to settings_history in the same transaction (triggers on
+ * settings), so the history does not depend on this writer. Rejects a document that widens what
+ * a parent allows (payment methods, ordering.enabled, spend limit) or names a method the tenant
+ * cannot process. Locking follows lockNode.
  */
 export async function putSettings(
   client: ClientBase,
   target: SettingsTarget,
   document: unknown,
-  options: SettingsWriteOptions = {},
 ): Promise<{ version: number }> {
   const chain = await lockNode(client, target.level, target.scopeId, target.tenantId);
   const ancestors = await ancestorsOf(client, chain, target.level);
@@ -77,31 +72,13 @@ export async function putSettings(
   const capabilities = (rows[0]?.capabilities ?? []).filter(isPaymentMethod);
   const issues = checkSettingsWrite({ level: target.level, document, ancestors, capabilities });
   if (issues.length) throw new SettingsWriteError(issues);
-  const previous = await client.query<{ document: unknown }>(
-    'SELECT document FROM settings WHERE scope_type = $1 AND scope_id = $2',
-    [target.level, target.scopeId],
-  );
   const saved = await client.query<{ version: number }>(
     `INSERT INTO settings (tenant_id, scope_type, scope_id, document) VALUES ($1, $2, $3, $4)
-     ON CONFLICT (tenant_id, scope_type, scope_id)
-     DO UPDATE SET document = EXCLUDED.document, version = settings.version + 1
+     ON CONFLICT (tenant_id, scope_type, scope_id) DO UPDATE SET document = EXCLUDED.document
      RETURNING version`,
     [target.tenantId, target.level, target.scopeId, JSON.stringify(document)],
   );
-  const version = saved.rows[0]?.version ?? 1;
-  await client.query(
-    `INSERT INTO settings_history
-       (tenant_id, scope_type, scope_id, version, old_document, new_document, actor_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-    [
-      target.tenantId,
-      target.level,
-      target.scopeId,
-      version,
-      previous.rows[0] ? JSON.stringify(previous.rows[0].document) : null,
-      JSON.stringify(document),
-      options.actorId ?? null,
-    ],
-  );
+  const version = saved.rows[0]?.version;
+  if (version === undefined) throw new Error('settings write returned no row');
   return { version };
 }

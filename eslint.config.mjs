@@ -342,7 +342,12 @@ export default tseslint.config(
       'packages/*/src/**/*.{ts,tsx,mts,js,mjs}',
       'scripts/**/*.{js,mjs}',
     ],
-    ignores: ['apps/api/src/database.ts', 'packages/database/src/tenant-context.ts'],
+    // The migration scanner names set_config only to refuse it in migration files.
+    ignores: [
+      'apps/api/src/database.ts',
+      'packages/database/src/tenant-context.ts',
+      'packages/database/src/migrations/sql-scan.ts',
+    ],
     rules: {
       'no-restricted-syntax': ['error', ...tenantContextSelectors()],
     },

@@ -28,6 +28,8 @@ const FORBIDDEN: readonly [string, RegExp][] = [
 ];
 
 const HELPERS = ['apps/api/src/database.ts', 'packages/database/src/tenant-context.ts'];
+/** Names set_config only to refuse it in migration files; it must not mention the GUC. */
+const SCANNER = 'packages/database/src/migrations/sql-scan.ts';
 
 function applicationFiles(): string[] {
   return globSync(
@@ -69,7 +71,12 @@ describe('tenant context guard', () => {
       const found = violations(readFileSync(join(repo, file), 'utf8'));
       return found.length ? [file + ': ' + found.join(', ')] : [];
     });
-    expect(hits.sort()).toEqual(HELPERS.map((file) => file + ': set_config call, tenant GUC name'));
+    expect(hits.sort()).toEqual(
+      [
+        ...HELPERS.map((file) => file + ': set_config call, tenant GUC name'),
+        SCANNER + ': set_config call',
+      ].sort(),
+    );
     const database = readFileSync(join(repo, HELPERS[0] ?? ''), 'utf8');
     const helper = database.slice(database.indexOf('async function scopeToTenantOf'));
     expect(violations(helper.slice(0, helper.indexOf('\n}\n')))).toContain('set_config call');

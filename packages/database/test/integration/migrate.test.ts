@@ -188,6 +188,38 @@ describe('migration runner', () => {
     }
   });
 
+  it('rolls back a file that changes the role or drops the lock in a way the scanner cannot see', async () => {
+    const db = await fresh();
+    await migrate({ connectionString: db.owner });
+    for (const [name, sql, message] of [
+      [
+        '9000_role.sql',
+        "CREATE TABLE leaked (id int);\nDO $$ BEGIN EXECUTE 'SET ROLE ' || 'qr_directory'; END $$;",
+        /changed the role/,
+      ],
+      [
+        '9000_unlock.sql',
+        "CREATE TABLE leaked (id int);\nDO $$ BEGIN EXECUTE 'SELECT pg_advisory_' || 'unlock_all()'; END $$;",
+        /released the migration lock/,
+      ],
+    ] as const) {
+      const dir = await copyOfMigrations();
+      await writeFile(join(dir, name), sql);
+      await expect(migrate({ connectionString: db.owner, directory: dir })).rejects.toThrow(
+        message,
+      );
+      const client = await connect(db.owner);
+      try {
+        expect((await client.query("SELECT to_regclass('public.leaked') AS t")).rows[0].t).toBe(
+          null,
+        );
+      } finally {
+        await client.end();
+      }
+    }
+    expect((await recorded(db.owner)).map((r) => r.name)).not.toContain('9000_role.sql');
+  });
+
   it('refuses to run as a superuser so every object stays owned by qr_owner', async () => {
     const db = await fresh();
     await expect(migrate({ connectionString: db.superuser })).rejects.toThrow(/not as a superuser/);

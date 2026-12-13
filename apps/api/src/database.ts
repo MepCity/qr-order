@@ -47,6 +47,19 @@ export class Database {
     await this.pool.end();
   }
 
+  /**
+   * The service point behind a QR token, without a tenant context or a transaction: only
+   * resolve_qr_link runs. Used by the rate limiter for clients whose address is unknown.
+   */
+  async pointOf(token: string): Promise<string | null> {
+    if (!isQrToken(token)) return null;
+    const { rows } = await this.pool.query<{ point_id: string }>(
+      'SELECT point_id FROM resolve_qr_link($1)',
+      [hashQrToken(token)],
+    );
+    return rows[0]?.point_id ?? null;
+  }
+
   /** Readiness probe: no tenant context, touches no table. */
   async ping(): Promise<void> {
     await this.pool.query('SELECT 1');

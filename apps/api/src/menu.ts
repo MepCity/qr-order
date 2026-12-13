@@ -1,6 +1,6 @@
 import { localize, negotiateLocale } from '@qr/domain';
 import type { PoolClient } from 'pg';
-import { boundMenuId, loadMenu } from './menu.repository.js';
+import { loadMenu } from './menu.repository.js';
 import type { Point } from './point.repository.js';
 import { orderingStatus, pointSettings, publicSettings } from './settings.js';
 import { usableVisitId } from './visits.repository.js';
@@ -18,7 +18,7 @@ export async function guestMenu(db: PoolClient, p: Point, choice: LocaleChoice) 
   const { locales, defaultLocale } = p.branch;
   const locale = negotiateLocale({ available: locales, fallback: defaultLocale, ...choice });
   const settings = pointSettings(p.settings, p.capabilities);
-  const menuId = await boundMenuId(db, p);
+  const { menuId } = p;
   const status = orderingStatus({
     settings,
     timeZone: p.branch.timeZone,

@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { proxyTrust } from './proxy-config.mjs';
 
 const API_PREFIX = '/api/v1/';
 
@@ -8,13 +9,17 @@ function apiOrigin() {
   return new URL(process.env.QR_API_ORIGIN || 'http://127.0.0.1:3180').origin;
 }
 
+/** One address as the edge wrote it; the API parses it strictly (client-address.ts). */
+const SINGLE_ADDRESS = /^[0-9A-Fa-f:.]{2,45}$/;
+
 /**
  * Headers the API trusts from this proxy alone (apps/api/src/rate-limit/client-address.ts). Any
- * inbound copy is dropped, so a browser can never speak for the proxy. The secret is sent only
- * when the server is started with QR_PROXY_SECRET; the client address only when
- * QR_CLIENT_ADDRESS_HEADER names a header that the edge in front of this server sets and
+ * inbound copy is dropped, so a browser can never speak for the proxy. With QR_PROXY_SECRET and
+ * QR_CLIENT_ADDRESS_HEADER set (always together, proxy-config.mjs), the secret is sent and the
+ * client address is copied from the header that the edge in front of this server sets and
  * overwrites (e.g. a load balancer's client-IP header). Next itself offers no unspoofable client
- * address, so without such an edge none is sent and the API limits per point only.
+ * address. A value that is not exactly one address (a list, a repeated header) is not forwarded:
+ * nothing says which entry the edge wrote, and the API then limits the request per point.
  */
 export function apiRequestHeaders(
   inbound: Headers,
@@ -24,12 +29,11 @@ export function apiRequestHeaders(
   inbound.forEach((value, name) => {
     if (!name.toLowerCase().startsWith('x-qr-')) headers.set(name, value);
   });
-  const secret = env.QR_PROXY_SECRET;
-  if (!secret) return headers;
-  headers.set('x-qr-proxy-secret', secret);
-  const source = env.QR_CLIENT_ADDRESS_HEADER?.toLowerCase();
-  const address = source && !source.startsWith('x-qr-') ? inbound.get(source)?.trim() : undefined;
-  if (address) headers.set('x-qr-client-address', address);
+  const trust = proxyTrust(env);
+  if (!trust) return headers;
+  headers.set('x-qr-proxy-secret', trust.secret);
+  const address = inbound.get(trust.addressHeader)?.trim();
+  if (address && SINGLE_ADDRESS.test(address)) headers.set('x-qr-client-address', address);
   return headers;
 }
 

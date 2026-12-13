@@ -70,9 +70,43 @@ describe('migration files', () => {
     'SET LOCAL ROLE x;',
     'RESET ROLE;',
     'SET SESSION AUTHORIZATION x;',
+    "SELECT set_config('role', 'qr_runtime', false);",
+    "SELECT pg_catalog.set_config ( E'ROLE', 'qr_runtime', true);",
+    "SELECT set_config('session_authorization', 'x', false);",
+    "DO $$ BEGIN PERFORM set_config('role', 'qr_runtime', false); END $$;",
+    'CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $f$ BEGIN SET LOCAL ROLE x; END $f$;',
+    'DO $a$ BEGIN EXECUTE $b$ RESET ROLE $b$; END $a$;',
   ])('refuses a role change %#', (sql) =>
     expect(() => file('0001_a.sql', sql)).toThrow(/role change/),
   );
+
+  it.each([
+    'SELECT pg_advisory_unlock_all();',
+    'SELECT pg_catalog.pg_advisory_unlock(7301946224118017);',
+    'SELECT pg_advisory_unlock_shared (1);',
+    'DO $$ BEGIN PERFORM pg_advisory_unlock_all(); END $$;',
+  ])('refuses releasing the migration lock %#', (sql) =>
+    expect(() => file('0001_a.sql', sql)).toThrow(/release of the migration lock/),
+  );
+
+  it('reads a quote after an identifier ending in e as a standard string', () => {
+    // `some_e'abc\'` is the identifier some_e and the string 'abc\': the COMMIT is a statement.
+    expect(() => file('0001_a.sql', "SELECT some_e'abc\\'; COMMIT;")).toThrow(
+      /transaction control/,
+    );
+    expect(() => file('0001_a.sql', "SELECT e'abc\\'; COMMIT;';")).not.toThrow();
+  });
+
+  it('allows the same names where they are data or other settings', () => {
+    const sql = [
+      "SELECT set_config('search_path', 'public', true);",
+      "COMMENT ON TABLE t IS 'never SET ROLE or pg_advisory_unlock_all() here';",
+      "-- SELECT set_config('role', 'x', false);",
+      "DO $$ BEGIN RAISE NOTICE 'set_config(''role'', …)'; END $$;",
+      'ALTER ROLE qr_runtime SET statement_timeout = 1000;',
+    ].join('\n');
+    expect(() => file('0001_a.sql', sql)).not.toThrow();
+  });
 
   it('allows PL/pgSQL blocks, SQL-standard bodies and keywords inside strings or comments', () => {
     const sql = [
@@ -90,14 +124,28 @@ describe('migration files', () => {
     expect(() => file('0001_a.sql', sql)).not.toThrow();
   });
 
-  it('hashes CRLF, CR and BOM variants like the LF original, which keeps its checksum', () => {
+  it('hashes CRLF and BOM variants like the LF original, which keeps its checksum', () => {
     const lf = 'CREATE TABLE t (\n  a int\n);\n';
     const original = file('0001_a.sql', lf);
     expect(original.checksum).toBe(createHash('sha256').update(lf).digest('hex'));
-    for (const variant of [lf.replaceAll('\n', '\r\n'), lf.replaceAll('\n', '\r'), '\uFEFF' + lf])
+    for (const variant of [
+      lf.replaceAll('\n', '\r\n'),
+      '\uFEFF' + lf,
+      '\uFEFF' + lf.replaceAll('\n', '\r\n'),
+    ])
       expect(file('0001_a.sql', variant).checksum).toBe(original.checksum);
-    expect(normalizeSql('\uFEFFa\r\nb\rc')).toBe('a\nb\nc');
+    expect(normalizeSql('\uFEFFa\r\nb\nc')).toBe('a\nb\nc');
     expect(checksumOf('x\r\n')).toBe(checksumOf('x\n'));
+  });
+
+  it('refuses a lone CR instead of guessing what it meant', () => {
+    // In a string literal a CR is data; turning it into LF would run different SQL.
+    for (const raw of ['a\rb', "SELECT 'x\ry';\n", 'a\r\nb\rc', 'x\r'])
+      expect(() => normalizeSql(raw)).toThrow(MigrationError);
+    expect(() => file('0001_a.sql', 'SELECT 1;\r\nSELECT 2;\rSELECT 3;')).toThrow(
+      /0001_a\.sql: line 2: a carriage return/,
+    );
+    expect(() => checksumOf('a\rb')).toThrow(MigrationError);
   });
 
   it('keeps the shipped baseline LF-only and BOM-free', async () => {

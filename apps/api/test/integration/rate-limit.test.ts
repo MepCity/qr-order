@@ -134,3 +134,86 @@ describe('rate limits', () => {
       expect((await session(proxied.origin, token, proxy())).status).toBe(201);
   });
 });
+
+const unknownSecret = 'u'.repeat(40);
+const unknownApi = useApi({
+  config: { ...config, proxy: { secret: unknownSecret, addresses: [] } },
+  limiters: memoryLimiters(
+    {
+      ...RATE_LIMIT_DEFAULTS,
+      sessionPerPoint: generous,
+      guestPerPoint: { capacity: 3, perMinute: 3 },
+      unresolved: { capacity: 2, perMinute: 2 },
+    },
+    clock,
+  ),
+});
+
+const bodyApi = useApi({
+  limiters: memoryLimiters(
+    {
+      ...RATE_LIMIT_DEFAULTS,
+      sessionPerClient: generous,
+      sessionPerPoint: generous,
+      guestPerClient: { capacity: 2, perMinute: 2 },
+    },
+    clock,
+  ),
+});
+
+describe('rate limits without a client address', () => {
+  const anonymous = (address?: string) => ({
+    'x-qr-proxy-secret': unknownSecret,
+    ...(address ? { 'x-qr-client-address': address } : {}),
+  });
+  const menu = async (token: string, headers: Record<string, string>) =>
+    (await fetch(unknownApi.origin + '/v1/q/' + token + '/menu', { headers })).status;
+
+  it('limits every guest request per point, so one table cannot block another', async () => {
+    const v = await fixture(unknownApi, { morePoints: ['masa-2'] });
+    const [a = '', b = ''] = [v.tokens.masa, v.tokens['masa-2']];
+    const statuses = [];
+    for (let i = 0; i < 4; i++) statuses.push(await menu(a, anonymous()));
+    expect(statuses).toEqual([200, 200, 200, 429]);
+    // Opening a session and ordering at that point share its budget.
+    expect((await session(unknownApi.origin, a, anonymous())).status).toBe(429);
+    expect(await menu(b, anonymous())).toBe(200);
+    // A list in the address header is no address: the point still pays.
+    expect(await menu(b, anonymous('198.51.100.1, 198.51.100.2'))).toBe(200);
+    expect(await menu(b, anonymous('198.51.100.1, 198.51.100.2'))).toBe(200);
+    expect(await menu(b, anonymous('198.51.100.3'))).toBe(200);
+    expect(await menu(b, anonymous())).toBe(429);
+    const line = unknownApi.logs.find((l) => l.status === 429);
+    expect(line).toMatchObject({ client: 'unknown' });
+    time.now += 60_000;
+  });
+
+  it('shares one small bucket among tokens that name no point', async () => {
+    const statuses = [];
+    for (let i = 0; i < 3; i++) statuses.push(await menu('Q'.repeat(21) + i, anonymous()));
+    expect(statuses).toEqual([404, 404, 429]);
+    const v = await fixture(unknownApi);
+    expect(await menu(v.tokens.masa ?? '', anonymous())).toBe(200);
+    time.now += 60_000;
+  });
+});
+
+describe('rate limits before the body', () => {
+  it('refuses a limited client before reading malformed or oversized bodies', async () => {
+    const v = await fixture(bodyApi);
+    const orders = bodyApi.origin + '/v1/q/' + (v.tokens.masa ?? '') + '/orders';
+    const post = async (body: string) =>
+      (
+        await fetch(orders, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body,
+        })
+      ).status;
+    expect(await post('{"broken"')).toBe(400);
+    expect(await post('{"note":"' + 'x'.repeat(100_000) + '"}')).toBe(413);
+    expect(await post('{"broken"')).toBe(429);
+    expect(await post('{"note":"' + 'x'.repeat(100_000) + '"}')).toBe(429);
+    time.now += 60_000;
+  });
+});

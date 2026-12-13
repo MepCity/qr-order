@@ -13,6 +13,7 @@ import { createServer } from 'node:net';
 import { hostname } from 'node:os';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { startEdge } from './lab-edge.mjs';
 
 const SCOPE = 'qr.scope=local-demo';
 // The e2e build gets its own output folder so a running `pnpm demo` keeps serving `.next`.
@@ -23,6 +24,9 @@ const SEED_DIR = '.local/seed';
 const DEMO_ALIASES = ['salon-12', 'bahce-7', 'oda-204', 'kadikoy-5', 'diger-1'];
 // All lab traffic comes from 127.0.0.1, so the per-address limits are raised for demo and e2e.
 const LAB_RATE_LIMIT_FACTOR = '20';
+// The lab edge (lab-edge.mjs) writes the client address into this header in front of the web
+// server, like a load balancer would; the web server forwards it to the API with its secret.
+const LAB_CLIENT_HEADER = 'x-lab-client-address';
 // Demo only: the cleanup job runs this often, never overlapping itself.
 const CLEANUP_INTERVAL_MS = 60_000;
 
@@ -258,10 +262,11 @@ async function runLocked(mode, e2e) {
   };
   build(mode, buildEnv);
   // The web app resolves QR_API_ORIGIN per request (src/proxy.ts), so ports can be chosen after
-  // the build, right before the servers bind them.
-  const [apiPort, webPort] = e2e
-    ? await freePorts(2)
-    : [portFrom('QR_API_PORT', 3180), portFrom('QR_WEB_PORT', 3181)];
+  // the build, right before the servers bind them. Next itself listens on a private port behind
+  // the lab edge, which owns the public web port.
+  const [apiPort, webPort, nextPort] = e2e
+    ? await freePorts(3)
+    : [portFrom('QR_API_PORT', 3180), portFrom('QR_WEB_PORT', 3181), (await freePorts(1))[0]];
   if (apiPort === webPort) throw Error('QR_API_PORT and QR_WEB_PORT must differ');
   const apiOrigin = 'http://127.0.0.1:' + apiPort;
   const webOrigin = 'http://127.0.0.1:' + webPort;
@@ -299,6 +304,7 @@ async function runLocked(mode, e2e) {
     'postgres:16-alpine',
   );
   let web,
+    edge,
     child,
     suite,
     tests,
@@ -313,6 +319,8 @@ async function runLocked(mode, e2e) {
     tests?.kill('SIGTERM');
     child?.kill('SIGTERM');
     web?.kill('SIGTERM');
+    edge?.closeAllConnections();
+    edge?.close();
   };
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
@@ -369,14 +377,21 @@ async function runLocked(mode, e2e) {
     }
     env.PORT = String(apiPort);
     env.QR_RATE_LIMIT_FACTOR = LAB_RATE_LIMIT_FACTOR;
-    // The storefront proxy proves itself with this secret. It sends no client address (Next
-    // offers no unspoofable one locally), so the API limits it per point only.
+    // The storefront proxy proves itself with this secret and forwards the address the lab edge
+    // wrote, so the API limits browser traffic per client address, as in production.
     env.QR_TRUST_PROXY_SECRET = proxySecret;
+    env.QR_TRUST_PROXY_ADDRESSES = '127.0.0.1';
     webEnv.QR_PROXY_SECRET = proxySecret;
+    webEnv.QR_CLIENT_ADDRESS_HEADER = LAB_CLIENT_HEADER;
+    // e2e: the API's request log goes to a file the browser tests read (proxy-chain.spec.ts).
+    const apiLog = resolve(SEED_DIR, 'api-' + runId + '.log');
+    if (e2e) mkdirSync(SEED_DIR, { recursive: true });
+    const logFd = e2e ? openSync(apiLog, 'w') : undefined;
     child = spawn(process.execPath, ['apps/api/dist/main.js'], {
-      stdio: e2e ? ['ignore', 'ignore', 'inherit'] : 'inherit',
+      stdio: logFd === undefined ? 'inherit' : ['ignore', logFd, 'inherit'],
       env,
     });
+    if (logFd !== undefined) closeSync(logFd);
 
     const watch = (proc, expected) =>
       new Promise((resolve, reject) => {
@@ -395,7 +410,7 @@ async function runLocked(mode, e2e) {
         '--hostname',
         '127.0.0.1',
         '--port',
-        String(webPort),
+        String(nextPort),
       ],
       {
         cwd: 'apps/storefront',
@@ -404,6 +419,11 @@ async function runLocked(mode, e2e) {
       },
     );
     const webExit = watch(web, false);
+    edge = await startEdge({
+      port: webPort,
+      target: 'http://127.0.0.1:' + nextPort,
+      header: LAB_CLIENT_HEADER,
+    });
     if (!e2e) {
       stopCleanup = scheduleCleanup(
         { ...process.env, QR_WORKER_DATABASE: worker },
@@ -425,7 +445,13 @@ async function runLocked(mode, e2e) {
       ['--filter', '@qr/storefront', 'exec', 'playwright', 'test', ...process.argv.slice(2)],
       {
         stdio: 'inherit',
-        env: { ...process.env, QR_WEB_ORIGIN: webOrigin, QR_SEED_FILE: seedFile },
+        env: {
+          ...process.env,
+          QR_WEB_ORIGIN: webOrigin,
+          QR_SEED_FILE: seedFile,
+          QR_API_LOG: apiLog,
+          QR_NEXT_DIST_DIR: E2E_DIST,
+        },
       },
     );
     const code = await new Promise((resolve, reject) => {
@@ -446,5 +472,6 @@ async function runLocked(mode, e2e) {
     docker('rm', '-f', id);
     // The tokens die with the database; only the demo record stays for `pnpm demo` e2e runs.
     if (mode !== 'demo') rmSync(seedFile, { force: true });
+    if (e2e) rmSync(resolve(SEED_DIR, 'api-' + runId + '.log'), { force: true });
   }
 }

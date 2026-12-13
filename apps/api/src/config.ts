@@ -26,6 +26,10 @@ export interface RateLimitConfig {
   readonly sessionPerPoint: BucketConfig;
   /** Every other guest request, per client address. */
   readonly guestPerClient: BucketConfig;
+  /** Every guest request whose client address is unknown, per service point. */
+  readonly guestPerPoint: BucketConfig;
+  /** Requests with an unknown client address and a token that names no point: one shared bucket. */
+  readonly unresolved: BucketConfig;
   /** Keys kept per bucket family; the least recently used key is dropped beyond this. */
   readonly maxKeys: number;
 }
@@ -34,7 +38,7 @@ export interface RateLimitConfig {
  * Who may tell the API the client's address. By default nobody: the API uses the socket address
  * and ignores X-Forwarded-For and every other forwarding header. When `secret` is set, a request
  * carrying it in `X-QR-Proxy-Secret` (and, if `addresses` is not empty, arriving from one of
- * them) is trusted to name the client in `X-QR-Client-Address`.
+ * them) is trusted to name the client in `X-QR-Client-Address`, as exactly one address.
  */
 export interface ProxyTrustConfig {
   readonly secret: string | null;
@@ -55,6 +59,8 @@ export const RATE_LIMIT_DEFAULTS: RateLimitConfig = Object.freeze({
   sessionPerClient: Object.freeze({ capacity: 10, perMinute: 10 }),
   sessionPerPoint: Object.freeze({ capacity: 30, perMinute: 30 }),
   guestPerClient: Object.freeze({ capacity: 120, perMinute: 120 }),
+  guestPerPoint: Object.freeze({ capacity: 240, perMinute: 240 }),
+  unresolved: Object.freeze({ capacity: 30, perMinute: 30 }),
   maxKeys: 50_000,
 });
 
@@ -78,9 +84,15 @@ const environment = z.object({
 });
 
 export class ConfigError extends Error {
-  constructor(readonly variables: readonly string[]) {
+  constructor(
+    readonly variables: readonly string[],
+    reason?: string,
+  ) {
     // Never echo values: the database URL carries a password.
-    super(`Invalid configuration: ${variables.join(', ')}. Use pnpm demo for local use.`);
+    super(
+      `Invalid configuration: ${variables.join(', ')}${reason ? ' (' + reason + ')' : ''}. ` +
+        'Use pnpm demo for local use.',
+    );
     this.name = 'ConfigError';
   }
 }
@@ -97,6 +109,9 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): A
     throw new ConfigError([...new Set(result.error.issues.map((i) => String(i.path[0])))]);
   }
   const { QR_DEMO_DATABASE: url, PORT: port, QR_RATE_LIMIT_FACTOR: factor } = result.data;
+  // Pinning proxy addresses without a secret would silently trust nobody.
+  if (result.data.QR_TRUST_PROXY_ADDRESSES && !result.data.QR_TRUST_PROXY_SECRET)
+    throw new ConfigError(['QR_TRUST_PROXY_ADDRESSES'], 'requires QR_TRUST_PROXY_SECRET');
   const d = RATE_LIMIT_DEFAULTS;
   return Object.freeze({
     mode: 'local',
@@ -115,6 +130,8 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): A
       sessionPerClient: scaled(d.sessionPerClient, factor),
       sessionPerPoint: scaled(d.sessionPerPoint, factor),
       guestPerClient: scaled(d.guestPerClient, factor),
+      guestPerPoint: scaled(d.guestPerPoint, factor),
+      unresolved: scaled(d.unresolved, factor),
       maxKeys: d.maxKeys,
     }),
     proxy: Object.freeze({

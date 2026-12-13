@@ -27,9 +27,21 @@ export class MigrationError extends Error {
 /**
  * The text that is hashed and executed: without a byte order mark and with LF line endings, so a
  * checkout with CRLF endings (core.autocrlf, an editor) cannot make an applied file look changed.
- * Files that already use LF hash exactly as before.
+ * Files that already use LF hash exactly as before. A lone CR is refused rather than turned into
+ * LF: inside a string literal it is data, and rewriting it would run different SQL than the file
+ * says while keeping the checksum of the rewritten text.
  */
-export const normalizeSql = (raw: string) => raw.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+export function normalizeSql(raw: string): string {
+  const text = raw.replace(/^\uFEFF/, '');
+  const lone = /\r(?!\n)/.exec(text);
+  if (lone) {
+    const line = text.slice(0, lone.index).split(/\r?\n/).length;
+    throw new MigrationError(
+      `line ${line}: a carriage return (CR) without a line feed; save the file with LF or CRLF line endings`,
+    );
+  }
+  return text.replace(/\r\n/g, '\n');
+}
 
 export const checksumOf = (sql: string) =>
   createHash('sha256').update(normalizeSql(sql), 'utf8').digest('hex');
@@ -40,7 +52,13 @@ export function migrationFile(fileName: string, raw: string): MigrationFile {
   if (!match?.[1] || !match[2]) {
     throw new MigrationError(`${fileName}: expected NNNN_snake_case_name.sql`);
   }
-  const sql = normalizeSql(raw);
+  let sql: string;
+  try {
+    sql = normalizeSql(raw);
+  } catch (error) {
+    if (error instanceof MigrationError) throw new MigrationError(`${fileName}: ${error.message}`);
+    throw error;
+  }
   // The runner wraps each file in one transaction and owns its settings and role. Comments,
   // strings and function bodies are skipped, so a PL/pgSQL `END;` is not a transaction command.
   const forbidden = forbiddenStatement(sql);

@@ -1,11 +1,11 @@
 import { randomUUID, randomBytes } from 'node:crypto';
-import { localize, priceLine, snapshotPayment, sumCents } from '@qr/domain';
+import { initialRoundState, localize, priceLine, snapshotPayment, sumCents } from '@qr/domain';
 import type { PoolClient } from 'pg';
 import { issueCode, reviewBasket } from './basket-review.js';
 import { ApiError, conflict, notFound, unauthorized, unprocessable } from './errors.js';
 import { fingerprint } from './fingerprint.js';
 import { sha256Hex } from './hash.js';
-import { boundMenuId, pricedItems } from './menu.repository.js';
+import { pricedItems } from './menu.repository.js';
 import type { Point } from './point.repository.js';
 import type { Basket } from './requests.js';
 import { orderingStatus, pointSettings } from './settings.js';
@@ -19,6 +19,11 @@ interface Guest {
   visit_id: string;
 }
 
+/** An authentic, unexpired session at this point, whether or not its visit is still usable. */
+interface Session extends Guest {
+  usable: boolean;
+}
+
 /**
  * Opens a guest session. Ordering must be open first: a closed point does not open (or keep
  * alive) a visit. Then the guest joins the point's visit, which an AUTO point opens itself.
@@ -28,7 +33,7 @@ export async function openGuest(db: PoolClient, p: Point) {
   const status = orderingStatus({
     settings,
     timeZone: p.branch.timeZone,
-    hasMenu: (await boundMenuId(db, p)) !== null,
+    hasMenu: p.menuId !== null,
     visitAvailable: true,
     at: new Date(),
   });
@@ -45,21 +50,33 @@ export async function openGuest(db: PoolClient, p: Point) {
 }
 
 /**
- * The guest behind a bearer token, if the session is unexpired and its visit is still usable at
- * this point. A visit that closed, or an AUTO visit past its idle deadline, ends every session
- * in it; a new AUTO visit starts with no rounds, so earlier guests' orders are never shown.
+ * The session behind a bearer token: unexpired and of a visit at this point. `usable` says
+ * whether its visit can still be used: a visit that closed, or an AUTO visit past its idle
+ * deadline, ends every session in it for everything but replaying an accepted order (place).
  */
-export async function guestAt(db: PoolClient, p: Point, auth?: string): Promise<Guest> {
+export async function sessionAt(db: PoolClient, p: Point, auth?: string): Promise<Session> {
   if (!auth?.match(/^Bearer [a-f0-9]{64}$/)) throw unauthorized('SESSION_REQUIRED');
-  const { rows } = await db.query<Guest>(
-    `SELECT g.id, g.visit_id FROM guests g
+  const { rows } = await db.query<Session>(
+    `SELECT g.id, g.visit_id,
+            (v.closed_at IS NULL AND (v.idle_minutes IS NULL
+              OR idle_deadline(v.last_activity_at, v.idle_minutes) > now())) AS usable
+     FROM guests g
      JOIN visits v ON (g.tenant_id, g.visit_id) = (v.tenant_id, v.id)
-     WHERE g.token_hash = $1 AND g.expires_at > now() AND v.point_id = $2 AND v.closed_at IS NULL
-       AND (v.idle_minutes IS NULL OR idle_deadline(v.last_activity_at, v.idle_minutes) > now())`,
+     WHERE g.token_hash = $1 AND g.expires_at > now() AND v.point_id = $2`,
     [sha256Hex(auth.slice(7)), p.id],
   );
   if (!rows[0]) throw unauthorized('SESSION_INVALID');
   return rows[0];
+}
+
+/**
+ * The guest behind a bearer token, if the session is unexpired and its visit is still usable at
+ * this point. A new AUTO visit starts with no rounds, so earlier guests' orders are never shown.
+ */
+export async function guestAt(db: PoolClient, p: Point, auth?: string): Promise<Guest> {
+  const session = await sessionAt(db, p, auth);
+  if (!session.usable) throw unauthorized('SESSION_INVALID');
+  return session;
 }
 
 /**
@@ -109,7 +126,19 @@ export const roundLockKey = (guestId: string, key: string) => guestId + key;
 
 const hasNotes = (input: Basket) => input.note !== '' || input.items.some((i) => i.note !== '');
 
-export async function place(db: PoolClient, p: Point, g: Guest, key: string, input: Basket) {
+/** The database refused the menu because the point's binding changed after loadPoint read it. */
+const isStaleMenu = (error: unknown) =>
+  typeof error === 'object' &&
+  error !== null &&
+  (error as { code?: unknown }).code === '23514' &&
+  (error as { constraint?: unknown }).constraint === 'rounds_bound_menu';
+
+/**
+ * Places a round, or replays the one already accepted under this Idempotency-Key. A replay needs
+ * an authentic, unexpired session, but not a usable visit: a guest whose visit closed after the
+ * round was accepted can still learn that it was (the receipt), never place a new one.
+ */
+export async function place(db: PoolClient, p: Point, g: Session, key: string, input: Basket) {
   // Never queue on a key: a concurrent attempt answers at once and the client retries later.
   // A retry must replay the original snapshot even if pricing or settings have since changed.
   const lock = await db.query<{ acquired: boolean }>(
@@ -128,16 +157,18 @@ export async function place(db: PoolClient, p: Point, g: Guest, key: string, inp
     if (hash !== prior.fingerprint) throw conflict('REQUEST_KEY_REUSED');
     return receipt(db, g, prior.id);
   }
+  if (!g.usable) throw unauthorized('SESSION_INVALID');
 
-  // Consistency without locking the hierarchy: `p` (point, chain, capabilities, settings) was
-  // read in one statement, so `settings` is one snapshot and its version is compared with what
-  // the guest saw. The round stores exactly this snapshot. A concurrent settings change either
-  // committed before that statement (the version differs: POLICY_CHANGED) or after it (this round
-  // is consistently the old snapshot). The visit row lock below serialises rounds per visit.
+  // Consistency without locking the hierarchy: `p` (point, chain, capabilities, settings, bound
+  // menu) was read in one statement, so `settings` and `menuId` are one snapshot and the version
+  // is compared with what the guest saw. The round stores exactly this snapshot. A concurrent
+  // change either committed before that statement (the version differs: POLICY_CHANGED) or after
+  // it (this round is consistently the old snapshot; a rebound menu is refused on insert). The
+  // visit row lock below serialises rounds per visit.
   const settings = pointSettings(p.settings, p.capabilities);
   const { resolved } = settings;
   if (!(await touchVisit(db, g.visit_id))) throw unauthorized('SESSION_INVALID');
-  const menuId = await boundMenuId(db, p);
+  const { menuId } = p;
   const status = orderingStatus({
     settings,
     timeZone: p.branch.timeZone,
@@ -192,53 +223,42 @@ export async function place(db: PoolClient, p: Point, g: Guest, key: string, inp
     throw unprocessable('SPEND_LIMIT');
 
   const id = randomUUID();
-  const state = snapshot.requiresPrepayment
-    ? 'AWAITING_PAYMENT'
-    : snapshot.method === 'ROOM_CHARGE'
-      ? 'AWAITING_ROOM_APPROVAL'
-      : 'AWAITING_STAFF';
-  await db.query(
-    `INSERT INTO rounds (tenant_id, id, visit_id, guest_id, branch_id, area_id, point_id,
-       point_label, menu_id, currency, request_key, fingerprint, payment_method, settings_version,
-       settings, state, total_minor, note)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
-    [
-      p.tenantId,
-      id,
-      g.visit_id,
-      g.id,
-      p.branchId,
-      p.areaId,
-      p.id,
-      p.label,
-      menuId,
-      p.branch.currency,
-      key,
-      hash,
-      snapshot.method,
-      settings.version,
-      resolved,
-      state,
-      total,
-      input.note,
-    ],
-  );
+  // Branch, area, point label and currency are filled in by the database from the point, and the
+  // ROUND_SUBMITTED event is written by it too (round_admission, round_submitted_event).
+  try {
+    await db.query(
+      `INSERT INTO rounds (tenant_id, id, visit_id, guest_id, point_id, menu_id, request_key,
+         fingerprint, payment_method, settings_version, settings, state, total_minor, note)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+      [
+        p.tenantId,
+        id,
+        g.visit_id,
+        g.id,
+        p.id,
+        menuId,
+        key,
+        hash,
+        snapshot.method,
+        settings.version,
+        resolved,
+        initialRoundState(snapshot.method),
+        total,
+        input.note,
+      ],
+    );
+  } catch (error) {
+    // The guest priced the basket against a menu that is no longer bound: like a settings
+    // change, the client reloads the menu and confirms again.
+    if (isStaleMenu(error)) throw conflict('POLICY_CHANGED');
+    throw error;
+  }
   await db.query(
     `INSERT INTO lines (tenant_id, round_id, position, product_id, name, unit_minor, tax_rate_bp, quantity, note)
      SELECT $1, $2, x.position, x.product_id, x.name, x.unit_minor, x.tax_rate_bp, x.quantity, x.note
      FROM jsonb_to_recordset($3::jsonb)
        AS x(position int, product_id text, name text, unit_minor int, tax_rate_bp int, quantity int, note text)`,
     [p.tenantId, id, JSON.stringify(lines)],
-  );
-  await db.query(
-    `INSERT INTO outbox (tenant_id, id, event_type, round_id, payload)
-     VALUES ($1, $2, 'ROUND_SUBMITTED', $3, $4)`,
-    [
-      p.tenantId,
-      randomUUID(),
-      id,
-      { roundId: id, visitId: g.visit_id, pointId: p.id, totalMinor: total, state },
-    ],
   );
   return receipt(db, g, id);
 }

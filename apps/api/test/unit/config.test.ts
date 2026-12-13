@@ -43,6 +43,17 @@ describe('loadConfig', () => {
     expect(config.proxy).toEqual({ secret, addresses: ['127.0.0.1', '::1'] });
   });
 
+  it('refuses pinned proxy addresses without the secret that proves the proxy', () => {
+    const run = () =>
+      loadConfig({
+        QR_MODE: 'local',
+        QR_DEMO_DATABASE: url,
+        QR_TRUST_PROXY_ADDRESSES: '127.0.0.1',
+      });
+    expect(run).toThrow(ConfigError);
+    expect(run).toThrow(/QR_TRUST_PROXY_ADDRESSES.*requires QR_TRUST_PROXY_SECRET/);
+  });
+
   it('defaults the port', () => {
     expect(loadConfig({ QR_MODE: 'local', QR_DEMO_DATABASE: url }).port).toBe(3180);
   });

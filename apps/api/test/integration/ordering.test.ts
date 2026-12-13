@@ -215,6 +215,33 @@ describe('stale baskets', () => {
     expect((await submit(v.token, a, fresh)).data.message).toBe('METHOD_UNAVAILABLE');
   });
 
+  it('replays the stored receipt after the visit closed, but takes no new order', async () => {
+    const v = await fixture(api);
+    const a = await guest(v.token),
+      key = randomUUID();
+    const body = await cartFor(v.token);
+    const r = await submit(v.token, a, body, key);
+    expect(r.status).toBe(201);
+    await owned(
+      api,
+      v.tenant,
+      'UPDATE visits SET closed_at = greatest(now(), last_activity_at) WHERE point_id = $1 AND closed_at IS NULL',
+      [v.pointId],
+    );
+    // A retry whose first response was lost still learns that the order went through.
+    const replay = await submit(v.token, a, body, key);
+    expect(replay).toMatchObject({ status: 201, data: r.data });
+    expect((await submit(v.token, a, body)).data).toEqual({
+      statusCode: 401,
+      message: 'SESSION_INVALID',
+    });
+    expect((await submit(v.token, a, { ...body, note: 'x' }, key)).data.message).toBe(
+      'REQUEST_KEY_REUSED',
+    );
+    const { rows } = await owned(api, v.tenant, 'SELECT count(*)::int AS n FROM rounds');
+    expect(rows[0].n).toBe(1);
+  });
+
   it('preserves submitted prices after a price revision and rejects stale carts', async () => {
     const v = await fixture(api, { methods: ['ONLINE'] });
     const a = await guest(v.token),

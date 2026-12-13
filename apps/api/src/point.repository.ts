@@ -28,6 +28,11 @@ export interface Point {
   readonly capabilities: readonly PaymentMethod[];
   /** Every stored settings document on the chain, root first, as read with the rows above. */
   readonly settings: readonly StoredSettingsLayer[];
+  /**
+   * The menu bound most specifically to the point (point, then area, then branch; a binding to an
+   * archived menu is skipped), as read with the settings. Null when none applies.
+   */
+  readonly menuId: string | null;
 }
 
 interface PointRow {
@@ -46,16 +51,19 @@ interface PointRow {
   theme: string;
   capabilities: string[];
   settings: { level: SettingsLevel; scopeId: string; document: unknown }[];
+  menu_id: string | null;
 }
 
 /**
- * The point, its chain, the tenant's capabilities and every settings document that applies,
- * in ONE statement. That is the whole concurrency argument for settings: a statement sees one
- * snapshot, so the resolved settings and their version (a hash of exactly these documents and
- * capabilities) can never mix two states of the chain. An order compares the client's version
- * with this snapshot and stores this snapshot on the round; a settings change committed after
- * the snapshot was taken makes later requests see a new version (POLICY_CHANGED) and never
- * alters what this request uses. No row of the hierarchy is locked.
+ * The point, its chain, the tenant's capabilities, every settings document that applies and the
+ * bound menu, in ONE statement. That is the whole concurrency argument: a statement sees one
+ * snapshot, so the resolved settings, their version (a hash of exactly these documents and
+ * capabilities) and the menu can never mix two states of the configuration. An order compares
+ * the client's version with this snapshot and stores this snapshot on the round; a change
+ * committed after the snapshot was taken makes later requests see a new version (POLICY_CHANGED)
+ * and never alters what this request uses. A menu binding changed meanwhile is caught when the
+ * round is inserted: the database admits only the menu bound now (round_admission). No row of
+ * the hierarchy is locked.
  *
  * Archived points, areas, branches and brands answer like unknown points.
  */
@@ -70,7 +78,12 @@ export async function loadPoint(db: PoolClient, pointId: string): Promise<Point>
               FROM settings s
               WHERE (s.scope_type, s.scope_id) IN (
                 ('TENANT', p.tenant_id), ('BRANCH', p.branch_id), ('AREA', p.area_id), ('POINT', p.id))
-            ), '[]') AS settings
+            ), '[]') AS settings,
+            (SELECT mb.menu_id FROM menu_bindings mb
+             JOIN menus m ON (m.tenant_id, m.id) = (mb.tenant_id, mb.menu_id) AND m.archived_at IS NULL
+             WHERE (mb.scope_type, mb.scope_id) IN (('POINT', p.id), ('AREA', p.area_id), ('BRANCH', p.branch_id))
+             ORDER BY CASE mb.scope_type WHEN 'POINT' THEN 0 WHEN 'AREA' THEN 1 ELSE 2 END
+             LIMIT 1) AS menu_id
      FROM service_points p
      JOIN branches b ON (b.tenant_id, b.id) = (p.tenant_id, p.branch_id)
      JOIN brands br ON (br.tenant_id, br.id) = (b.tenant_id, b.brand_id)
@@ -101,5 +114,6 @@ export async function loadPoint(db: PoolClient, pointId: string): Promise<Point>
     settings: row.settings
       .sort((x, y) => SETTINGS_LEVELS.indexOf(x.level) - SETTINGS_LEVELS.indexOf(y.level))
       .map(({ level, scopeId, document }) => ({ level, scopeId, document })),
+    menuId: row.menu_id,
   };
 }

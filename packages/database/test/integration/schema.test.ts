@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { initialRoundState, PAYMENT_METHODS } from '@qr/domain';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -134,8 +135,6 @@ describe('roles', () => {
         'guests.expires_at:UPDATE',
         'guests.id:SELECT',
         'guests.tenant_id:SELECT',
-        'rounds.guest_id:SELECT',
-        'rounds.tenant_id:SELECT',
         'visits.closed_at:SELECT',
         'visits.closed_at:UPDATE',
         'visits.id:SELECT',
@@ -145,6 +144,43 @@ describe('roles', () => {
         'visits.tenant_id:SELECT',
       ].sort(),
     );
+    // Whether a session has rounds comes from guest_has_rounds, never from reading rounds.
+    const routines = await owner.query<{ name: string }>(
+      `SELECT p.oid::regprocedure::text AS name FROM pg_proc AS p
+       JOIN pg_namespace AS n ON n.oid = p.pronamespace
+       WHERE n.nspname = 'public' AND has_function_privilege('qr_worker', p.oid, 'EXECUTE')
+       ORDER BY 1`,
+    );
+    expect(routines.rows.map((r) => r.name)).toEqual([
+      'current_tenant()',
+      'guest_has_rounds(uuid,uuid)',
+      'idle_deadline(timestamp with time zone,integer)',
+    ]);
+  });
+
+  it('leaves no function executable by PUBLIC, now or for functions created later', async () => {
+    const open = await owner.query<{ name: string }>(
+      `SELECT p.oid::regprocedure::text AS name FROM pg_proc AS p
+       JOIN pg_namespace AS n ON n.oid = p.pronamespace
+       WHERE n.nspname = 'public'
+         AND (p.proacl IS NULL
+           OR EXISTS (SELECT 1 FROM aclexplode(p.proacl) AS acl
+                      WHERE acl.grantee = 0 AND acl.privilege_type = 'EXECUTE'))`,
+    );
+    expect(open.rows).toEqual([]);
+    const later = 'later_' + randomUUID().replaceAll('-', '');
+    await owner.query('BEGIN');
+    try {
+      await owner.query(`CREATE FUNCTION ${later}() RETURNS int LANGUAGE sql AS 'SELECT 1'`);
+      const { rows } = await owner.query<{ runtime: boolean; directory: boolean }>(
+        `SELECT has_function_privilege('qr_runtime', $1, 'EXECUTE') AS runtime,
+                has_function_privilege('qr_directory', $1, 'EXECUTE') AS directory`,
+        [later + '()'],
+      );
+      expect(rows[0]).toEqual({ runtime: false, directory: false });
+    } finally {
+      await owner.query('ROLLBACK');
+    }
   });
 
   it('gives the runtime no UPDATE on the hierarchy and no INSERT on server-controlled columns', async () => {
@@ -409,8 +445,11 @@ describe('settings history', () => {
     await withTenant(owner, a.tenantId, () =>
       putSettings(owner, target, { ordering: { notes: false } }),
     );
-    await withTenant(owner, a.tenantId, () =>
-      putSettings(owner, target, { ordering: { notes: true } }, { actorId: actor }),
+    await withTenant(
+      owner,
+      a.tenantId,
+      () => putSettings(owner, target, { ordering: { notes: true } }),
+      { actorId: actor },
     );
     await expect(
       withTenant(owner, a.tenantId, () =>
@@ -431,6 +470,65 @@ describe('settings history', () => {
         actor_id: actor,
       },
     ]);
+  });
+
+  it('is written by the database for every insert, update and delete of settings', async () => {
+    const t = b.tenantId;
+    const scope = b.points['b-2']!.id;
+    const actor = randomUUID();
+    const run = (sql: string, params: unknown[]) =>
+      withTenant(owner, t, () => owner.query(sql, params), { actorId: actor });
+    // The writer's version is ignored: the trigger numbers versions from the history.
+    await run(
+      `INSERT INTO settings (tenant_id, scope_type, scope_id, document, version)
+       VALUES ($1, 'POINT', $2, $3, 42)`,
+      [t, scope, { ordering: { notes: false } }],
+    );
+    await run('UPDATE settings SET document = $2, version = 7 WHERE scope_id = $1', [
+      scope,
+      { ordering: { notes: true } },
+    ]);
+    await run('DELETE FROM settings WHERE scope_id = $1', [scope]);
+    await run(
+      `INSERT INTO settings (tenant_id, scope_type, scope_id, document) VALUES ($1, 'POINT', $2, $3)`,
+      [t, scope, { ordering: { enabled: false } }],
+    );
+    const rows = await withTenant(owner, t, async () => {
+      const result = await owner.query(
+        `SELECT version, old_document, new_document, actor_id FROM settings_history
+         WHERE scope_id = $1 ORDER BY version`,
+        [scope],
+      );
+      const current = await owner.query('SELECT version FROM settings WHERE scope_id = $1', [
+        scope,
+      ]);
+      return { history: result.rows, version: current.rows[0]?.version as number };
+    });
+    const by = { actor_id: actor };
+    expect(rows.history).toEqual([
+      { version: 1, old_document: null, new_document: { ordering: { notes: false } }, ...by },
+      {
+        version: 2,
+        old_document: { ordering: { notes: false } },
+        new_document: { ordering: { notes: true } },
+        ...by,
+      },
+      { version: 3, old_document: { ordering: { notes: true } }, new_document: null, ...by },
+      { version: 4, old_document: null, new_document: { ordering: { enabled: false } }, ...by },
+    ]);
+    expect(rows.version).toBe(4);
+  });
+
+  it('takes the actor from the transaction only', async () => {
+    const actor = randomUUID();
+    const current = () =>
+      owner.query<{ actor: string | null }>("SELECT current_setting('qr.actor', true) AS actor");
+    const inside = await withTenant(owner, a.tenantId, current, { actorId: actor });
+    expect(inside.rows[0]?.actor).toBe(actor);
+    const { rows } = await owner.query<{ actor: string | null }>(
+      "SELECT current_setting('qr.actor', true) AS actor",
+    );
+    expect(rows[0]?.actor ?? '').toBe('');
   });
 
   it('is append-only, even for the owner', async () => {
@@ -531,7 +629,7 @@ describe('runtime role at the database', () => {
     ).toBe('42501');
   });
 
-  it('cannot close an open visit early or move its activity into the future', async () => {
+  it('cannot close an open visit early, move its activity back or past the database clock', async () => {
     const visit = await withTenant(owner, t(), async () => {
       const { rows } = await owner.query(
         'SELECT id FROM visits WHERE point_id = $1 AND closed_at IS NULL',
@@ -542,14 +640,33 @@ describe('runtime role at the database', () => {
     expect(await asRuntime(t(), 'UPDATE visits SET closed_at = now() WHERE id = $1', [visit])).toBe(
       '42501',
     );
-    expect(
-      await asRuntime(
-        t(),
-        "UPDATE visits SET last_activity_at = now() + interval '1 day' WHERE id = $1",
-        [visit],
-      ),
-    ).toBe('42501');
     expect(await asRuntime(t(), 'UPDATE visits SET point_id = point_id')).toBe('42501');
+    const activity = async () =>
+      withTenant(owner, t(), async () => {
+        const { rows } = await owner.query<{ at: Date; now: Date }>(
+          'SELECT last_activity_at AS at, clock_timestamp() AS now FROM visits WHERE id = $1',
+          [visit],
+        );
+        return rows[0]!;
+      });
+    // A writer's clock ahead of the database is clamped to the database clock.
+    const touch = async (sql: string) => {
+      const runtime = await connect(db.runtime);
+      try {
+        await runtime.query('BEGIN');
+        await runtime.query("SELECT set_config('qr.tenant', $1, true)", [t()]);
+        await runtime.query(sql, [visit]);
+        await runtime.query('COMMIT');
+      } finally {
+        await runtime.end();
+      }
+    };
+    await touch("UPDATE visits SET last_activity_at = now() + interval '1 day' WHERE id = $1");
+    const ahead = await activity();
+    expect(ahead.at.getTime()).toBeLessThanOrEqual(ahead.now.getTime());
+    // And activity never moves back: a stale writer keeps the later value.
+    await touch("UPDATE visits SET last_activity_at = now() - interval '1 hour' WHERE id = $1");
+    expect((await activity()).at).toEqual(ahead.at);
     expect(
       await asRuntime(
         t(),
@@ -559,7 +676,7 @@ describe('runtime role at the database', () => {
     ).toBeNull();
   });
 
-  it('writes only ROUND_SUBMITTED events tied to a round, and no server-controlled columns', async () => {
+  it('cannot write the outbox at all: the database writes round events', async () => {
     const outbox = (type: string, round: string | null, payload: object) =>
       asRuntime(
         t(),
@@ -567,15 +684,9 @@ describe('runtime role at the database', () => {
         [t(), randomUUID(), type, round, JSON.stringify(payload)],
       );
     expect(await outbox('STAFF_CALLED', null, {})).toBe('42501');
-    expect(await outbox('ROUND_SUBMITTED', null, {})).toMatch(/^(42501|23514)$/);
-    expect(
-      await asRuntime(
-        t(),
-        "INSERT INTO outbox (tenant_id, id, event_type, payload, created_at) VALUES ($1, $2, 'ROUND_SUBMITTED', '{}', now())",
-        [t(), randomUUID()],
-      ),
-    ).toBe('42501');
+    expect(await outbox('ROUND_SUBMITTED', randomUUID(), {})).toBe('42501');
     expect(await asRuntime(t(), 'UPDATE outbox SET attempts = 0')).toBe('42501');
+    expect(await asRuntime(t(), 'DELETE FROM outbox')).toBe('42501');
   });
 });
 
@@ -755,5 +866,251 @@ describe('menu bindings', () => {
       await binder.end();
     }
     expect(await bindings(t, area)).toEqual([a.menus.main]);
+  });
+});
+
+describe('rounds at the database', () => {
+  // Its own tenant: a second, unbound menu and a second branch with another currency.
+  let c: WrittenTenant;
+  let visitId: string;
+  let guestId: string;
+  const point = () => c.points['c-1']!;
+  beforeAll(async () => {
+    const base = definition('c');
+    const [brand] = base.brands;
+    const [branch] = brand!.branches;
+    c = await writeTenant(owner, {
+      ...base,
+      menus: [...base.menus, { ...base.menus[0]!, key: 'other', name: 'Diğer' }],
+      brands: [
+        {
+          ...brand!,
+          branches: [
+            branch!,
+            {
+              ...branch!,
+              name: 'Şube 2',
+              currency: 'EUR',
+              areas: [{ name: 'Salon', points: [{ alias: 'c-x', label: 'X 1', kind: 'TABLE' }] }],
+            },
+          ],
+        },
+      ],
+    });
+    ({ visitId, guestId } = await session(point().id));
+  });
+
+  /** An open visit at the point with a live guest session, written by the owner. */
+  async function session(pointId: string) {
+    return withTenant(owner, c.tenantId, async () => {
+      await owner.query(
+        `UPDATE visits SET closed_at = greatest(now(), last_activity_at)
+         WHERE point_id = $1 AND closed_at IS NULL`,
+        [pointId],
+      );
+      const visit = await openVisit(owner, c.tenantId, pointId);
+      const guest = randomUUID();
+      await owner.query(
+        'INSERT INTO guests (tenant_id, id, visit_id, token_hash) VALUES ($1, $2, $3, $4)',
+        [c.tenantId, guest, visit, randomUUID().replaceAll('-', '').padEnd(64, '0')],
+      );
+      return { visitId: visit, guestId: guest };
+    });
+  }
+
+  interface Forged {
+    readonly [column: string]: unknown;
+  }
+
+  /**
+   * Inserts a round as qr_runtime, the guest API's role, with `lines` lines of 5000 each, and
+   * commits. Returns the SQLSTATE and constraint of the failure, or the stored round.
+   */
+  async function submit(forged: Forged = {}, lines = 1) {
+    const id = randomUUID();
+    const row: Forged = {
+      tenant_id: c.tenantId,
+      id,
+      visit_id: visitId,
+      guest_id: guestId,
+      point_id: point().id,
+      menu_id: c.menus.main,
+      request_key: randomUUID(),
+      fingerprint: 'f',
+      payment_method: 'PAY_LATER',
+      settings_version: '0'.repeat(32),
+      settings: {},
+      state: 'AWAITING_STAFF',
+      total_minor: 5000 * Math.max(lines, 1),
+      note: '',
+      ...forged,
+    };
+    const columns = Object.keys(row);
+    const runtime = await connect(db.runtime);
+    try {
+      await runtime.query('BEGIN');
+      await runtime.query("SELECT set_config('qr.tenant', $1, true)", [c.tenantId]);
+      await runtime.query(
+        `INSERT INTO rounds (${columns.join(', ')})
+         VALUES (${columns.map((_, i) => '$' + (i + 1)).join(', ')})`,
+        Object.values(row),
+      );
+      for (let i = 0; i < lines; i++)
+        await runtime.query(
+          `INSERT INTO lines (tenant_id, round_id, position, product_id, name, unit_minor,
+             tax_rate_bp, quantity, note)
+           VALUES ($1, $2, $3, 'tea', 'Çay', 5000, 1000, 1, '')`,
+          [c.tenantId, id, i],
+        );
+      await runtime.query('COMMIT');
+      return { id };
+    } catch (error) {
+      const { code, constraint } = error as { code?: string; constraint?: string };
+      return { code, constraint };
+    } finally {
+      await runtime.end();
+    }
+  }
+
+  const stored = (id: string) =>
+    withTenant(owner, c.tenantId, async () => {
+      const round = await owner.query(
+        'SELECT branch_id, area_id, point_label, currency FROM rounds WHERE id = $1',
+        [id],
+      );
+      const events = await owner.query(
+        'SELECT event_type, payload FROM outbox WHERE round_id = $1',
+        [id],
+      );
+      return { round: round.rows[0], events: events.rows };
+    });
+
+  it('derives place and currency from the point and writes its own ROUND_SUBMITTED event', async () => {
+    const result = await submit({}, 2);
+    expect(result).toEqual({ id: expect.any(String) });
+    const { round, events } = await stored(result.id!);
+    expect(round).toEqual({
+      branch_id: point().branchId,
+      area_id: point().areaId,
+      point_label: 'Masa 1',
+      currency: 'TRY',
+    });
+    expect(events).toEqual([
+      {
+        event_type: 'ROUND_SUBMITTED',
+        payload: {
+          roundId: result.id,
+          visitId,
+          pointId: point().id,
+          totalMinor: 10000,
+          state: 'AWAITING_STAFF',
+        },
+      },
+    ]);
+  });
+
+  it('cannot choose branch, area, label or currency: no grant for them', async () => {
+    for (const forged of [
+      { currency: 'EUR' },
+      { branch_id: c.points['c-x']!.branchId },
+      { point_label: 'VIP' },
+      { area_id: null },
+    ])
+      expect(await submit(forged)).toEqual({ code: '42501', constraint: undefined });
+  });
+
+  it('refuses a closed visit, another point, a dead session or another visit', async () => {
+    const other = await session(c.points['c-2']!.id);
+    expect(await submit({ point_id: c.points['c-2']!.id })).toEqual({
+      code: '23514',
+      constraint: 'rounds_open_visit',
+    });
+    expect(await submit({ visit_id: other.visitId, guest_id: other.guestId })).toEqual({
+      code: '23514',
+      constraint: 'rounds_open_visit',
+    });
+    expect(await submit({ guest_id: other.guestId })).toEqual({
+      code: '23514',
+      constraint: 'rounds_live_guest',
+    });
+    await withTenant(owner, c.tenantId, () =>
+      owner.query(
+        `UPDATE guests SET created_at = now() - interval '5 hours',
+           expires_at = now() - interval '1 minute' WHERE id = $1`,
+        [guestId],
+      ),
+    );
+    expect(await submit()).toEqual({ code: '23514', constraint: 'rounds_live_guest' });
+    ({ visitId, guestId } = await session(point().id));
+    const closed = { visitId, guestId };
+    await withTenant(owner, c.tenantId, () => closeVisit(owner, closed.visitId));
+    expect(await submit()).toEqual({ code: '23514', constraint: 'rounds_open_visit' });
+    ({ visitId, guestId } = await session(point().id));
+    expect(await submit()).toEqual({ id: expect.any(String) });
+  });
+
+  it('refuses a menu that is not bound to the point now', async () => {
+    expect(await submit({ menu_id: c.menus.other })).toEqual({
+      code: '23514',
+      constraint: 'rounds_bound_menu',
+    });
+    await withTenant(owner, c.tenantId, () =>
+      bindMenu(owner, c.tenantId, 'POINT', point().id, c.menus.other),
+    );
+    expect(await submit()).toEqual({ code: '23514', constraint: 'rounds_bound_menu' });
+    expect(await submit({ menu_id: c.menus.other })).toEqual({ id: expect.any(String) });
+  });
+
+  it('starts in the state its payment method implies, as initialRoundState says', async () => {
+    for (const method of PAYMENT_METHODS)
+      for (const state of ['AWAITING_PAYMENT', 'AWAITING_ROOM_APPROVAL', 'AWAITING_STAFF']) {
+        const result = await submit({ payment_method: method, state, menu_id: c.menus.other });
+        if (state === initialRoundState(method)) expect(result).toEqual({ id: expect.any(String) });
+        else expect(result).toEqual({ code: '23514', constraint: 'rounds_state_follows_method' });
+      }
+  });
+
+  it('commits only when the total is the sum of at least one line', async () => {
+    const menu = { menu_id: c.menus.other };
+    expect(await submit({ ...menu, total_minor: 1 })).toEqual({
+      code: '23514',
+      constraint: 'rounds_total_matches_lines',
+    });
+    expect(await submit({ ...menu, total_minor: 5000 }, 0)).toEqual({
+      code: '23514',
+      constraint: 'rounds_total_matches_lines',
+    });
+    expect(await submit({ ...menu, total_minor: 5000 }, 2)).toEqual({
+      code: '23514',
+      constraint: 'rounds_total_matches_lines',
+    });
+    // The owner cannot change a committed round behind the lines' back either.
+    const { id } = await submit(menu);
+    expect(await attempt(c.tenantId, 'UPDATE rounds SET total_minor = 1 WHERE id = $1', [id])).toBe(
+      '23514',
+    );
+    expect(await attempt(c.tenantId, 'DELETE FROM lines WHERE round_id = $1', [id])).toBe('23514');
+  });
+
+  it('never lets the runtime change or remove rounds and lines', async () => {
+    const { id } = await submit({ menu_id: c.menus.other });
+    const runtime = await connect(db.runtime);
+    try {
+      for (const sql of [
+        'UPDATE rounds SET note = note WHERE id = $1',
+        'DELETE FROM rounds WHERE id = $1',
+        'UPDATE lines SET quantity = quantity WHERE round_id = $1',
+        'DELETE FROM lines WHERE round_id = $1',
+        'INSERT INTO outbox (tenant_id, id, event_type, payload) SELECT tenant_id, id, $1, $2 FROM rounds LIMIT 0',
+      ]) {
+        await runtime.query('BEGIN');
+        await runtime.query("SELECT set_config('qr.tenant', $1, true)", [c.tenantId]);
+        const params: unknown[] = sql.includes('$2') ? ['X', '{}'] : [id];
+        await expect(runtime.query(sql, params)).rejects.toMatchObject({ code: '42501' });
+        await runtime.query('ROLLBACK');
+      }
+    } finally {
+      await runtime.end();
+    }
   });
 });

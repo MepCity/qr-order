@@ -3,6 +3,10 @@
 -- Every migration runs as qr_owner inside one transaction (see src/migrations/runner.ts).
 -- Roles are created by provisioning, never by a migration.
 
+-- PostgreSQL lets PUBLIC execute every new function. Here no function is executable by anyone but
+-- its owner unless 0005_access.sql grants it to a role by name.
+ALTER DEFAULT PRIVILEGES FOR ROLE qr_owner REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+
 -- The tenant a transaction is scoped to. Only two helpers ever set it: scopeToTenantOf in
 -- apps/api/src/database.ts (guest API) and withTenant in packages/database/src/tenant-context.ts
 -- (owner tooling: seed, fixtures). Unset means no tenant: every policy then matches no row.
@@ -48,6 +52,12 @@ BEGIN
   RETURN NEW;
 END
 $$;
+
+-- The actor of a change, for audit trails (settings_history). Set transaction-locally by withTenant
+-- (packages/database/src/tenant-context.ts); unset (NULL) until staff accounts exist (stage D).
+CREATE FUNCTION current_actor() RETURNS uuid
+LANGUAGE sql STABLE PARALLEL SAFE
+AS $$ SELECT NULLIF(pg_catalog.current_setting('qr.actor', true), '')::uuid $$;
 
 -- Append-only tables (settings_history) reject every change after insert, the owner's included.
 CREATE FUNCTION reject_change() RETURNS trigger

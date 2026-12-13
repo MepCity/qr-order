@@ -8,7 +8,18 @@ export interface RateLimiters {
   readonly sessionPerClient: RateLimiter;
   readonly sessionPerPoint: RateLimiter;
   readonly guestPerClient: RateLimiter;
+  readonly guestPerPoint: RateLimiter;
+  readonly unresolved: RateLimiter;
 }
+
+/** Which family of limits a guest route belongs to. */
+export type GuestLimit = 'session' | 'guest';
+
+/** Finds the service point behind a well-formed QR token, or null for an unknown one. */
+export type PointLookup = (token: string) => Promise<string | null>;
+
+/** The single key of the shared bucket for requests that are neither attributable nor resolvable. */
+export const UNRESOLVED_KEY = 'unresolved';
 
 export function memoryLimiters(config: AppConfig['rateLimits'], now?: () => number): RateLimiters {
   const make = (bucket: AppConfig['rateLimits']['guestPerClient']) =>
@@ -17,6 +28,8 @@ export function memoryLimiters(config: AppConfig['rateLimits'], now?: () => numb
     sessionPerClient: make(config.sessionPerClient),
     sessionPerPoint: make(config.sessionPerPoint),
     guestPerClient: make(config.guestPerClient),
+    guestPerPoint: make(config.guestPerPoint),
+    unresolved: make(config.unresolved),
   };
 }
 
@@ -27,29 +40,35 @@ function enforce(limiter: RateLimiter, key: string): void {
 }
 
 /**
- * Applies the guest rate limits. Session opening is limited per client address before any
- * database work and per service point once the point is known, so a flood at one table never
- * affects another. Other guest requests share a looser per-address limit.
+ * Applies the guest rate limits. `admit` runs before the request body is parsed:
+ *
+ * - With a known client address: sessions and other guest requests each have a per-address
+ *   bucket. Unknown tokens cost the sender's own budget, so they need no special case.
+ * - With an unknown address (a proven proxy that sent none, or a list): the token is looked up
+ *   and the request counts against a per-point bucket, so one busy table never blocks another;
+ *   a token that names no point counts against one small bucket shared by all such requests.
+ *   Never unlimited.
+ *
+ * Opening a session is in addition limited per point (`sessionPoint`) once the point is known.
  */
 export class RateLimits {
   constructor(
     private readonly limiters: RateLimiters,
     private readonly proxy: AppConfig['proxy'],
+    private readonly lookup: PointLookup,
   ) {}
 
-  private client(req: IncomingMessage): string | null {
+  async admit(req: IncomingMessage, limit: GuestLimit, token: string): Promise<void> {
     const address = clientAddress(req, this.proxy);
-    return address === null ? null : addressKey(address);
-  }
-
-  guest(req: IncomingMessage): void {
-    const key = this.client(req);
-    if (key !== null) enforce(this.limiters.guestPerClient, key);
-  }
-
-  sessionClient(req: IncomingMessage): void {
-    const key = this.client(req);
-    if (key !== null) enforce(this.limiters.sessionPerClient, key);
+    if (address !== null) {
+      const family =
+        limit === 'session' ? this.limiters.sessionPerClient : this.limiters.guestPerClient;
+      enforce(family, addressKey(address));
+      return;
+    }
+    const pointId = await this.lookup(token);
+    if (pointId === null) enforce(this.limiters.unresolved, UNRESOLVED_KEY);
+    else enforce(this.limiters.guestPerPoint, pointId);
   }
 
   sessionPoint(pointId: string): void {

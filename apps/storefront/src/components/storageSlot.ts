@@ -1,3 +1,5 @@
+import { sha256 } from './sha256';
+
 /*
  * Browser storage keys for a point. They must not contain the QR token: it is a bearer
  * credential for the point, and storage outlives the visit (localStorage indefinitely). The key
@@ -7,20 +9,21 @@
 
 const LEGACY = /^qr:(cart|pending):v2:/;
 
-/** 128 bits of SHA-256(token) as hex, or null where Web Crypto is unavailable (insecure origin). */
-export async function storageSlot(code: string): Promise<string | null> {
-  try {
-    if (typeof crypto === 'undefined' || !crypto.subtle) return null;
-    const digest = await crypto.subtle.digest(
-      'SHA-256',
-      new TextEncoder().encode('qr-storage:' + code),
-    );
-    return Array.from(new Uint8Array(digest).slice(0, 16), (n) =>
-      n.toString(16).padStart(2, '0'),
-    ).join('');
-  } catch {
-    return null;
+async function digest(data: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
+  // Web Crypto exists only in secure contexts; plain http to a LAN address (a phone trying the
+  // local demo) has none. The fallback computes the same digest, so the slot never differs.
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    try {
+      return new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+    } catch {}
   }
+  return sha256(data);
+}
+
+/** 128 bits of SHA-256("qr-storage:" + token) as hex: the same in every browser context. */
+export async function storageSlot(code: string): Promise<string> {
+  const hash = await digest(new TextEncoder().encode('qr-storage:' + code));
+  return Array.from(hash.slice(0, 16), (n) => n.toString(16).padStart(2, '0')).join('');
 }
 
 /** Removes entries written under the old, token-bearing keys, for every point. */

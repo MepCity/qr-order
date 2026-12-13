@@ -83,6 +83,22 @@ async function refuseSuperuser(client: pg.Client): Promise<void> {
   }
 }
 
+/**
+ * After a file ran, before its commit: the session must still be qr_owner and still hold the run's
+ * lock. The scanner refuses the obvious ways to break either (sql-scan.ts); this also catches
+ * dynamic SQL it cannot see, such as EXECUTE of a built string.
+ */
+async function assertUnchangedSession(client: pg.Client): Promise<void> {
+  const { rows } = await client.query<{ same: boolean }>(
+    'SELECT current_user = session_user AS same',
+  );
+  if (!rows[0]?.same) throw new MigrationError('the file changed the role of the session');
+  // Within one transaction even a transaction pooler keeps the backend: the file released it.
+  await assertSameBackend(client).catch(() => {
+    throw new MigrationError('the file released the migration lock');
+  });
+}
+
 /** Fails unless the backend serving this statement is the one holding the run's lock. */
 async function assertSameBackend(client: pg.Client): Promise<void> {
   const { rows } = await client.query<{ held: boolean }>(
@@ -146,6 +162,7 @@ export async function migrate(options: MigrateOptions): Promise<MigrateResult> {
           await client.query(`SET LOCAL lock_timeout = ${lockTimeout}`);
           await client.query(`SET LOCAL statement_timeout = ${statementTimeout}`);
           await client.query(file.sql);
+          await assertUnchangedSession(client);
           await client.query(
             `INSERT INTO ${MIGRATIONS_TABLE} (version, name, checksum) VALUES ($1, $2, $3)`,
             [file.version, file.name, file.checksum],

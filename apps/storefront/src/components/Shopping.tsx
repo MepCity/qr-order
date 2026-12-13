@@ -55,8 +55,8 @@ import s from '@qr/guest-theme/Shopping.module.css';
 interface Props {
   data: MenuData;
   code: string;
-  /** Storage key of the point (storageSlot.ts); null when the browser offers no Web Crypto. */
-  slot: string | null;
+  /** Storage key of the point (storageSlot.ts). */
+  slot: string;
   lang: Lang;
   children: (props: {
     onSelect: (p: Product) => void;

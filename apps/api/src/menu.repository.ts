@@ -1,24 +1,5 @@
 import type { LocalizedText } from '@qr/domain';
 import type { PoolClient } from 'pg';
-import type { Point } from './point.repository.js';
-
-/**
- * The menu bound most specifically to the point: point, then area, then branch. A binding to an
- * archived menu is skipped, so the next less specific binding applies.
- */
-export async function boundMenuId(db: PoolClient, p: Point): Promise<string | null> {
-  const { rows } = await db.query<{ menu_id: string }>(
-    `SELECT b.menu_id FROM menu_bindings b
-     JOIN menus m ON (m.tenant_id, m.id) = (b.tenant_id, b.menu_id) AND m.archived_at IS NULL
-     WHERE (b.scope_type = 'POINT' AND b.scope_id = $1)
-        OR (b.scope_type = 'AREA' AND b.scope_id = $2::uuid)
-        OR (b.scope_type = 'BRANCH' AND b.scope_id = $3)
-     ORDER BY CASE b.scope_type WHEN 'POINT' THEN 0 WHEN 'AREA' THEN 1 ELSE 2 END
-     LIMIT 1`,
-    [p.id, p.areaId, p.branchId],
-  );
-  return rows[0]?.menu_id ?? null;
-}
 
 export interface MenuSectionRow {
   readonly id: string;

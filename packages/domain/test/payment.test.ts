@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   PAYMENT_METHODS,
+  ROUND_STATES,
+  initialRoundState,
   isPaymentMethod,
   snapshotPayment,
   type PaymentMethod,
@@ -53,5 +55,24 @@ describe('snapshotPayment', () => {
     expect(PAYMENT_METHODS.every(isPaymentMethod)).toBe(true);
     for (const value of ['online', 'CASH', 1, null, undefined])
       expect(isPaymentMethod(value)).toBe(false);
+  });
+});
+
+describe('initialRoundState', () => {
+  it('waits for payment, room approval or staff, by method', () => {
+    expect(Object.fromEntries(PAYMENT_METHODS.map((m) => [m, initialRoundState(m)]))).toEqual({
+      ONLINE: 'AWAITING_PAYMENT',
+      PAY_LATER: 'AWAITING_STAFF',
+      ROOM_CHARGE: 'AWAITING_ROOM_APPROVAL',
+      ON_DELIVERY: 'AWAITING_STAFF',
+    });
+    for (const method of PAYMENT_METHODS) expect(ROUND_STATES).toContain(initialRoundState(method));
+  });
+
+  it('agrees with the prepayment flag of the payment snapshot', () => {
+    for (const method of PAYMENT_METHODS)
+      expect(initialRoundState(method) === 'AWAITING_PAYMENT').toBe(
+        snapshotPayment({ version: 'v', methods: [method] }, method, at).requiresPrepayment,
+      );
   });
 });
