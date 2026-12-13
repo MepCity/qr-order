@@ -18,7 +18,7 @@ Hedef basit bir ilk sürüm değil, müşteriyle görüşmeden büyük oranda ta
 - Commit mesajı tek satır, kısa ve açıklayıcıdır. Yapay zekâ imzası eklenmez.
 - Müşteriyle henüz teknik görüşme yapılmadı. Müşteriye özgü her şey ayar veya bağlantı olarak kurulur, gerçek sağlayıcı yokken simülatör kullanılır. Simülatörde çalışan bağlantı canlıya hazır diye raporlanmaz.
 
-## Bugünkü durum (commit `d4b0c2d`)
+## Bugünkü durum (commit `9b2742e`)
 
 Çalışan: Türkçe ve İngilizce misafir menüsü (Luwi Ataşehir, 20 kategori, 147 fiyatlı satır), ürün penceresi, satır ve sipariş notları, nokta kapsamlı sepet, bağlantı kopmasında güvenli tekrar, sunucuda fiyat ve kural doğrulaması, satır düzeyinde güvenlikle işletme ayrımı, PostgreSQL'e sipariş turu kaydı.
 
@@ -26,11 +26,11 @@ Yok: yönetim paneli, personel hesapları, mutfak ve bar ekranı, açık adisyon
 
 Doğrulama (13 Aralık 2026, bu oturumda çalıştırıldı):
 
-| Komut               | Sonuç                                                                    |
-| ------------------- | ------------------------------------------------------------------------ |
-| `pnpm verify`       | 224 birim testi ve gerçek PostgreSQL üzerinde 60 entegrasyon testi geçti |
-| `pnpm verify:e2e`   | 68 tarayıcı testi geçti (telefon ve masaüstü), kendi açtığı ortamda      |
-| `pnpm format:check` | Temiz                                                                    |
+| Komut               | Sonuç                                                                     |
+| ------------------- | ------------------------------------------------------------------------- |
+| `pnpm verify`       | 316 birim testi ve gerçek PostgreSQL üzerinde 107 entegrasyon testi geçti |
+| `pnpm verify:e2e`   | 74 tarayıcı testi geçti (telefon ve masaüstü), kendi açtığı ortamda       |
+| `pnpm format:check` | Temiz                                                                     |
 
 Bağımsız denetim (`b9af130`) 4 kritik, 13 yüksek önemde bulgu çıkardı; A aşamasında 19 kalem kapandı. Hiçbiri yerel demoyu bozmaz, kritik olanlar herkese açık yayını engeller. Tam liste: [teknik-borc.md](teknik-borc.md).
 
@@ -57,11 +57,10 @@ Değişiklik geçmişi için `git log` esas alınır.
 
 ## Sıradaki iş
 
-Çalışma 13 Aralık 2026'da B aşamasının ortasında bilinçli olarak durduruldu. `main` dalı temiz ve doğrulanmış durumdadır.
+B aşaması (veri modeli) kod olarak tamamlandı; bağımsız incelemesi sürüyor.
 
-- **Tamamlanan:** A aşaması (sağlamlaştırma) ve B1 (sürümlü şema, şube hiyerarşisi, ayar kalıtımı, rastgele QR anahtarı, iki şubeli Luwi örnek verisi). Son doğrulama `d4b0c2d` üzerinde: 224 birim, 60 entegrasyon, 68 tarayıcı testi geçti.
-- **Yarım kalan (B2):** B1 incelemesindeki R1–R8 düzeltmeleri, ziyaret yaşam döngüsü, oturum açma hız sınırı ve temizlik işi. Görev yarıda durduruldu; yarım değişiklikler `git stash` içinde "B2 yarim" adıyla duruyor (61 dosya). **Doğrulanmadı ve gözden geçirilmedi.**
-- **Devam ederken:** `git stash list` ile kaydı bulun. Ya `git stash pop` ile açıp eksikleri tamamlayın ve `pnpm lint`, `pnpm format:check`, `pnpm verify`, `pnpm verify:e2e` komutlarının hepsini geçirin, ya da kaydı bırakıp görevi baştan verin. Görevin tam tanımı [teknik-borc.md](teknik-borc.md) içindeki R1–R8 kalemleri ile [veri-modeli.md](veri-modeli.md) içindeki ziyaret, hız sınırı ve temizlik bölümleridir.
-- **B2'den sonra:** C aşaması (ürün seçenekleri, set menü, çeviri katmanı, sunucuda çizim).
+- **Tamamlanan:** A (sağlamlaştırma), B1 (sürümlü şema, şube hiyerarşisi, ayar kalıtımı, rastgele QR anahtarı), B2 (ziyaret yaşam döngüsü, hız sınırı, temizlik işi, B1 inceleme düzeltmeleri). Son doğrulama `9b2742e` üzerinde: 316 birim, 107 entegrasyon, 74 tarayıcı testi geçti.
+- **Sırada:** B2'nin bağımsız incelemesi ve bulgularının düzeltilmesi; ardından C aşaması (ürün seçenekleri, set menü, çeviri katmanı, sunucuda çizim).
+- **Açık kalanlar:** [teknik-borc.md](teknik-borc.md) içinde S1–S4 ve R6.
 
-3180 ve 3181 bağlantı noktalarında bu oturumdan önce başlatılmış eski bir demo çalışıyor olabilir; güncel kodla uyumsuzdur. Kapatıp `pnpm demo` ile yeniden başlatın.
+3180 ve 3181 bağlantı noktalarında bu çalışmadan önce başlatılmış eski bir demo çalışıyor olabilir; güncel kodla uyumsuzdur. Kapatıp `pnpm demo` ile yeniden başlatın.
