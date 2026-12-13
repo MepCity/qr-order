@@ -18,7 +18,11 @@ import type { LineIssue } from './submission';
 export type LineState =
   | { kind: 'ok' }
   | { kind: 'unavailable' }
-  | { kind: 'selection'; groupIds: string[] }
+  | {
+      kind: 'selection';
+      groupIds: string[];
+      choiceIdsByGroup?: Readonly<Record<string, readonly string[]>>;
+    }
   | { kind: 'price'; currentUnitMinor: number };
 
 export function lineState(
@@ -32,7 +36,10 @@ export function lineState(
     const groupIds = new Set<string>();
     for (const problem of problems) if (problem.groupId) groupIds.add(problem.groupId);
     if (flag?.kind === 'selection') for (const id of flag.groupIds ?? []) groupIds.add(id);
-    return { kind: 'selection', groupIds: [...groupIds] };
+    const choiceIdsByGroup = flag?.kind === 'selection' ? flag.choiceIdsByGroup : undefined;
+    return choiceIdsByGroup
+      ? { kind: 'selection', groupIds: [...groupIds], choiceIdsByGroup }
+      : { kind: 'selection', groupIds: [...groupIds] };
   }
   const current = unitPrice(product, line.selections);
   return current === line.expectedUnitMinor

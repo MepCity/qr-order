@@ -1,72 +1,20 @@
 'use client';
-import { useMemo, useEffect, useRef, useState, type ReactNode } from 'react';
-import {
-  ArrowLeft,
-  Check,
-  ChevronRight,
-  CircleCheck,
-  Coffee,
-  CreditCard,
-  DoorOpen,
-  MapPin,
-  Minus,
-  Pencil,
-  Plus,
-  ReceiptText,
-  ShoppingBag,
-  Trash2,
-  Truck,
-  Undo2,
-  X,
-} from 'lucide-react';
+import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import type { I18n } from '../i18n';
-import type { MenuData, Method, Product } from '../types';
-import { guestTheme } from '@qr/guest-theme';
-import {
-  addLine,
-  chosenMethod,
-  undoAddition,
-  type Addition,
-  attemptFor,
-  emptyCart,
-  lineKey,
-  makeItem,
-  openGuest,
-  readCart,
-  sameLine,
-  saveCart,
-  sendOrder,
-  totals,
-  type Cart,
-} from './cart';
+import type { MenuData, Product } from '../types';
+import * as cartStore from './cart';
+import CartPanel from './CartPanel';
 import { lineState } from './lineState';
-import OptionPicker from './OptionPicker';
-import Pieces from './Pieces';
-import { receiptLabels, type Labelled } from './receiptLabels';
-import {
-  chosenLabels,
-  missingGroups,
-  picksFrom,
-  prunePicks,
-  requiresChoice,
-  toSelections,
-  unitPrice,
-  type Picks,
-} from './options';
+import { missingGroups, prunePicks, requiresChoice, toSelections } from './options';
 import { adoptPending, clearPending, pendingExpiry, readPending, savePending } from './pending';
-import {
-  UNVERIFIED,
-  classifyFailure,
-  issuesByLine,
-  releasePending,
-  withoutPending,
-  withoutToken,
-  type LineIssue,
-  type Problem,
-} from './submission';
+import ProductPanel from './ProductPanel';
+import ReceiptPanel from './ReceiptPanel';
+import { AddedFeedback } from './ShoppingParts';
+import * as uiState from './shoppingState';
+import { classifyFailure, releasePending, withoutPending, withoutToken } from './submission';
 import s from '@qr/guest-theme/Shopping.module.css';
 
-interface Props {
+export interface Props {
   data: MenuData;
   code: string;
   /** Storage key of the point (storageSlot.ts). */
@@ -84,104 +32,48 @@ interface Props {
   }) => ReactNode;
 }
 
-const methodIcons = {
-  PAY_LATER: ReceiptText,
-  ONLINE: CreditCard,
-  ROOM_CHARGE: DoorOpen,
-  ON_DELIVERY: Truck,
-} satisfies Record<Method, unknown>;
-
-type Panel = 'cart' | 'product' | 'receipt' | null;
-
 export default function Shopping(props: Props) {
   return <ShoppingAtPoint key={props.code} {...props} />;
 }
 
 function ShoppingAtPoint({ data, code, slot, i18n, refreshMenu, children }: Props) {
-  const { t, money: price } = i18n;
-  /** "Group: Choice (+price)" from the catalog, each name marked with its own language. */
-  const optionLine = (group: Labelled, choice: Labelled, deltaMinor: number, currency?: string) => {
-    const params = {
-      group: <span lang={group.lang}>{group.text}</span>,
-      choice: <span lang={choice.lang}>{choice.text}</span>,
-    };
-    return (
-      <Pieces
-        parts={
-          deltaMinor > 0
-            ? i18n.parts<ReactNode>('options.lineWithDelta', {
-                ...params,
-                price: price(deltaMinor, currency),
-              })
-            : i18n.parts<ReactNode>('options.line', params)
-        }
-      />
-    );
-  };
   const products = useMemo(() => new Map(data.items.map((p) => [p.id, p])), [data.items]);
-  const [cart, setCart] = useState<Cart>(emptyCart);
+  const [cart, setCart] = useState<cartStore.Cart>(cartStore.emptyCart);
   // Async handlers read the latest persisted cart here, not the render they started in.
-  const latest = useRef<Cart>(cart);
-  const [panel, setPanel] = useState<Panel>(null);
-  const [selected, setItem] = useState<Product>();
-  // A refreshed menu replaces the products: an open product dialog follows it, so it never
-  // offers choices or prices the menu no longer has.
-  const item = selected && (products.get(selected.id) ?? { ...selected, available: false });
-  const [editing, setEditing] = useState<number>();
-  const [qty, setQty] = useState(1);
-  const [note, setNote] = useState('');
-  const [busy, setBusy] = useState(false);
+  const latest = useRef<cartStore.Cart>(cart);
+  const [ui, dispatch] = useReducer(uiState.shoppingReducer, uiState.initialShoppingState);
   const lock = useRef(false);
-  const [problem, setProblem] = useState<Problem>();
-  // What the server last reported, per basket line (lineKey).
-  const [flags, setFlags] = useState<ReadonlyMap<string, LineIssue>>(new Map());
-  const [chosenPicks, setPicks] = useState<Picks>({});
-  const picks = item ? prunePicks(item.optionGroups, chosenPicks) : chosenPicks;
-  const [showMissing, setShowMissing] = useState(false);
-  const [refused, setRefused] = useState<readonly string[]>([]);
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const [added, setAdded] = useState<Addition>();
-  const [keepUndo, setKeepUndo] = useState(false);
-  const [undone, setUndone] = useState(false);
-  const paymentGroup = useRef<HTMLFieldSetElement>(null);
-  const addedProduct = added && products.get(added.line.productId);
-  const { totalMinor, count } = totals(cart.items);
-  const pending = cart.pending;
-  const frozen = !!pending || busy;
-  const receipt = cart.receipt;
-  const payment = chosenMethod(cart, data.policy.methods);
-  const needsChoice = !payment && data.policy.methods.length > 1;
+
+  // A refreshed menu replaces the products: an open product dialog follows it, so it never
+  // offers choices or prices the menu no longer has.
+  const item =
+    ui.selected && (products.get(ui.selected.id) ?? { ...ui.selected, available: false });
+  const picks = item
+    ? prunePicks(item.optionGroups, ui.chosenPicks, ui.refusedChoices)
+    : ui.chosenPicks;
   const lines = cart.items;
-  const quantities = new Map<string, number>();
-  for (const line of lines)
-    quantities.set(line.productId, (quantities.get(line.productId) ?? 0) + line.quantity);
+  const { totalMinor, count } = cartStore.totals(lines);
+  const frozen = !!cart.pending || ui.busy;
+  const payment = cartStore.chosenMethod(cart, data.policy.methods);
   const states = lines.map((line) =>
-    lineState(line, products.get(line.productId), flags.get(lineKey(line))),
+    lineState(line, products.get(line.productId), ui.flags.get(cartStore.lineKey(line))),
   );
-  const soldOut = states.some((state) => state.kind === 'unavailable');
-  const reselect = states.some((state) => state.kind === 'selection');
-  const changed = states.some((state) => state.kind === 'price');
   const selections = item ? toSelections(item.optionGroups, picks) : [];
   const missing = item ? missingGroups(item.optionGroups, picks) : [];
-  const unitMinor = item ? unitPrice(item, selections) : 0;
-  const unverified = !!problem && UNVERIFIED.has(problem);
-  const demo = data.mode === 'DEMO';
-  const { photoFor } = guestTheme(data.brand);
-  const photo = item && photoFor(item.id);
 
   useEffect(() => {
-    const own = readCart(slot);
+    const own = cartStore.readCart(slot);
     const restored = adoptPending(own, readPending(slot));
     latest.current = restored;
     setCart(restored);
-    if (restored !== own) saveCart(slot, restored);
-    if (restored.pending) {
-      setPanel('cart');
-      setProblem(restored === own ? 'retry' : 'shared');
-    }
+    if (restored !== own) cartStore.saveCart(slot, restored);
+    if (restored.pending)
+      dispatch({ type: 'RESTORE_PENDING', problem: restored === own ? 'retry' : 'shared' });
   }, [slot]);
-  const open = panel !== null;
+
+  const open = ui.panel !== null;
   useEffect(() => {
     const modal = dialog.current;
     if (!modal || !open) return;
@@ -193,187 +85,119 @@ function ShoppingAtPoint({ data, code, slot, i18n, refreshMenu, children }: Prop
       document.body.style.overflow = previous;
     };
   }, [open]);
-  useEffect(() => {
-    if (panel) {
-      heading.current?.focus({ preventScroll: true });
-      dialog.current?.querySelector('[data-scroll]')?.scrollTo(0, 0);
-    }
-  }, [panel]);
 
   useEffect(() => {
-    if (!added || keepUndo) return;
-    const timer = window.setTimeout(() => setAdded(undefined), 4500);
+    if (!ui.panel) return;
+    heading.current?.focus({ preventScroll: true });
+    dialog.current?.querySelector('[data-scroll]')?.scrollTo(0, 0);
+  }, [ui.panel]);
+
+  useEffect(() => {
+    if (!ui.added || ui.keepUndo) return;
+    const timer = window.setTimeout(() => dispatch({ type: 'DISMISS_ADDED' }), 4500);
     return () => window.clearTimeout(timer);
-  }, [added, keepUndo]);
+  }, [ui.added, ui.keepUndo]);
 
-  function clearFeedback() {
-    setAdded(undefined);
-    setKeepUndo(false);
-    setUndone(false);
-  }
-  function persist(next: Cart) {
+  function persist(next: cartStore.Cart) {
     latest.current = next;
     setCart(next);
-    return saveCart(slot, next);
+    return cartStore.saveCart(slot, next);
   }
-  function close() {
-    if (!lock.current) setPanel(null);
-  }
-  function openCart() {
-    clearFeedback();
-    setPanel(!lines.length && receipt ? 'receipt' : 'cart');
-  }
-  function select(p: Product, index?: number) {
-    if (frozen || (index === undefined && lines.length >= 40)) {
-      openCart();
-      return;
-    }
-    const line = index === undefined ? undefined : lines[index];
-    const state = index === undefined ? undefined : states[index];
-    const reset = state?.kind === 'selection' ? state.groupIds : [];
-    clearFeedback();
-    setItem(p);
-    setQty(line?.quantity ?? 1);
-    setNote(line?.note ?? '');
-    setPicks(picksFrom(p.optionGroups, line?.selections ?? [], reset));
-    // "No longer available" only where the line had chosen something; a group that is new or
-    // newly required is simply missing.
-    setRefused(reset.filter((id) => line?.selections.some((entry) => entry.groupId === id)));
-    setShowMissing(false);
-    setEditing(index);
-    setPanel('product');
+  const close = () => {
+    if (!lock.current) dispatch({ type: 'CLOSE_PANEL' });
+  };
+  const openCart = () =>
+    dispatch({ type: 'OPEN_CART', hasLines: lines.length > 0, hasReceipt: !!cart.receipt });
+
+  function select(product: Product, editing?: number) {
+    if (frozen || (editing === undefined && lines.length >= 40)) return openCart();
+    const line = editing === undefined ? undefined : lines[editing];
+    const state = editing === undefined ? undefined : states[editing];
+    dispatch({ type: 'OPEN_PRODUCT', product, editing, line, lineState: state });
   }
   function add(product: Product, quantity = 1, itemNote = '', chosen = selections) {
-    if (frozen) {
-      openCart();
-      return;
-    }
-    const { cart: next, added: addition } = addLine(cart, product, quantity, itemNote, chosen);
-    if (!addition) {
-      // A full bag still takes more of an equal line; anything else shows the limit.
+    if (frozen) return openCart();
+    const { cart: next, added } = cartStore.addLine(cart, product, quantity, itemNote, chosen);
+    if (!added) {
       if (lines.length >= 40) openCart();
       return;
     }
     persist(next);
-    setUndone(false);
-    setAdded(addition);
-    close();
+    dispatch({ type: 'ITEM_ADDED', addition: added });
   }
   function quickAdd(product: Product) {
-    // A required group is never skipped: the dialog opens on the options instead.
     if (requiresChoice(product)) select(product);
     else add(product, 1, '', []);
   }
   function undo() {
-    if (!added || frozen) return;
-    const next = undoAddition(cart, added);
+    if (!ui.added || frozen) return;
+    const next = cartStore.undoAddition(cart, ui.added);
     if (next !== cart) persist(next);
-    clearFeedback();
-    setUndone(true);
+    dispatch({ type: 'UNDO_ADDED' });
   }
   function saveItem() {
     if (!item?.available || frozen) return;
     if (missing.length) {
-      setShowMissing(true);
-      // Focus moves into the first group still missing; its error is part of its description.
-      const group = missing[0]?.id;
+      dispatch({ type: 'SHOW_MISSING' });
+      const selector = `[data-testid="group-${missing[0]?.id}"] input:not(:disabled)`;
       requestAnimationFrame(() =>
-        dialog.current
-          ?.querySelector<HTMLInputElement>(
-            '[data-testid="group-' + group + '"] input:not(:disabled)',
-          )
-          ?.focus(),
+        dialog.current?.querySelector<HTMLInputElement>(selector)?.focus(),
       );
       return;
     }
-    if (editing === undefined) {
-      add(item, qty, note);
-    } else {
-      const edited = lines[editing];
-      persist({
-        ...cart,
-        items: lines.map((line, i) =>
-          i === editing ? sameLine(line, makeItem(item, qty, note, selections)) : line,
-        ),
-      });
-      // The line was chosen and priced again against the (refreshed) menu: what the server said
-      // about it is settled, and so is the banner about it.
-      if (edited) setFlags(new Map([...flags].filter(([key]) => key !== lineKey(edited))));
-      setProblem(undefined);
-      setPanel('cart');
-    }
-  }
-  function showPaymentOptions() {
-    const group = paymentGroup.current;
-    if (!group) return;
-    group.querySelector('input')?.focus({ preventScroll: true });
-    group.scrollIntoView({
-      block: 'center',
-      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
-        ? 'instant'
-        : 'smooth',
-    });
+    if (ui.editing === undefined) return add(item, ui.qty, ui.note);
+    const edited = lines[ui.editing];
+    persist(uiState.replaceCartLine(cart, ui.editing, item, ui.qty, ui.note, selections));
+    dispatch({ type: 'LINE_UPDATED', clearedFlagKey: edited && cartStore.lineKey(edited) });
   }
   function changeQuantity(index: number, quantity: number) {
     if (frozen || quantity > 20) return;
-    const items =
-      quantity === 0
-        ? lines.filter((_, i) => i !== index)
-        : lines.map((l, i) => (i === index ? sameLine(l, { ...l, quantity }) : l));
-    persist({ ...cart, items, note: items.length ? cart.note : '' });
-    setProblem(undefined);
+    persist(uiState.setCartLineQuantity(cart, index, quantity));
+    dispatch({ type: 'CLEAR_PROBLEM' });
   }
   async function submit() {
-    if (lock.current || !payment || !lines.length || (!pending && (soldOut || reselect || changed)))
-      return;
+    const blocked = states.some((state) => state.kind !== 'ok');
+    if (lock.current || !payment || !lines.length || (!cart.pending && blocked)) return;
     let current = latest.current;
     if (!current.pending) {
-      // Another tab may have sent an order from this point without an answer yet. Retry that
-      // one instead of creating a second order.
       const adopted = adoptPending(current, readPending(slot));
       if (adopted !== current) {
         persist(adopted);
-        setFlags(new Map());
-        setProblem('shared');
+        dispatch({ type: 'ADOPT_SHARED' });
         return;
       }
     }
     lock.current = true;
-    setBusy(true);
-    setProblem(undefined);
+    dispatch({ type: 'SUBMIT_START' });
     const retrying = !!current.pending;
     let sent = false;
     try {
       let token = current.token;
       if (!token) {
-        const guest = await openGuest(code);
+        const guest = await cartStore.openGuest(code);
         token = guest.token;
         current = { ...withoutToken(current), token };
         if (guest.expiresAt) current.tokenExpiresAt = guest.expiresAt;
         persist(current);
       }
-      const attempt = attemptFor(current, payment, data.policy.version);
-      const stored = {
-        ...attempt,
-        token,
-        expiresAt: pendingExpiry(Date.now(), current.tokenExpiresAt),
-      };
+      const attempt = cartStore.attemptFor(current, payment, data.policy.version);
+      const expiresAt = pendingExpiry(Date.now(), current.tokenExpiresAt);
+      const stored = { ...attempt, token, expiresAt };
       if (!persist({ ...current, pending: attempt }) || !savePending(slot, stored)) {
         if (!retrying) {
           clearPending(slot, attempt.key);
           persist(current);
         }
-        setProblem('storage');
+        dispatch({ type: 'SET_PROBLEM', problem: 'storage' });
         return;
       }
       sent = true;
-      const confirmed = await sendOrder(code, token, attempt);
+      const receipt = await cartStore.sendOrder(code, token, attempt);
       clearPending(slot, attempt.key);
-      const done: Cart = { ...emptyCart(), token, receipt: confirmed };
+      const done: cartStore.Cart = { ...cartStore.emptyCart(), token, receipt };
       if (current.tokenExpiresAt) done.tokenExpiresAt = current.tokenExpiresAt;
       persist(done);
-      setFlags(new Map());
-      setPanel('receipt');
+      dispatch({ type: 'SUBMIT_SUCCEEDED' });
     } catch (error) {
       const failure = classifyFailure(error, { retrying, sent });
       let next = latest.current;
@@ -383,154 +207,44 @@ function ShoppingAtPoint({ data, code, slot, i18n, refreshMenu, children }: Prop
       }
       if (failure.dropToken) next = withoutToken(next);
       persist(next);
-      if (failure.issues) {
-        // The lines are still in the order they were sent, so the server's indexes apply. Only
-        // refusals are kept; prices come from the menu fetched again below. A failure without
-        // issues (429, 401, closed…) leaves earlier flags alone.
-        const byLine = issuesByLine(next.items, failure.issues);
-        setFlags(
-          new Map(
-            next.items.flatMap((line, i) => {
-              const issue = byLine[i];
-              return issue && issue.kind !== 'price' ? [[lineKey(line), issue] as const] : [];
-            }),
-          ),
-        );
-      }
-      setProblem(failure.problem);
-      // The menu loaded with the page is older than what the server just refused: the bag is
-      // checked against a fresh one. If that fails, the guest reloads (the bag is kept).
-      if (failure.issues && !(await refreshMenu())) setProblem('recheck');
+      const flags = failure.issues
+        ? uiState.flagsFromIssues(next.items, failure.issues)
+        : undefined;
+      dispatch({ type: 'SUBMIT_REFUSED', problem: failure.problem, flags });
+      // The menu loaded with the page is older than what the server just refused: recheck in place.
+      if (failure.issues && !(await refreshMenu()))
+        dispatch({ type: 'SET_PROBLEM', problem: 'recheck' });
     } finally {
       lock.current = false;
-      setBusy(false);
+      dispatch({ type: 'SUBMIT_END' });
     }
   }
   function keepAsDraft() {
     if (lock.current) return;
-    const current = latest.current;
-    clearPending(slot, current.pending?.key);
-    persist(releasePending(current, problem === 'lost'));
-    setFlags(new Map());
-    setProblem('released');
-  }
-  function acceptPrices() {
-    persist({
-      ...cart,
-      items: lines.map((line, i) => {
-        const state = states[i];
-        return state?.kind === 'price'
-          ? sameLine(line, { ...line, expectedUnitMinor: state.currentUnitMinor })
-          : line;
-      }),
-    });
+    clearPending(slot, latest.current.pending?.key);
+    persist(releasePending(latest.current, ui.problem === 'lost'));
+    dispatch({ type: 'KEEP_AS_DRAFT' });
   }
 
-  function stepper(value: number, update: (v: number) => void, label: string, canRemove = false) {
-    const remove = canRemove && value === 1;
-    return (
-      <div className={s.stepper} role="group" aria-label={label}>
-        <button
-          type="button"
-          aria-label={remove ? t('bag.remove') : t('bag.decrease')}
-          onClick={() => update(value - 1)}
-          disabled={frozen || (!canRemove && value === 1)}
-        >
-          {remove ? <Trash2 size={16} /> : <Minus size={16} />}
-        </button>
-        <span aria-live="polite">{value}</span>
-        <button
-          type="button"
-          aria-label={t('bag.increase')}
-          disabled={frozen || value === 20}
-          onClick={() => update(value + 1)}
-        >
-          <Plus size={16} />
-        </button>
-      </div>
-    );
-  }
-  function noteField(isItem: boolean) {
-    const value = isItem ? note : cart.note;
-    // The point does not take notes; a note already in the bag is still sent and refused clearly.
-    if (!data.notes && !value) return null;
-    return (
-      <label className={s.note}>
-        <span>
-          {isItem ? t('note.item') : t('note.order')} <small>{t('note.optional')}</small>
-        </span>
-        <textarea
-          data-testid={isItem ? 'item-note' : 'order-note'}
-          maxLength={300}
-          rows={2}
-          value={value}
-          disabled={frozen}
-          placeholder={isItem ? t('note.itemPlaceholder') : t('note.orderPlaceholder')}
-          onChange={(e) =>
-            isItem ? setNote(e.target.value) : persist({ ...cart, note: e.target.value })
-          }
-        />
-        {value.length > 240 && (
-          <small>
-            {i18n.number(value.length)}/{i18n.number(300)}
-          </small>
-        )}
-      </label>
-    );
-  }
-  const title =
-    panel === 'product' && item
-      ? item.name
-      : panel === 'receipt'
-        ? lines.length
-          ? t('receipt.last')
-          : t('receipt.recorded')
-        : t('bag.title');
   return (
     <>
       {children({
         onSelect: (p) => select(p),
         onQuickAdd: quickAdd,
-        quantities,
+        quantities: uiState.productQuantities(lines),
         onCart: openCart,
         count,
         totalMinor,
       })}
-      <span className={s.sr} role="status" lang={i18n.ui}>
-        {added && addedProduct
-          ? t('bag.addedStatus', { quantity: added.quantity, name: addedProduct.name })
-          : undone
-            ? t('bag.undone')
-            : ''}
-      </span>
-      {added && addedProduct && !panel && (
-        <div
-          className={s.toast}
-          data-testid="added-item"
-          lang={i18n.ui}
-          onMouseEnter={() => setKeepUndo(true)}
-          onMouseLeave={(e) => {
-            if (!e.currentTarget.contains(document.activeElement)) setKeepUndo(false);
-          }}
-          onFocus={() => setKeepUndo(true)}
-          onBlur={() => setKeepUndo(false)}
-        >
-          <span className={s.tick}>
-            <Check size={15} aria-hidden="true" />
-          </span>
-          <span className={s.addedName}>
-            <strong>
-              {i18n.number(added.quantity)}&nbsp;×&nbsp;
-              <span lang={i18n.locale}>{addedProduct.name}</span>
-            </strong>
-            <small>{t('bag.added')}</small>
-          </span>
-          <button type="button" data-testid="undo-add" onClick={undo}>
-            <Undo2 size={16} />
-            {t('bag.undo')}
-          </button>
-        </div>
-      )}
+      <AddedFeedback
+        added={ui.added}
+        product={ui.added && products.get(ui.added.line.productId)}
+        undone={ui.undone}
+        visible={!ui.panel}
+        i18n={i18n}
+        onKeepChange={(keep) => dispatch({ type: 'SET_KEEP_UNDO', keep })}
+        onUndo={undo}
+      />
       <dialog
         className={s.dialog}
         ref={dialog}
@@ -543,338 +257,60 @@ function ShoppingAtPoint({ data, code, slot, i18n, refreshMenu, children }: Prop
           if (e.target === dialog.current) close();
         }}
       >
-        {panel && (
-          // Interface language on the sheet; names inside carry the menu's own language.
+        {ui.panel && (
           <div className={s.sheet} lang={i18n.ui}>
-            <div className={s.top}>
-              {panel === 'cart' && (
-                <h2 id="shopping-title" tabIndex={-1} ref={heading}>
-                  {title}
-                </h2>
-              )}
-              {panel === 'product' && editing !== undefined ? (
-                <button className={s.back} onClick={openCart}>
-                  <ArrowLeft size={17} />
-                  {t('bag.back')}
-                </button>
-              ) : (
-                <span lang={i18n.locale}>
-                  <MapPin size={15} />
-                  {data.point}
-                </span>
-              )}
-              <button
-                type="button"
-                data-testid="close-sheet"
-                aria-label={t('action.close')}
-                disabled={busy}
-                onClick={close}
-              >
-                <X size={20} />
-              </button>
-            </div>
-            <div className={s.scroll} data-scroll="">
-              {panel === 'product' && item && photo && (
-                <img className={s.hero} src={photo} alt="" />
-              )}
-              {panel === 'receipt' && (
-                <CircleCheck className={s.check} size={42} strokeWidth={1.5} />
-              )}
-              {panel !== 'cart' && (
-                <h2
-                  id="shopping-title"
-                  tabIndex={-1}
-                  ref={heading}
-                  lang={panel === 'product' ? i18n.locale : undefined}
-                >
-                  {title}
-                </h2>
-              )}
-              {panel === 'product' && item && (
-                <>
-                  <div className={s.meta}>{price(item.priceMinor)}</div>
-                  {item.optionGroups.length > 0 && (
-                    <p className={s.unitPrice} aria-live="polite" data-testid="item-price">
-                      {t('product.unitPrice', { price: price(unitMinor) })}
-                    </p>
-                  )}
-                  {item.optionGroups.length > 0 && (
-                    <OptionPicker
-                      groups={item.optionGroups}
-                      picks={picks}
-                      onChange={(next) => setPicks(next)}
-                      i18n={i18n}
-                      disabled={frozen || !item.available}
-                      refused={refused}
-                      showMissing={showMissing}
-                    />
-                  )}
-                  {noteField(true)}
-                  {!item.available && <p className={s.warning}>{t('product.soldOutNow')}</p>}
-                </>
-              )}
-              {panel === 'cart' && receipt && (
-                <button
-                  type="button"
-                  className={s.lastReceipt}
-
-                  data-testid="last-receipt"
-                  disabled={busy}
-                  onClick={() => setPanel('receipt')}
-                >
-                  <ReceiptText size={17} />
-                  {t('receipt.last')}
-                  <span>#{receipt.id.slice(0, 8).toUpperCase()}</span>
-                  <ChevronRight size={17} />
-                </button>
-              )}
-              {panel === 'cart' &&
-                (!lines.length ? (
-                  <div className={s.empty}>
-                    <ShoppingBag size={34} />
-                    <p>{t('bag.empty')}</p>
-                  </div>
-                ) : (
-                  <>
-                    {lines.map((line, i) => {
-                      const p = products.get(line.productId);
-                      const label = p ? p.name : line.productId;
-                      const img = p && photoFor(p.id);
-                      const state = states[i] ?? { kind: 'ok' };
-                      const chosen = chosenLabels(p, line.selections);
-                      return (
-                        <div
-                          key={lineKey(line)}
-                          className={s.line}
-                          data-testid={'line-' + line.productId}
-                          data-issue={pending || state.kind === 'ok' ? undefined : state.kind}
-                        >
-                          {img ? (
-                            <img className={s.thumb} src={img} alt="" />
-                          ) : (
-                            <span className={s.thumb}>
-                              <Coffee size={21} />
-                            </span>
-                          )}
-                          <div className={s.body}>
-                            <div className={s.spread}>
-                              <strong lang={p ? i18n.locale : undefined}>{label}</strong>
-                              <b>{price(line.expectedUnitMinor * line.quantity)}</b>
-                            </div>
-                            {chosen.length > 0 && (
-                              <ul
-                                className={s.chosen}
-                                aria-label={t('bag.options')}
-                                data-testid="chosen-options"
-                              >
-                                {chosen.map((option) => (
-                                  <li key={option.groupId + ':' + option.choiceId}>
-                                    {optionLine(
-                                      { text: option.group, lang: i18n.locale },
-                                      { text: option.choice, lang: i18n.locale },
-                                      option.deltaMinor,
-                                    )}
-                                  </li>
-                                ))}
-                              </ul>
-                            )}
-                            {line.note && <div className={s.lineNote}>{line.note}</div>}
-                            {!pending &&
-                              (state.kind === 'unavailable' ? (
-                                <span className={s.warning}>{t('bag.lineSoldOut')}</span>
-                              ) : state.kind === 'selection' ? (
-                                <span className={s.warning}>{t('bag.lineReselect')}</span>
-                              ) : state.kind === 'price' ? (
-                                <span className={s.warning}>
-                                  {t('bag.lineNewPrice', { price: price(state.currentUnitMinor) })}
-                                </span>
-                              ) : null)}
-                            <div className={s.spread}>
-                              {p && (
-                                <button
-                                  className={s.edit}
-                                  disabled={frozen || state.kind === 'unavailable'}
-                                  onClick={() => select(p, i)}
-                                  data-testid="edit-line"
-                                >
-                                  <Pencil size={14} />
-                                  {t('bag.edit')}
-                                </button>
-                              )}
-                              {stepper(line.quantity, (q) => changeQuantity(i, q), label, true)}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                    {lines.length >= 40 && <p>{t('bag.lineLimit', { max: 40 })}</p>}
-                    {noteField(false)}
-                    <fieldset ref={paymentGroup} className={s.payments} disabled={frozen}>
-                      <legend>{t('payment.legend')}</legend>
-                      {(pending ? [pending.body.payment] : data.policy.methods).map((m) => {
-                        const Icon = methodIcons[m];
-                        return (
-                          <label key={m} data-testid={'payment-' + m}>
-                            <input
-                              type="radio"
-                              name="payment"
-                              checked={payment === m}
-                              onChange={() => persist({ ...cart, method: m })}
-                            />
-                            <Icon size={19} />
-                            {t(`payment.${m}`)}
-                            <span>{payment === m && <Check size={13} />}</span>
-                          </label>
-                        );
-                      })}
-                      {!payment && !needsChoice && <p role="alert">{t('payment.closed')}</p>}
-                    </fieldset>
-                  </>
-                ))}
-              {panel === 'receipt' && receipt && (
-                <section data-testid="receipt" className={s.receipt}>
-                  <div className={s.meta}>
-                    <span>#{receipt.id.slice(0, 8).toUpperCase()}</span>{' '}
-                    {t(`payment.${receipt.method}`)}
-                  </div>
-                  <p className={s.state}>{t(`receipt.${receipt.state}`)}</p>
-                  {receipt.items.map((line, i) => {
-                    const labels = receiptLabels(line, products.get(line.productId), data);
-                    return (
-                      <div key={i + ':' + line.productId} className={s.summary}>
-                        <div className={s.spread}>
-                          <strong>
-                            {i18n.number(line.quantity)}&nbsp;×&nbsp;
-                            <span lang={labels.name.lang}>{labels.name.text}</span>
-                          </strong>
-                          <b>{price(line.quantity * line.unitMinor, receipt.currency)}</b>
-                        </div>
-                        {labels.options.length > 0 && (
-                          <ul className={s.chosen} aria-label={t('bag.options')}>
-                            {labels.options.map((option) => (
-                              <li key={option.key}>
-                                {optionLine(
-                                  option.group,
-                                  option.choice,
-                                  option.deltaMinor,
-                                  receipt.currency,
-                                )}
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                        {line.note && <div className={s.lineNote}>{line.note}</div>}
-                      </div>
-                    );
-                  })}
-                  {receipt.note && <p className={s.lineNote}>{receipt.note}</p>}
-                  <div className={s.spread}>
-                    <strong>{t('receipt.total')}</strong>
-                    <b>{price(receipt.totalMinor, receipt.currency)}</b>
-                  </div>
-                  {demo && <p className={s.disclaimer}>{t('receipt.demo')}</p>}
-                </section>
-              )}
-            </div>
-            <div className={s.footer}>
-              {panel === 'product' && item ? (
-                <>
-                  {item.available && missing.length > 0 && (
-                    <p
-                      className={s.missing}
-                      id="missing-options"
-                      role="status"
-                      data-testid="missing-options"
-                    >
-                      {t(showMissing ? 'product.chooseBeforeAdding' : 'product.choose', {
-                        groups: i18n.list(missing.map((group) => group.name)),
-                      })}
-                    </p>
-                  )}
-                  <div className={s.actions}>
-                    {stepper(qty, setQty, t('product.quantity'))}
-                    <button
-                      className={s.primary}
-                      data-testid="add-item"
-                      disabled={!item.available || frozen}
-                      // Stays focusable while options are missing, so pressing it says what is.
-                      aria-disabled={(item.available && missing.length > 0) || undefined}
-                      aria-describedby={
-                        item.available && missing.length ? 'missing-options' : undefined
-                      }
-                      onClick={saveItem}
-                    >
-                      {editing !== undefined ? t('product.update') : t('product.add')}
-                      <b>{price(unitMinor * qty)}</b>
-                    </button>
-                  </div>
-                </>
-              ) : panel === 'cart' && lines.length > 0 ? (
-                <>
-                  {demo && <p className={s.demoNotice}>{t('bag.demo')}</p>}
-                  {problem && (
-                    <p className={s.warning} role="alert" data-testid="order-problem">
-                      {t(`problem.${problem}`)}
-                    </p>
-                  )}
-                  {unverified ? (
-                    <button
-                      type="button"
-                      className={s.primary}
-                      data-testid="keep-draft"
-                      disabled={busy}
-                      onClick={keepAsDraft}
-                    >
-                      {t('bag.keepDraft')}
-                    </button>
-                  ) : problem === 'recheck' ? (
-                    <button className={s.primary} onClick={() => location.reload()}>
-                      {t('bag.refreshMenu')}
-                    </button>
-                  ) : changed && !soldOut && !reselect && !pending ? (
-                    <button
-                      className={s.primary}
-                      data-testid="accept-prices"
-                      onClick={acceptPrices}
-                    >
-                      {t('bag.acceptPrices')}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className={s.primary}
-                      data-testid="submit-order"
-                      disabled={
-                        busy || (!payment && !needsChoice) || (!pending && (soldOut || reselect))
-                      }
-                      onClick={needsChoice ? showPaymentOptions : submit}
-                    >
-                      {busy
-                        ? t('bag.submitting')
-                        : pending
-                          ? t('bag.retry')
-                          : needsChoice
-                            ? t('bag.choosePayment')
-                            : problem === 'released'
-                              ? t('bag.sendAsNew')
-                              : t('bag.placeOrder')}
-                      <b>{price(totalMinor)}</b>
-                    </button>
-                  )}
-                </>
-              ) : (
-                <button
-                  className={s.primary}
-                  data-testid={
-                    panel === 'receipt' && lines.length ? 'back-to-cart' : 'back-to-menu'
-                  }
-                  onClick={panel === 'receipt' && lines.length ? openCart : close}
-                >
-                  {panel === 'receipt' && lines.length ? t('bag.backToBag') : t('bag.backToMenu')}
-                  <ChevronRight size={17} />
-                </button>
-              )}
-            </div>
+            {ui.panel === 'product' && item && (
+              <ProductPanel
+                item={item}
+                data={data}
+                draft={ui}
+                picks={picks}
+                frozen={frozen}
+                i18n={i18n}
+                headingRef={heading}
+                onBack={openCart}
+                onClose={close}
+                onQtyChange={(qty) => dispatch({ type: 'SET_QTY', qty })}
+                onNoteChange={(note) => dispatch({ type: 'SET_NOTE', note })}
+                onPicksChange={(next) => dispatch({ type: 'SET_PICKS', picks: next })}
+                onSave={saveItem}
+              />
+            )}
+            {ui.panel === 'cart' && (
+              <CartPanel
+                data={data}
+                cart={cart}
+                states={states}
+                products={products}
+                busy={ui.busy}
+                problem={ui.problem}
+                i18n={i18n}
+                headingRef={heading}
+                onClose={close}
+                onOpenReceipt={() => dispatch({ type: 'OPEN_RECEIPT' })}
+                onEditLine={(p, i) => select(p, i)}
+                onChangeQuantity={changeQuantity}
+                onOrderNoteChange={(note) => persist({ ...cart, note })}
+                onPaymentChange={(method) => persist({ ...cart, method })}
+                onKeepAsDraft={keepAsDraft}
+                onReload={() => location.reload()}
+                onAcceptPrices={() => persist(uiState.acceptCartPrices(cart, states))}
+                onSubmit={() => void submit()}
+              />
+            )}
+            {ui.panel === 'receipt' && cart.receipt && (
+              <ReceiptPanel
+                receipt={cart.receipt}
+                data={data}
+                products={products}
+                hasLines={lines.length > 0}
+                busy={ui.busy}
+                i18n={i18n}
+                headingRef={heading}
+                onClose={close}
+                onBackToCart={openCart}
+              />
+            )}
           </div>
         )}
       </dialog>

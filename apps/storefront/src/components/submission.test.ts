@@ -21,7 +21,13 @@ import {
 } from './pending';
 import { MAX_RETRY_WAIT_MS, MENU_RETRIES, menuRetryDelay } from './menuRetry';
 import { forgetLegacyKeys, storageSlot } from './storageSlot';
-import { classifyFailure, lineIssues, releasePending, withoutPending } from './submission';
+import {
+  classifyFailure,
+  issuesByLine,
+  lineIssues,
+  releasePending,
+  withoutPending,
+} from './submission';
 
 const latte = {
   id: 'iced-latte',
@@ -135,6 +141,115 @@ describe('failure classification', () => {
     ]);
     expect(lineIssues('PRICE_CHANGED', { items: 'x' })).toBeUndefined();
     expect(lineIssues('PRICE_CHANGED', { items: [] })).toBeUndefined();
+  });
+
+  it('parses INVALID_SELECTION choiceIds strictly and merges per-group refusals', () => {
+    expect(
+      lineIssues('INVALID_SELECTION', {
+        items: [
+          {
+            index: 0,
+            productId: 'iced-latte',
+            groupId: 'sut-secimi',
+            reason: 'CHOICE_UNAVAILABLE',
+            choiceIds: ['badem', 'yulaf', 'badem'],
+          },
+        ],
+      }),
+    ).toEqual([
+      {
+        productId: 'iced-latte',
+        kind: 'selection',
+        index: 0,
+        groupIds: ['sut-secimi'],
+        choiceIdsByGroup: { 'sut-secimi': ['badem', 'yulaf'] },
+        reason: 'CHOICE_UNAVAILABLE',
+      },
+    ]);
+
+    // Absent, empty, malformed or group-less choiceIds are ignored (whole-group fallback).
+    for (const bad of [
+      undefined,
+      [],
+      'badem',
+      null,
+      {},
+      [123],
+      [''],
+      ['UPPER'],
+      ['-bad'],
+      ['yulaf', 'BAD!'],
+      ['a'.repeat(65)],
+    ]) {
+      const parsed = lineIssues('INVALID_SELECTION', {
+        items: [
+          {
+            index: 0,
+            productId: 'iced-latte',
+            groupId: 'sut-secimi',
+            reason: 'CHOICE_UNAVAILABLE',
+            ...(bad === undefined ? {} : { choiceIds: bad }),
+          },
+        ],
+      });
+      expect(parsed).toEqual([
+        {
+          productId: 'iced-latte',
+          kind: 'selection',
+          index: 0,
+          groupIds: ['sut-secimi'],
+          reason: 'CHOICE_UNAVAILABLE',
+        },
+      ]);
+    }
+    expect(
+      lineIssues('INVALID_SELECTION', {
+        items: [{ index: 0, productId: 'iced-latte', choiceIds: ['badem'] }],
+      }),
+    ).toEqual([{ productId: 'iced-latte', kind: 'selection', index: 0 }]);
+
+    // Merging multiple issues on the same line combines choiceIds per group, while a whole-group
+    // refusal on the same group overrides choice-level entries for that group only.
+    const lines = [makeItem(latte, 1, '')];
+    const combined = lineIssues('INVALID_SELECTION', {
+      items: [
+        {
+          index: 0,
+          productId: 'iced-latte',
+          groupId: 'ekstralar',
+          reason: 'CHOICE_UNAVAILABLE',
+          choiceIds: ['sogan'],
+        },
+        {
+          index: 0,
+          productId: 'iced-latte',
+          groupId: 'ekstralar',
+          reason: 'UNKNOWN_CHOICE',
+          choiceIds: ['peynir', 'sogan'],
+        },
+        {
+          index: 0,
+          productId: 'iced-latte',
+          groupId: 'sut-secimi',
+          reason: 'CHOICE_UNAVAILABLE',
+          choiceIds: ['badem'],
+        },
+        {
+          index: 0,
+          productId: 'iced-latte',
+          groupId: 'sut-secimi',
+          reason: 'MAX_EXCEEDED',
+        },
+      ],
+    })!;
+    expect(issuesByLine(lines, combined)[0]).toEqual({
+      productId: 'iced-latte',
+      kind: 'selection',
+      index: 0,
+      groupIds: ['ekstralar', 'sut-secimi'],
+      choiceIdsByGroup: { ekstralar: ['sogan', 'peynir'] },
+      reason: 'CHOICE_UNAVAILABLE',
+    });
   });
 });
 

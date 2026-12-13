@@ -223,6 +223,34 @@ describe('selection rules', () => {
     ).toEqual(oatDouble);
   });
 
+  it('drops only refused choiceIds while keeping other picks and ignoring ids not in the group', () => {
+    const picked = [{ groupId: 'cikarilacak-malzeme', choiceIds: ['sogan', 'tursu'] }];
+    // choiceIds present: removes only the refused choice and keeps the rest.
+    expect(picksFrom([leaveOut], picked, [], { 'cikarilacak-malzeme': ['sogan'] })).toEqual({
+      'cikarilacak-malzeme': ['tursu'],
+    });
+    // choiceIds absent: whole-group reset clears every pick in the group.
+    expect(picksFrom([leaveOut], picked, ['cikarilacak-malzeme'])).toEqual({});
+    // Ids not in the group are ignored without dropping valid picks.
+    expect(picksFrom([leaveOut], picked, [], { 'cikarilacak-malzeme': ['peynir'] })).toEqual({
+      'cikarilacak-malzeme': ['sogan', 'tursu'],
+    });
+    expect(
+      picksFrom([leaveOut], picked, [], { 'cikarilacak-malzeme': ['sogan', 'peynir'] }),
+    ).toEqual({ 'cikarilacak-malzeme': ['tursu'] });
+    // Refused choices cannot be picked back in and are dropped by prunePicks.
+    expect(togglePick({}, leaveOut, 'sogan', true, ['sogan'])).toEqual({});
+    expect(
+      prunePicks(
+        [leaveOut],
+        { 'cikarilacak-malzeme': ['sogan', 'tursu'] },
+        {
+          'cikarilacak-malzeme': ['sogan'],
+        },
+      ),
+    ).toEqual({ 'cikarilacak-malzeme': ['tursu'] });
+  });
+
   it('labels a line with today’s names in menu order', () => {
     expect(chosenLabels(latte, oatDouble)).toEqual([
       {
@@ -566,6 +594,19 @@ describe('server issues on option lines', () => {
     ).toEqual({ kind: 'selection', groupIds: ['sut-secimi', 'ek-shot'] });
     expect(lineState(withOat, latte, { productId: 'latte', kind: 'unavailable' })).toEqual({
       kind: 'unavailable',
+    });
+    // choiceIds from INVALID_SELECTION are preserved on lineState so only those choices reset.
+    expect(
+      lineState(withOat, latte, {
+        productId: 'latte',
+        kind: 'selection',
+        groupIds: ['sut-secimi'],
+        choiceIdsByGroup: { 'sut-secimi': ['yulaf'] },
+      }),
+    ).toEqual({
+      kind: 'selection',
+      groupIds: ['sut-secimi'],
+      choiceIdsByGroup: { 'sut-secimi': ['yulaf'] },
     });
   });
 });

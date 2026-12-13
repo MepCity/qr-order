@@ -92,20 +92,23 @@ export const selectionProblem = (
 
 /**
  * Opens the panel on a line's selections, keeping only what can still be chosen: unknown or
- * unavailable choices, choices beyond a lowered maximum and the groups the server or the menu
- * refused (`reset`) start empty, so the guest chooses them again.
+ * unavailable choices, choices beyond a lowered maximum, choices the server refused
+ * (`refusedChoices`) and groups refused as a whole (`reset`) drop out, so the guest chooses them
+ * again.
  */
 export function picksFrom(
   groups: readonly OptionGroup[],
   selections: readonly Selection[],
   reset: readonly string[] = [],
+  refusedChoices: Readonly<Record<string, readonly string[]>> = {},
 ): Picks {
   const picks: Record<string, string[]> = {};
   for (const group of groups) {
     if (reset.includes(group.id)) continue;
+    const refused = refusedChoices[group.id] ?? [];
     const chosen = selections.find((s) => s.groupId === group.id)?.choiceIds ?? [];
     const valid = group.choices
-      .filter((c) => c.available && chosen.includes(c.id))
+      .filter((c) => c.available && !refused.includes(c.id) && chosen.includes(c.id))
       .map((c) => c.id)
       .slice(0, group.max);
     if (valid.length) picks[group.id] = valid;
@@ -115,15 +118,21 @@ export function picksFrom(
 
 /**
  * The picks that still fit `groups` (a refreshed menu): unknown groups, unknown or unavailable
- * choices and choices beyond the maximum drop out. A group the guest emptied stays empty.
+ * choices, server-refused choices and choices beyond the maximum drop out. A group the guest
+ * emptied stays empty.
  */
-export function prunePicks(groups: readonly OptionGroup[], picks: Picks): Picks {
+export function prunePicks(
+  groups: readonly OptionGroup[],
+  picks: Picks,
+  refusedChoices: Readonly<Record<string, readonly string[]>> = {},
+): Picks {
   const pruned: Record<string, readonly string[]> = {};
   for (const group of groups) {
     const chosen = picks[group.id];
     if (!chosen) continue;
+    const refused = refusedChoices[group.id] ?? [];
     pruned[group.id] = group.choices
-      .filter((c) => c.available && chosen.includes(c.id))
+      .filter((c) => c.available && !refused.includes(c.id) && chosen.includes(c.id))
       .map((c) => c.id)
       .slice(0, group.max);
   }
@@ -145,6 +154,7 @@ export function togglePick(
   group: OptionGroup,
   choiceId: string | null,
   checked: boolean,
+  refused: readonly string[] = [],
 ): Picks {
   const current = picks[group.id] ?? [];
   let next: readonly string[];
@@ -153,7 +163,7 @@ export function togglePick(
     next = [];
   } else {
     const choice = group.choices.find((c) => c.id === choiceId);
-    if (checked && !choice?.available) return picks;
+    if (checked && (!choice?.available || refused.includes(choiceId))) return picks;
     if (group.max === 1) next = checked ? [choiceId] : group.min > 0 ? current : [];
     else if (!checked) next = current.filter((id) => id !== choiceId);
     else if (current.includes(choiceId) || current.length >= group.max) return picks;

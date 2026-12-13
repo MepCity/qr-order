@@ -13,6 +13,8 @@ interface Props {
   disabled: boolean;
   /** Groups whose earlier choice the menu or the server no longer accepts. */
   refused: readonly string[];
+  /** Specific choices refused by the server per group, kept unselectable. */
+  refusedChoices?: Readonly<Record<string, readonly string[]>>;
   /** The guest tried to add with a required group still empty: those groups say so. */
   showMissing: boolean;
 }
@@ -29,6 +31,7 @@ export default function OptionPicker({
   i18n,
   disabled,
   refused,
+  refusedChoices = {},
   showMissing,
 }: Props) {
   const id = useId();
@@ -48,13 +51,12 @@ export default function OptionPicker({
           : required
             ? t('options.requiredRange', { min: group.min, max: group.max })
             : t('options.optionalUpTo', { max: group.max });
-        const error =
-          // Until the guest touches the group again (picksFrom leaves it out).
-          refused.includes(group.id) && picks[group.id] === undefined
-            ? t('options.refused')
-            : showMissing && missing.has(group.id)
-              ? t('options.missing')
-              : undefined;
+        const groupRefusedChoices = refusedChoices[group.id] ?? [];
+        const error = refused.includes(group.id)
+          ? t('options.refused')
+          : showMissing && missing.has(group.id)
+            ? t('options.missing')
+            : undefined;
         const countId = id + '-count-' + g;
         const errorId = id + '-error-' + g;
         const described = [single ? '' : countId, error ? errorId : ''].filter(Boolean).join(' ');
@@ -105,12 +107,13 @@ export default function OptionPicker({
             )}
             {group.choices.map((choice) => {
               const checked = chosen.includes(choice.id);
+              const unavailable = !choice.available || groupRefusedChoices.includes(choice.id);
               return (
                 <label
                   key={choice.id}
                   className={s.choice}
                   data-testid={'choice-' + group.id + '-' + choice.id}
-                  data-unavailable={choice.available ? undefined : ''}
+                  data-unavailable={unavailable ? '' : undefined}
                 >
                   <input
                     type={single ? 'radio' : 'checkbox'}
@@ -119,14 +122,22 @@ export default function OptionPicker({
                     checked={checked}
                     required={single && required}
                     aria-invalid={!single && error ? true : undefined}
-                    disabled={!choice.available || (full && !checked)}
+                    disabled={unavailable || (full && !checked)}
                     onChange={(e) =>
-                      onChange(togglePick(picks, group, choice.id, e.currentTarget.checked))
+                      onChange(
+                        togglePick(
+                          picks,
+                          group,
+                          choice.id,
+                          e.currentTarget.checked,
+                          groupRefusedChoices,
+                        ),
+                      )
                     }
                   />
                   <span className={s.choiceName}>
                     <span lang={i18n.locale}>{choice.name}</span>
-                    {!choice.available && (
+                    {unavailable && (
                       <small>
                         {' · '}
                         {t('options.notAvailable')}

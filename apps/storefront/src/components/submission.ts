@@ -1,5 +1,5 @@
 import { ApiError, type Cart, type CartItem } from './cart';
-import { selectionKey } from './options';
+import { OPTION_ID, selectionKey } from './options';
 
 export type Problem =
   | 'offline'
@@ -27,6 +27,8 @@ export type LineIssue = {
   currentUnitMinor?: number;
   /** For `selection`: the groups the server refused on this line, when named. */
   groupIds?: string[];
+  /** For `selection`: specific refused choices per group, when the server named them. */
+  choiceIdsByGroup?: Record<string, string[]>;
   reason?: string;
 };
 
@@ -42,6 +44,16 @@ export type Failure = {
 /** Problems that need the guest to decide, with staff, whether to send the bag again. */
 export const UNVERIFIED: ReadonlySet<Problem> = new Set(['unknown', 'lost']);
 
+function parseChoiceIds(value: unknown): string[] | undefined {
+  if (!Array.isArray(value) || value.length === 0) return undefined;
+  const ids: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== 'string' || !OPTION_ID.test(entry)) return undefined;
+    if (!ids.includes(entry)) ids.push(entry);
+  }
+  return ids;
+}
+
 /**
  * Reads optional `details.items` from PRICE_CHANGED, ITEM_UNAVAILABLE and INVALID_SELECTION
  * responses.
@@ -52,7 +64,7 @@ export function lineIssues(code: string, details: unknown): LineIssue[] | undefi
   const issues: LineIssue[] = [];
   for (const entry of items) {
     if (!entry || typeof entry !== 'object') continue;
-    const { productId, reason, currentUnitMinor, index, groupId } = entry as Record<
+    const { productId, reason, currentUnitMinor, index, groupId, choiceIds } = entry as Record<
       string,
       unknown
     >;
@@ -60,11 +72,16 @@ export function lineIssues(code: string, details: unknown): LineIssue[] | undefi
     const at =
       Number.isSafeInteger(index) && (index as number) >= 0 ? { index: index as number } : {};
     if (code === 'INVALID_SELECTION') {
+      const validGroup = typeof groupId === 'string' && groupId ? groupId : undefined;
+      const parsedChoices = validGroup ? parseChoiceIds(choiceIds) : undefined;
       issues.push({
         productId,
         kind: 'selection',
         ...at,
-        ...(typeof groupId === 'string' && groupId ? { groupIds: [groupId] } : {}),
+        ...(validGroup ? { groupIds: [validGroup] } : {}),
+        ...(validGroup && parsedChoices
+          ? { choiceIdsByGroup: { [validGroup]: parsedChoices } }
+          : {}),
         ...(typeof reason === 'string' ? { reason } : {}),
       });
       continue;
@@ -102,9 +119,30 @@ export function issuesByLine(
     const current = result[i];
     if (!current || precedence[issue.kind] > precedence[current.kind]) result[i] = issue;
     else if (current.kind === 'selection' && issue.kind === 'selection') {
-      // Every refused group of the line is kept, so one round fixes them all.
+      // Every refused group of the line is kept, so one round fixes them all. A whole-group
+      // refusal overrides choice-level entries for the same group.
       const groupIds = [...new Set([...(current.groupIds ?? []), ...(issue.groupIds ?? [])])];
-      result[i] = { ...current, ...(groupIds.length ? { groupIds } : {}) };
+      const choiceIdsByGroup: Record<string, string[]> = {};
+      for (const groupId of groupIds) {
+        const currentWhole =
+          !!current.groupIds?.includes(groupId) && !current.choiceIdsByGroup?.[groupId];
+        const issueWhole =
+          !!issue.groupIds?.includes(groupId) && !issue.choiceIdsByGroup?.[groupId];
+        if (currentWhole || issueWhole) continue;
+        const merged = [
+          ...new Set([
+            ...(current.choiceIdsByGroup?.[groupId] ?? []),
+            ...(issue.choiceIdsByGroup?.[groupId] ?? []),
+          ]),
+        ];
+        if (merged.length) choiceIdsByGroup[groupId] = merged;
+      }
+      const { choiceIdsByGroup: _previousChoices, ...rest } = current;
+      result[i] = {
+        ...rest,
+        ...(groupIds.length ? { groupIds } : {}),
+        ...(Object.keys(choiceIdsByGroup).length ? { choiceIdsByGroup } : {}),
+      };
     }
   };
   for (const issue of issues) {
