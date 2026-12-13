@@ -1,4 +1,5 @@
 export default {
+  transpilePackages: ['@qr/guest-theme'],
   poweredByHeader: false,
   devIndicators: false,
   async rewrites() {

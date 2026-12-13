@@ -1,3 +1,6 @@
+@import '@fontsource-variable/manrope/index.css';
+@import '@fontsource-variable/fraunces/index.css';
+
 :root {
   --paper: #fbfaf7;
   --ink: #302219;

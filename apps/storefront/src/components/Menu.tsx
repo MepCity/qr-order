@@ -1,6 +1,7 @@
 'use client';
+import { formatPrice, pointLabel } from './formatting';
 
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   ArrowUp,
   ChevronLeft,
@@ -18,9 +19,10 @@ import {
   X,
 } from 'lucide-react';
 import type { Lang, MenuData, Product } from '../types';
-import { imageFor } from '../visuals';
+import { indexMenu, normalize } from './menuIndex';
+import type { GuestTheme } from '@qr/guest-theme';
 import CategoryIndex from './CategoryIndex';
-import styles from './Menu.module.css';
+import styles from '@qr/guest-theme/Menu.module.css';
 
 interface MenuProps {
   data: MenuData;
@@ -34,15 +36,9 @@ interface MenuProps {
   onCart: () => void;
 }
 
-const picks = ['iced-latte', 'frambuazli-cheesecake', 'cappuccino', 'cevizli-brownie'];
-
-function normalize(value: string) {
-  return value.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replaceAll('ı', 'i').trim();
-}
-
-function Wordmark() {
+function Wordmark({ logo }: { logo: NonNullable<GuestTheme['wordmark']> }) {
   return (
-    <span className={styles.brand} aria-label="Luwi House Coffee" role="img">
+    <span className={styles.brand} aria-label={logo.accessibleName} role="img">
       <svg
         viewBox="0 0 56 56"
         aria-hidden="true"
@@ -58,8 +54,8 @@ function Wordmark() {
         <path d="M7 18l7 3M10 13l5 5m-1-9 3 6m31 3-8 3m5-8-6 5m2-9-4 6" strokeWidth="1.2" />
       </svg>
       <span aria-hidden="true">
-        <b>luwi</b>
-        <small>HOUSE COFFEE</small>
+        <b>{logo.name}</b>
+        <small>{logo.subtitle}</small>
       </span>
     </span>
   );
@@ -86,7 +82,9 @@ export default function Menu({
   onCart,
 }: MenuProps) {
   const tr = lang === 'tr';
-  const isLuwi = data.brand === 'luwi';
+  const { theme, categories, select } = useMemo(() => indexMenu(data), [data]);
+  const link = theme.link;
+  const orderedMenu = useMemo(() => ({ ...data, categories }), [data, categories]);
   const [query, setQuery] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const rail = useRef<HTMLDivElement>(null);
@@ -94,42 +92,13 @@ export default function Menu({
   const search = useRef<HTMLInputElement>(null);
   const top = useRef<HTMLElement>(null);
   const nameOf = (entry: { name: string; nameEn: string }) => (tr ? entry.name : entry.nameEn);
-  const money = new Intl.NumberFormat(tr ? 'tr-TR' : 'en-GB', {
-    maximumFractionDigits: 2,
-  });
-  const price = (amount: number) => money.format(amount / 100) + '\u00a0₺';
-  const point = tr
-    ? data.point
-    : data.point
-        .replace('Salon', 'Indoor')
-        .replace('Bahçe', 'Garden')
-        .replace('Masa', 'Table')
-        .replace('Oda', 'Room');
+  const price = (minor: number) => formatPrice(minor, lang);
+  const point = pointLabel(data.point, lang);
   const term = normalize(query);
-  const featured =
-    !isLuwi || categoryId || term
-      ? []
-      : picks
-          .map((id) => data.items.find((item) => item.id === id))
-          .filter((item): item is Product => !!item?.available && !!imageFor(item.id));
-  const priority = ['sicak-kahveler', 'soguk-kahveler', 'tatlilar', 'kampanyalar', 'kahvalti'];
-  const rank = (id: string) => (priority.includes(id) ? priority.indexOf(id) : priority.length);
-  const categories = isLuwi
-    ? [...data.categories].sort((a, b) => rank(a.id) - rank(b.id))
-    : data.categories;
-  const sections = categories
-    .filter((category) => !categoryId || category.id === categoryId)
-    .map((category) => {
-      const categoryMatch = normalize(category.name + ' ' + category.nameEn).includes(term);
-      const items = data.items.filter(
-        (product) =>
-          product.categoryId === category.id &&
-          !featured.includes(product) &&
-          (categoryMatch || normalize(product.name + ' ' + product.nameEn).includes(term)),
-      );
-      return { category, items };
-    })
-    .filter((section) => section.items.length);
+  const { featured, sections } = useMemo(
+    () => select(categoryId, term),
+    [categoryId, term, select],
+  );
   const shift = (direction: number) => {
     const row = rail.current;
     if (row) row.scrollBy({ left: direction * row.clientWidth * 0.75 });
@@ -160,7 +129,7 @@ export default function Menu({
   }
   function productButton(product: Product, large = false) {
     const quantity = quantities.get(product.id);
-    const src = isLuwi ? imageFor(product.id) : undefined;
+    const src = theme.photoFor(product.id);
     return (
       <article key={product.id} className={large ? styles.pick : styles.item}>
         <button
@@ -208,7 +177,7 @@ export default function Menu({
   return (
     <div className={styles.menu} lang={lang}>
       <header className={styles.header} ref={top}>
-        {isLuwi ? <Wordmark /> : <strong>{data.venue}</strong>}
+        {theme.wordmark ? <Wordmark logo={theme.wordmark} /> : <strong>{data.venue}</strong>}
         <div className={styles.location}>
           <MapPin size={17} aria-hidden="true" />
           <span>{point}</span>
@@ -239,24 +208,24 @@ export default function Menu({
         </div>
       </header>
       <div className={styles.hero} ref={hero}>
-        {isLuwi && <img alt="" src="/house.webp" fetchPriority="high" />}
+        {theme.cover && <img alt="" src={theme.cover} fetchPriority="high" />}
         <div className={styles.copy}>
           <div className={styles.eyebrow}>{data.venue}</div>
-          <h1>{isLuwi ? (tr ? 'Kahve molası' : 'Coffee break') : tr ? 'Menü' : 'Menu'}</h1>
-          {isLuwi && categories.some((c) => c.id === 'sicak-kahveler') && (
+          <h1>{theme.title[lang]}</h1>
+          {link && categories.some((c) => c.id === link.categoryId) && (
             <button
               className={styles.explore}
               type="button"
-              onClick={() => chooseCategory('sicak-kahveler')}
+              onClick={() => chooseCategory(link.categoryId)}
             >
-              {tr ? 'Sıcak kahveleri keşfet' : 'Explore hot coffees'} <ArrowRight size={17} />
+              {link.label[lang]} <ArrowRight size={17} />
             </button>
           )}
         </div>
       </div>
       <div className={styles.toolbar}>
         <CategoryIndex
-          data={{ ...data, categories }}
+          data={orderedMenu}
           lang={lang}
           active={categoryId}
           onChoose={chooseCategory}
@@ -268,7 +237,7 @@ export default function Menu({
             data-testid="search"
             type="search"
             aria-label={tr ? 'Menüde ara' : 'Search menu'}
-            placeholder={tr ? 'Ne aramıştınız?' : 'Search the menu'}
+            placeholder={tr ? 'Menüde ara' : 'Search menu'}
             value={query}
             onChange={(event) => {
               setQuery(event.target.value);
@@ -337,7 +306,7 @@ export default function Menu({
           <section>
             <h2 className={styles.heading}>
               <Star />
-              {tr ? 'Luwi Seçkisi' : 'Luwi Picks'}
+              {theme.selection[lang]}
             </h2>
             <div className={styles.picks}>{featured.map((item) => productButton(item, true))}</div>
           </section>

@@ -5,17 +5,18 @@ button.trigger[aria-haspopup='dialog'] {
   justify-content: center;
   flex-shrink: 0;
   min-width: 46px;
-  height: 46px;
+  min-height: 46px;
   border-radius: 14px;
   padding-inline: 16px;
   background: var(--ink);
   color: var(--paper);
-  font: 700 14px var(--sans);
+  font: 700 0.875rem var(--sans);
 }
 :global(body):has(.dialog[open]) {
   overflow: hidden;
 }
 .dialog {
+  container-type: inline-size;
   --pad: clamp(14px, 4vw, 24px);
   width: min(100%, 610px);
   max-width: 100%;
@@ -47,7 +48,9 @@ button.trigger[aria-haspopup='dialog'] {
 }
 .header h2 {
   margin: 0;
-  font: 530 30px/1.15 var(--serif);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font: 530 1.875rem/1.15 var(--serif);
   letter-spacing: -0.04em;
 }
 .dialog .close {
@@ -62,8 +65,10 @@ button.trigger[aria-haspopup='dialog'] {
 .grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: max-content;
   gap: 10px;
   overscroll-behavior: contain;
+  min-height: 0;
   overflow-y: auto;
   padding: 16px var(--pad) calc(var(--pad) + env(safe-area-inset-bottom));
 }
@@ -76,7 +81,7 @@ button.trigger[aria-haspopup='dialog'] {
   border-radius: 14px;
   padding: 13px 14px;
   min-height: 68px;
-  font: 700 14px/1.25 var(--sans);
+  font: 700 0.875rem/1.25 var(--sans);
   letter-spacing: -0.015em;
   scroll-margin-block: 8px;
 }
@@ -87,12 +92,13 @@ button.trigger[aria-haspopup='dialog'] {
   flex-shrink: 0;
 }
 .entry .text {
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 .text small {
   display: block;
   margin-top: 4px;
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 550;
   color: #55635d;
 }
@@ -135,7 +141,7 @@ button.trigger[aria-haspopup='dialog'] {
   }
   .dialog .entry {
     gap: 8px;
-    font-size: 13px;
+    font-size: 0.8125rem;
     padding: 11px 10px;
   }
   .entry svg {
@@ -145,13 +151,13 @@ button.trigger[aria-haspopup='dialog'] {
     width: 14px;
   }
   .header h2 {
-    font-size: 26px;
+    font-size: 1.625rem;
   }
   .header {
     padding-block: 10px;
   }
 }
-@media (max-width: 410px) {
+@media (max-width: 480px) {
   .dialog .entry {
     position: relative;
     align-items: flex-start;
@@ -168,6 +174,18 @@ button.trigger[aria-haspopup='dialog'] {
     align-items: center;
   }
   .entry:first-child .check {
+    position: static;
+  }
+}
+@container (max-width: 18rem) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dialog .entry {
+    flex-direction: row;
+    align-items: center;
+  }
+  .entry .check {
     position: static;
   }
 }

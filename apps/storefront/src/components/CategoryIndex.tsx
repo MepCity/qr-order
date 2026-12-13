@@ -29,7 +29,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type { Lang, MenuData } from '../types';
-import s from './CategoryIndex.module.css';
+import s from '@qr/guest-theme/CategoryIndex.module.css';
 
 interface Props {
   data: MenuData;

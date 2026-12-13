@@ -1,0 +1,62 @@
+import { describe, expect, it } from 'vitest';
+import { indexMenu, normalize } from './menuIndex';
+import type { MenuData } from '../types';
+const menu: MenuData = {
+  mode: 'DEMO',
+  brand: 'luwi',
+  venue: 'Luwi',
+  point: 'Salon',
+  currency: 'TRY',
+  policy: { channel: 'CAFE', methods: ['PAY_LATER'], version: 1 },
+  categories: [
+    { id: 'tatlilar', name: 'Tatlılar', nameEn: 'Desserts' },
+    { id: 'soguk-kahveler', name: 'Soğuk Kahveler', nameEn: 'Iced Coffees' },
+  ],
+  items: [
+    {
+      id: 'iced-latte',
+      categoryId: 'soguk-kahveler',
+      name: 'Buzlu Latte',
+      nameEn: 'Iced Latte',
+      priceMinor: 18000,
+      available: true,
+    },
+    {
+      id: 'cevizli-brownie',
+      categoryId: 'tatlilar',
+      name: 'Cevizli Brownie',
+      nameEn: 'Walnut Brownie',
+      priceMinor: 35000,
+      available: false,
+    },
+  ],
+};
+describe('guest menu index', () => {
+  it('displays each product once and keeps unavailable items out of the selection', () => {
+    const { featured, sections } = indexMenu(menu).select('', '');
+    expect(featured).toEqual([menu.items[0]]);
+    expect(sections.flatMap((s) => s.items)).toEqual([menu.items[1]]);
+  });
+  it('finds featured products in the category and in both languages', () => {
+    const { select } = indexMenu(menu);
+    for (const q of ['SOGUK', ' SOĞUK ', 'ıced', 'BuZLu', 'İCED'])
+      expect(select('', normalize(q)).sections.flatMap((s) => s.items)).toEqual([menu.items[0]]);
+    expect(select('soguk-kahveler', '').sections[0].items).toEqual([menu.items[0]]);
+    expect(select('tatlilar', 'latte').sections).toEqual([]);
+  });
+  it('keeps identical product IDs isolated when switching brands', () => {
+    const first = indexMenu(menu);
+    const other = indexMenu({
+      ...menu,
+      brand: 'unknown',
+      items: [{ ...menu.items[0], priceMinor: 9000 }],
+    });
+    expect(other.theme.photoFor('iced-latte')).toBeUndefined();
+    expect(other.theme.cover).toBeUndefined();
+    expect(other.theme.wordmark).toBeUndefined();
+    expect(other.select('', '').sections[0].items[0].priceMinor).toBe(9000);
+    expect(first.select('', '').featured[0].priceMinor).toBe(18000);
+    expect(other.categories).toEqual(menu.categories);
+    expect(first.categories[0].id).toBe('soguk-kahveler');
+  });
+});

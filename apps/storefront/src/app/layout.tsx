@@ -1,7 +1,4 @@
-import '@fontsource-variable/manrope';
-import '@fontsource-variable/fraunces';
-import '@fontsource-variable/fraunces/wght-italic.css';
-import './global.css';
+import '@qr/guest-theme/base.css';
 import type { ReactNode } from 'react';
 
 export const metadata = { title: 'Menü · QR', robots: { index: false, follow: false } };

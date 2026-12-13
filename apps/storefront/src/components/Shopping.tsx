@@ -1,6 +1,7 @@
 'use client';
+import { formatPrice, pointLabel } from './formatting';
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useMemo, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -21,7 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import type { MenuData, Product, Lang, Method } from '../types';
-import { imageFor } from '../visuals';
+import { guestTheme } from '@qr/guest-theme';
 import {
   ApiError,
   addProduct,
@@ -38,7 +39,7 @@ import {
   totals,
   type Cart,
 } from './cart';
-import s from './Shopping.module.css';
+import s from '@qr/guest-theme/Shopping.module.css';
 
 interface Props {
   data: MenuData;
@@ -71,13 +72,10 @@ export default function Shopping(props: Props) {
 
 function ShoppingAtPoint({ data, code, lang, children }: Props) {
   const t = (tr: string, en: string) => (lang === 'tr' ? tr : en);
-  const money = new Intl.NumberFormat(t('tr-TR', 'en-GB'), {
-    maximumFractionDigits: 2,
-  });
-  const price = (minor: number) => money.format(minor / 100) + '\u00a0₺';
+  const price = (minor: number) => formatPrice(minor, lang);
   const name = (product: Product) =>
     lang === 'en' ? product.nameEn || product.name : product.name;
-  const products = new Map(data.items.map((p) => [p.id, p]));
+  const products = useMemo(() => new Map(data.items.map((p) => [p.id, p])), [data.items]);
   const [cart, setCart] = useState<Cart>(emptyCart);
   const [panel, setPanel] = useState<Panel>(null);
   const [item, setItem] = useState<Product>();
@@ -108,16 +106,9 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
   const changed = lines.some(
     (line) => products.get(line.productId)?.priceMinor !== line.expectedUnitMinor,
   );
-  const photoFor = (id: string) => (data.brand === 'luwi' ? imageFor(id) : undefined);
+  const { photoFor } = guestTheme(data.brand);
   const photo = item && photoFor(item.id);
-  const point =
-    lang === 'tr'
-      ? data.point
-      : data.point
-          .replace('Masa', 'Table')
-          .replace('Salon', 'Indoor')
-          .replace('Bahçe', 'Garden')
-          .replace('Oda', 'Room');
+  const point = pointLabel(data.point, lang);
   const issues: Record<Problem, string> = {
     offline: t('Bağlantınızı kontrol edip tekrar deneyin.', 'Check your connection and try again.'),
     retry: t(
@@ -401,7 +392,7 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
           </span>
           <span className={s.addedName}>
             <strong>
-              {added.quantity} × {name(addedProduct)}
+              {added.quantity}&nbsp;×&nbsp;{name(addedProduct)}
             </strong>
             <small>{t('Sepete eklendi', 'Added to bag')}</small>
           </span>
@@ -426,6 +417,11 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
         {panel && (
           <div className={s.sheet} lang={lang}>
             <div className={s.top}>
+              {panel === 'cart' && (
+                <h2 id="shopping-title" tabIndex={-1} ref={heading}>
+                  {title}
+                </h2>
+              )}
               {panel === 'product' && editing !== undefined ? (
                 <button className={s.back} onClick={openCart}>
                   <ArrowLeft size={17} />
@@ -454,9 +450,11 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
               {panel === 'receipt' && (
                 <CircleCheck className={s.check} size={42} strokeWidth={1.5} />
               )}
-              <h2 id="shopping-title" tabIndex={-1} ref={heading}>
-                {title}
-              </h2>
+              {panel !== 'cart' && (
+                <h2 id="shopping-title" tabIndex={-1} ref={heading}>
+                  {title}
+                </h2>
+              )}
               {panel === 'product' && item && (
                 <>
                   <div className={s.meta}>{price(item.priceMinor)}</div>
@@ -568,18 +566,12 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
                         </p>
                       )}
                     </fieldset>
-                    <p className={s.disclaimer}>
-                      {t(
-                        'Demo siparişi. Gerçek ödeme alınmaz ve mutfağa sipariş gönderilmez.',
-                        'Demo order. No payment will be taken and nothing will be sent to the kitchen.',
-                      )}
-                    </p>
                   </>
                 ))}
               {panel === 'receipt' && receipt && (
                 <section data-testid="receipt" className={s.receipt}>
                   <div className={s.meta}>
-                    #{receipt.id.slice(0, 8).toUpperCase()} ·{' '}
+                    <span>#{receipt.id.slice(0, 8).toUpperCase()}</span>{' '}
                     {methods[receipt.policy.method]?.[lang]}
                   </div>
                   <p className={s.state}>
@@ -593,7 +585,7 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
                     <div key={i} className={s.summary}>
                       <div className={s.spread}>
                         <strong>
-                          {line.quantity} ×{' '}
+                          {line.quantity}&nbsp;×&nbsp;
                           {lang === 'en'
                             ? products.get(line.productId)?.nameEn || line.name
                             : line.name}
@@ -635,6 +627,12 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
                 </div>
               ) : panel === 'cart' && lines.length > 0 ? (
                 <>
+                  <p className={s.demoNotice}>
+                    {t(
+                      'Demo siparişi. Ödeme alınmaz ve sipariş mutfağa gönderilmez.',
+                      'Demo only. No payment will be taken or order sent to the kitchen.',
+                    )}
+                  </p>
                   {problem && (
                     <p className={s.warning} role="alert">
                       {issues[problem]}
