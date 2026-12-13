@@ -4,6 +4,7 @@ import { Client } from 'pg';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { roundLockKey } from '../../src/orders.js';
 import {
+  ageVisit,
   client,
   config,
   fixture,
@@ -16,7 +17,8 @@ import {
 } from './support.js';
 
 const api = useApi();
-const { guest, submit, cartFor } = client(api);
+const { guest, submit, cartFor, request } = client(api);
+const AUTO = { visit: { mode: 'AUTO' as const, idleMinutes: 30 } };
 const cafe = tokenOf('salon-12');
 const tenant = tenantOf('salon-12');
 const item = { productId: 'iced-latte', expectedUnitMinor: 18000, quantity: 1 };
@@ -25,11 +27,38 @@ beforeAll(async () => {
   cart = await cartFor(cafe);
 });
 
-async function guestId(token: string): Promise<string> {
-  const { rows } = await owned(api, tenant, 'SELECT id FROM guests WHERE token_hash = $1', [
+/** The visit a guest session belongs to: request keys and their locks are scoped to it. */
+async function visitOf(token: string, tenantId = tenant): Promise<string> {
+  const { rows } = await owned(api, tenantId, 'SELECT visit_id FROM guests WHERE token_hash = $1', [
     sha(token),
   ]);
-  return rows[0].id;
+  return rows[0].visit_id;
+}
+
+/** Holds the advisory lock of `key` in `visit` until `release` is called, as an attempt would. */
+async function holdKey(visit: string, key: string) {
+  const holder = new Client({ connectionString: ownerUrl });
+  await holder.connect();
+  await holder.query('BEGIN');
+  await holder.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+    roundLockKey(visit, key),
+  ]);
+  return async () => {
+    await holder.query('ROLLBACK');
+    await holder.end();
+  };
+}
+
+async function countFor(tenantId: string, key: string) {
+  const { rows } = await owned(
+    api,
+    tenantId,
+    `SELECT (SELECT count(*)::int FROM rounds WHERE request_key = $1) AS rounds,
+            (SELECT count(*)::int FROM outbox o JOIN rounds r ON r.id = o.round_id
+             WHERE r.request_key = $1) AS events`,
+    [key],
+  );
+  return rows[0];
 }
 
 describe('idempotency', () => {
@@ -94,6 +123,7 @@ describe('idempotency', () => {
         ],
         note: 'Birlikte ',
         policyVersion: cart.policyVersion,
+        currency: 'TRY',
         payment: 'PAY_LATER',
       },
       key,
@@ -103,19 +133,14 @@ describe('idempotency', () => {
     const { rows } = await owned(api, tenant, 'SELECT fingerprint FROM rounds WHERE id = $1', [
       first.data.id,
     ]);
-    expect(rows[0].fingerprint).toMatch(/^v3:[a-f0-9]{64}$/);
+    expect(rows[0].fingerprint).toMatch(/^v4:[a-f0-9]{64}$/);
   });
 
   it('answers IN_PROGRESS while another attempt holds the key, then succeeds', async () => {
     const a = await guest(cafe),
       key = randomUUID();
-    const holder = new Client({ connectionString: ownerUrl });
-    await holder.connect();
+    const release = await holdKey(await visitOf(a), key);
     try {
-      await holder.query('BEGIN');
-      await holder.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
-        roundLockKey(await guestId(a), key),
-      ]);
       const started = Date.now();
       const busy = await submit(cafe, a, cart, key);
       expect(busy.status).toBe(409);
@@ -124,9 +149,8 @@ describe('idempotency', () => {
       expect(Date.now() - started).toBeLessThan(config.database.lockTimeoutMs);
       // Another key from the same guest is not blocked.
       expect((await submit(cafe, a, cart)).status).toBe(201);
-      await holder.query('ROLLBACK');
     } finally {
-      await holder.end();
+      await release();
     }
     expect(
       (await owned(api, tenant, 'SELECT 1 FROM rounds WHERE request_key = $1', [key])).rowCount,
@@ -191,5 +215,108 @@ describe('idempotency', () => {
     await withTenant(api.admin, v.tenant, async () => {
       expect((await api.admin.query('SELECT 1 FROM outbox')).rowCount).toBe(1);
     });
+  });
+  it('replays one key across the sessions of one visit: one round, one event, one receipt', async () => {
+    // Two tabs holding a copy of one draft open two sessions of the same visit (docs/api.md).
+    const v = await fixture(api, { settings: AUTO });
+    const [a, b] = await Promise.all([guest(v.token), guest(v.token)]);
+    expect(await visitOf(b, v.tenant)).toBe(await visitOf(a, v.tenant));
+    const body = { ...(await cartFor(v.token)), note: 'Tek taslak' };
+    const key = randomUUID();
+    const first = await submit(v.token, a, body, key);
+    expect(first.status).toBe(201);
+    const replay = await submit(v.token, b, body, key);
+    expect(replay.status).toBe(201);
+    expect(replay.data).toEqual(first.data);
+    expect(await countFor(v.tenant, key)).toEqual({ rounds: 1, events: 1 });
+    // The key is the draft's: other content under it is refused, whoever sends it.
+    expect((await submit(v.token, b, { ...body, note: 'Başka' }, key)).data).toEqual({
+      statusCode: 409,
+      message: 'REQUEST_KEY_REUSED',
+    });
+    // Reading a round by id stays with the session that placed it.
+    expect((await request(v.token, 'orders/' + first.data.id, 'GET', b)).data).toEqual({
+      statusCode: 404,
+      message: 'ORDER_NOT_FOUND',
+    });
+    expect((await request(v.token, 'orders/' + first.data.id, 'GET', a)).data).toEqual(first.data);
+    // Same content under another key is another order: two guests, or the same coffee again.
+    const again = await submit(v.token, b, body);
+    expect(again.status).toBe(201);
+    expect(again.data.id).not.toBe(first.data.id);
+    const { rows } = await owned(api, v.tenant, 'SELECT guest_id FROM rounds ORDER BY created_at');
+    expect(rows).toHaveLength(2);
+  });
+
+  it('converges simultaneous first attempts from two sessions of one visit', async () => {
+    const v = await fixture(api, { settings: AUTO });
+    const [a, b] = await Promise.all([guest(v.token), guest(v.token)]);
+    const body = await cartFor(v.token);
+    const key = randomUUID();
+    const sessions = Array.from({ length: 12 }, (_, i) => (i % 2 ? a : b));
+    const responses = await Promise.all(sessions.map((s) => submit(v.token, s, body, key)));
+    for (const r of responses)
+      if (r.status !== 201) expect(r.data).toEqual({ statusCode: 409, message: 'IN_PROGRESS' });
+    const settled = [];
+    for (const [i, r] of responses.entries())
+      settled.push(r.status === 201 ? r : await submit(v.token, sessions[i]!, body, key));
+    expect(settled.map((r) => r.status)).toEqual(sessions.map(() => 201));
+    expect(new Set(settled.map((r) => r.data.id)).size).toBe(1);
+    expect(await countFor(v.tenant, key)).toEqual({ rounds: 1, events: 1 });
+  });
+
+  it('scopes a key to its visit and tenant: a later visit or another tenant starts afresh', async () => {
+    const v = await fixture(api, { settings: AUTO });
+    const w = await fixture(api, { settings: AUTO });
+    const a = await guest(v.token);
+    const key = randomUUID();
+    const body = await cartFor(v.token);
+    const first = await submit(v.token, a, body, key);
+    expect(first.status).toBe(201);
+    // The first visit ends; the session can still learn what it ordered.
+    await ageVisit(api, v.tenant, v.pointId, 31);
+    expect((await submit(v.token, a, body, key)).data).toEqual(first.data);
+    const later = await guest(v.token);
+    expect(await visitOf(later, v.tenant)).not.toBe(await visitOf(a, v.tenant));
+    const fresh = await submit(v.token, later, body, key);
+    expect(fresh.status).toBe(201);
+    expect(fresh.data.id).not.toBe(first.data.id);
+    const elsewhere = await submit(w.token, await guest(w.token), await cartFor(w.token), key);
+    expect(elsewhere.status).toBe(201);
+    expect(elsewhere.data.id).not.toBe(first.data.id);
+    expect(await countFor(v.tenant, key)).toEqual({ rounds: 2, events: 2 });
+    expect(await countFor(w.tenant, key)).toEqual({ rounds: 1, events: 1 });
+  });
+
+  it('normalises the key: both spellings share one lock, one round and one receipt', async () => {
+    const v = await fixture(api, { settings: AUTO });
+    const a = await guest(v.token);
+    const body = await cartFor(v.token);
+    const key = 'e5cc8981-ce85-4568-ad31-df7c1cfb69cb';
+    const upper = key.toUpperCase();
+    const busy = { statusCode: 409, message: 'IN_PROGRESS' };
+    // An attempt with the key is in flight: both spellings are told to come back.
+    const release = await holdKey(await visitOf(a, v.tenant), key);
+    try {
+      expect((await submit(v.token, a, body, key)).data).toEqual(busy);
+      expect((await submit(v.token, a, body, upper)).data).toEqual(busy);
+    } finally {
+      await release();
+    }
+    const placed = await submit(v.token, a, body, upper);
+    expect(placed.status).toBe(201);
+    expect((await submit(v.token, a, body, key)).data).toEqual(placed.data);
+    expect((await submit(v.token, a, body, upper)).data).toEqual(placed.data);
+    const { rows } = await owned(api, v.tenant, 'SELECT request_key::text AS key FROM rounds');
+    expect(rows).toEqual([{ key }]);
+    // Racing spellings converge as well: one round, never a duplicate-key failure.
+    const racing = randomUUID();
+    const results = await Promise.all(
+      Array.from({ length: 8 }, (_, i) =>
+        submit(v.token, a, body, i % 2 ? racing : racing.toUpperCase()),
+      ),
+    );
+    for (const r of results) expect([201, 409]).toContain(r.status);
+    expect(await countFor(v.tenant, racing)).toEqual({ rounds: 1, events: 1 });
   });
 });

@@ -205,11 +205,11 @@ test('Bekleyen sipariş yeni sekmede aynı anahtarla sürer ve ikinci sipariş o
   expect(seen).toHaveLength(2);
   expect(seen[1]).toEqual(seen[0]);
 
-  // The first tab still holds the same attempt. Replaying it returns the same order.
+  // The first tab still holds the same attempt. It finds it recorded by the other tab and shows
+  // that order without sending again (docs/kararlar.md 13).
   await page.getByTestId('submit-order').click();
   await expect(page.getByTestId('receipt')).toContainText(seen[0]!.id.slice(0, 8).toUpperCase());
-  expect(seen).toHaveLength(3);
-  expect(seen[2]).toEqual(seen[0]);
+  expect(seen).toHaveLength(2);
 
   // Once resolved, a third tab starts with an empty, editable bag.
   const later = await context.newPage();

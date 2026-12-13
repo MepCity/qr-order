@@ -1,4 +1,5 @@
 import { isIP } from 'node:net';
+import { ORDER_BODY_LIMIT_BYTES } from '@qr/domain';
 import { z } from 'zod';
 
 export interface DatabaseConfig {
@@ -49,7 +50,8 @@ export interface AppConfig {
   readonly mode: 'local';
   readonly host: '127.0.0.1';
   readonly port: number;
-  readonly bodyLimit: string;
+  /** Bytes; derived from the order schema limits (ORDER_BODY_LIMIT_BYTES in @qr/domain). */
+  readonly bodyLimit: number;
   readonly database: DatabaseConfig;
   readonly rateLimits: RateLimitConfig;
   readonly proxy: ProxyTrustConfig;
@@ -117,7 +119,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): A
     mode: 'local',
     host: '127.0.0.1',
     port,
-    bodyLimit: '64kb',
+    bodyLimit: ORDER_BODY_LIMIT_BYTES,
     database: Object.freeze({
       url,
       poolMax: 10,

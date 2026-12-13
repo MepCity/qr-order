@@ -529,7 +529,7 @@ describe('ordering with options', () => {
       'SELECT fingerprint FROM rounds WHERE id = $1',
       [first.data.id],
     );
-    expect(rows[0].fingerprint).toMatch(/^v3:/);
+    expect(rows[0].fingerprint).toMatch(/^v4:/);
   });
 
   it('keeps one product with different selections on separate lines', async () => {

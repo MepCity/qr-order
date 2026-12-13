@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { ORDER_BODY_LIMIT_BYTES, largestOrderBody } from '@qr/domain';
 import { describe, expect, it } from 'vitest';
 import { createApp } from '../../src/app.js';
 import { client, config, runtimeUrl, sha, tokenOf, useApi } from './support.js';
@@ -56,7 +57,7 @@ describe('HTTP boundary', () => {
       status: 400,
       data: { statusCode: 400, message: 'INVALID_JSON' },
     });
-    const huge = JSON.stringify({ ...cart, note: 'a'.repeat(70 * 1024) });
+    const huge = JSON.stringify({ ...cart, note: 'a'.repeat(ORDER_BODY_LIMIT_BYTES) });
     expect(await post(headers, huge)).toEqual({
       status: 413,
       data: { statusCode: 413, message: 'PAYLOAD_TOO_LARGE' },
@@ -64,6 +65,28 @@ describe('HTTP boundary', () => {
     expect(await post({ ...headers, 'Content-Type': 'text/plain' }, JSON.stringify(cart))).toEqual({
       status: 400,
       data: { statusCode: 400, message: 'INVALID_REQUEST' },
+    });
+  });
+
+  it('reads every body up to the limit derived from the schema, none beyond it', async () => {
+    const headers = {
+      'Content-Type': 'application/json',
+      'Idempotency-Key': randomUUID(),
+      Authorization: 'Bearer ' + (await guest(cafe)),
+    };
+    const largest = JSON.stringify(largestOrderBody());
+    const size = Buffer.byteLength(largest);
+    // The audit's 94,604-byte basket was refused with 413 under the former 64 KiB limit.
+    expect(size).toBeGreaterThan(64 * 1024);
+    // Read, parsed and valid: the order itself decides (its settings version is made up).
+    const stale = { status: 409, data: { statusCode: 409, message: 'POLICY_CHANGED' } };
+    expect(await post(headers, largest)).toEqual(stale);
+    const full = largest + ' '.repeat(ORDER_BODY_LIMIT_BYTES - size);
+    expect(Buffer.byteLength(full)).toBe(ORDER_BODY_LIMIT_BYTES);
+    expect(await post(headers, full)).toEqual(stale);
+    expect(await post(headers, full + ' ')).toEqual({
+      status: 413,
+      data: { statusCode: 413, message: 'PAYLOAD_TOO_LARGE' },
     });
   });
 

@@ -110,7 +110,7 @@ Misafir sayfasının ilk menüsünü vitrin sunucusu ister (sunucuda çizim, [su
 - Zorunlu bir grubun satıştaki seçeneği `min` sayısından azsa ürün `available=false` döner ("şu an sipariş edilemiyor"); grup ve kapalı seçenekleri yine listelenir, menü hata vermez. Ayrı bir neden alanı yoktur: istemci, `available=false` olan ürünün zorunlu bir grubunda yeterli satışta seçenek kalmadıysa nedeni bu sayabilir. `brand.theme` görsel kimliği belirler; tanınmayan temada genel görünüm kullanılır.
 - Sipariş kapalıyken menü yine okunur: `ordering` `{ "open": false, "reason": "…" }` olur ve `payment.methods` boş gelir. Nedenler: `ORDERING_DISABLED` (herhangi bir düzeyde kapatılmış), `NO_PAYMENT_METHOD`, `TIME_ZONE_INVALID` (şubenin kayıtlı saat dilimi tanınmıyor; sunucu hata kaydı yazar), `OUTSIDE_SERVICE_HOURS` (şube saat diliminde), `NO_MENU`, `SETTINGS_INVALID` (kayıtlı bir ayar belgesi doğrulanamıyor), `POINT_CLOSED` (`STAFF`/`STAY` noktasında açık ziyaret yok; `AUTO` nokta bu nedenle kapanmaz).
 - Arşivlenmiş menü, bölüm, ürün ve menü kalemleri listelenmez ve sipariş edilemez (`ITEM_UNAVAILABLE`).
-- `settings.version` siparişte `policyVersion` olarak geri gönderilir. Noktaya katkı veren herhangi bir ayar belgesi veya işletmenin ödeme yetenekleri değişince değişir.
+- `settings.version` siparişte `policyVersion`, `currency` ise siparişte `currency` olarak geri gönderilir. Noktaya katkı veren herhangi bir ayar belgesi veya işletmenin ödeme yetenekleri değişince değişir.
 
 ## Yerel deneme
 
@@ -124,7 +124,7 @@ token=$(curl -fsS -X POST "$url/sessions" | node -p 'JSON.parse(require("node:fs
 key=$(node -p 'crypto.randomUUID()')
 curl -fsS "$url/orders" -H 'Content-Type: application/json' \
   -H "Authorization: Bearer $token" -H "Idempotency-Key: $key" \
-  -d '{"payment":"PAY_LATER","policyVersion":"'$version'","note":"Birlikte gelsin","items":[{"productId":"iced-latte","expectedUnitMinor":23000,"quantity":1,"note":"Az buzlu","selections":[{"groupId":"sut-secimi","choiceIds":["yulaf"]}]}]}'
+  -d '{"payment":"PAY_LATER","policyVersion":"'$version'","currency":"TRY","note":"Birlikte gelsin","items":[{"productId":"iced-latte","expectedUnitMinor":23000,"quantity":1,"note":"Az buzlu","selections":[{"groupId":"sut-secimi","choiceIds":["yulaf"]}]}]}'
 ```
 
 ### Seçimler
@@ -143,8 +143,16 @@ Sipariş kalemi isteğe bağlı `selections` taşır; verilmezse boş sayılır.
 - Biçim ve boyut 400 `INVALID_REQUEST` ile denetlenir: kimlikler `^[a-z0-9][a-z0-9-]{0,63}$`, satır başına en çok 10 grup girdisi ve toplam 20 seçim (`OPTION_LIMITS`, `@qr/domain`). Boş `choiceIds` taşıyan girdi hiç yazılmamış sayılır (doğrulamada da parmak izinde de).
 - Seçimlerin ürüne uygunluğu 422 `INVALID_SELECTION` ile döner (bkz. Hatalar). Bir grup veya bir seçenek iki kez yazılırsa `DUPLICATE` olur.
 - Sunucu seçimleri noktaya bağlı menüye göre doğrular ve fiyatlar (fiyat, satış durumu ve seçenekler tek sorguda, aynı anlık görüntüden okunur); birim fiyat = menü fiyatı + menüye özel ezme uygulanmış farklar. Harcama limiti ve toplam sınırı bu birim fiyatla hesaplanır. Satırın tamamı ana ürünün vergi oranıyla kaydedilir.
-- Aynı ürün farklı seçimlerle ayrı satırdır. İstek parmak izi (`v3`) seçimleri sıradan bağımsız içerir: aynı anahtarla grupları veya seçenekleri başka sırayla gönderen tekrar aynı turu alır, farklı seçim `REQUEST_KEY_REUSED` alır. `v2` ile kaydedilmiş bir tur yeni sürümle tekrarlanamaz (henüz kurulu ortam yok).
+- Aynı ürün farklı seçimlerle ayrı satırdır. İstek parmak izi (`v4`) seçimleri sıradan bağımsız, onaylanan para birimini de içerir: aynı anahtarla grupları veya seçenekleri başka sırayla gönderen tekrar aynı turu alır, farklı seçim veya para birimi `REQUEST_KEY_REUSED` alır. Eski sürümle kaydedilmiş bir tur yeni sürümle tekrarlanamaz (henüz kurulu ortam yok).
 - Satır, şubenin varsayılan dilindeki grup ve seçenek adlarını, farkı ve set menü bileşeninin ürününü ve istasyonunu (`line_selections`) aynı işlemde saklar; sonradan ad, fiyat veya istasyon değişse de kayıtlı tur değişmez.
+
+### Para birimi
+
+`currency` zorunludur ve misafirin fiyatları gördüğü menünün `currency` değeridir (`TRY`, `EUR`, `USD`, `GBP`). Şubenin para birimi artık başkaysa sipariş kaydedilmez, 409 `CURRENCY_CHANGED` döner; aynı tutarlar başka para biriminde başka bir siparişin tutarıdır. Denetim kayıt anında veritabanında da yapılır (`rounds_confirmed_currency`). Şubede açık ziyaret varken şubenin para birimi değiştirilemez (veri-modeli.md). İstemci menüyü yeniler, sepeti korur ve misafirden yeniden onay ister. Kaydedilmiş bir tur aynı anahtarla tekrarlanınca para birimi sonradan değişmiş olsa da ilk fiş döner.
+
+### İstek anahtarı
+
+`Idempotency-Key` bir UUID’dir; büyük-küçük harf farkı yoktur, sunucu küçük harfe çevirir (iki yazım aynı kilidi ve aynı turu paylaşır). Anahtar **ziyarete** bağlıdır, oturuma değil (kararlar.md 13): aynı ziyaretin herhangi bir oturumu aynı anahtar ve aynı içerikle gelirse ilk fişi alır, başka içerikle gelirse `REQUEST_KEY_REUSED` alır. Böylece misafirin aynı taslağı iki sekmeden göndermesi tek tur olur. Farklı anahtar her zaman ayrı turdur; sunucu siparişleri içerikten birleştirmez. Sonraki ziyarette ve başka işletmede aynı anahtar yeni bir sipariştir. `GET /orders/{id}` yalnız turu açan oturuma yanıt verir; aynı ziyaretin başka oturumu fişi yalnız anahtarı ve aynı içeriği bilerek `POST` ile alabilir.
 
 Aynı sipariş için bağlantı kesilirse aynı anahtarı ve gövdeyi kullanın. Ziyaret bu arada kapanmış olsa da, oturum anahtarı süresi dolmadıkça aynı anahtar ve gövdeyle tekrar saklı fişi 201 ile döndürür; yeni sipariş ve `GET /orders/{id}` ise 401 `SESSION_INVALID` alır. Ayrı bir sipariş turu için yeni UUID oluşturun. Aynı anahtar ve değişen içerik 409 `REQUEST_KEY_REUSED` döndürür. İçerik karşılaştırması alan sırasından ve notlardaki boşluk ile satır sonu farkından etkilenmez. Aynı anahtarla gönderilen ilk istek henüz sürüyorsa sunucu beklemez, 409 `IN_PROGRESS` ve `Retry-After: 1` döner. Eski siparişin tutarı fiyat veya ayar değişse bile korunur.
 
@@ -197,11 +205,12 @@ Her hata aynı gövdeyle döner: `{ "statusCode": 409, "message": "PRICE_CHANGED
 | 404  | `UNKNOWN_POINT`, `ORDER_NOT_FOUND`, `NOT_FOUND` | Anahtar, oturuma ait sipariş veya yol bulunamadı.                                                    |
 | 409  | `PRICE_CHANGED`, `ITEM_UNAVAILABLE`             | `details.items` içindeki ürünleri gösterin, menüyü yenileyin ve tekrar onay isteyin.                 |
 | 409  | `POLICY_CHANGED`, `METHOD_UNAVAILABLE`          | Menüyü yenileyin, ödeme yöntemini yeniden seçtirin.                                                  |
+| 409  | `CURRENCY_CHANGED`                              | Şubenin para birimi değişti. Menüyü yenileyin, sepeti koruyup yeniden onay isteyin.                  |
 | 409  | `ORDERING_CLOSED`                               | Sipariş kapalı; neden `details.reason` içinde (menü yanıtıyla aynı kodlar).                          |
 | 409  | `POINT_CLOSED`                                  | `STAFF`/`STAY` noktasında açık ziyaret yok. Personele başvurun.                                      |
-| 409  | `REQUEST_KEY_REUSED`                            | Anahtar başka içerikle kullanılmış. Yeni sipariş için yeni anahtar üretin.                           |
+| 409  | `REQUEST_KEY_REUSED`                            | Anahtar bu ziyarette başka içerikle kullanılmış (ör. taslak başka sekmede gönderildi). Yeni anahtar. |
 | 409  | `IN_PROGRESS`                                   | Aynı anahtarla ilk istek sürüyor. `Retry-After` sonrası aynı anahtar ve gövdeyle yeniden deneyin.    |
-| 413  | `PAYLOAD_TOO_LARGE`                             | Gövde 64 KB sınırını aşıyor.                                                                         |
+| 413  | `PAYLOAD_TOO_LARGE`                             | Gövde `ORDER_BODY_LIMIT_BYTES` (211 KiB) sınırını aşıyor. Gövde okunmadı; bkz. aşağı.                |
 | 415  | `UNSUPPORTED_MEDIA_TYPE`                        | Gövde UTF-8 kodlu JSON olmalı.                                                                       |
 | 422  | `INVALID_SELECTION`                             | `details.items` içindeki satırların seçimlerini düzelttirin (menüyü yenileyin).                      |
 | 422  | `TOTAL_LIMIT`                                   | Tur toplamı üst sınırı aşıyor. Sepeti bölün.                                                         |
@@ -209,6 +218,8 @@ Her hata aynı gövdeyle döner: `{ "statusCode": 409, "message": "PRICE_CHANGED
 | 422  | `NOTES_DISABLED`                                | Bu noktada not kabul edilmiyor (`settings.ordering.notes=false`). Notları kaldırın.                  |
 | 429  | `RATE_LIMITED`                                  | Hız sınırı aşıldı. `Retry-After` saniye bekleyin; otomatik tekrar sınırlı tutulmalı.                 |
 | 500  | `INTERNAL`                                      | Durum belirsizse aynı istek anahtarıyla yeniden deneyin.                                             |
+
+Gövde sınırı şema sınırlarından türetilir (`@qr/domain`, `order-body.ts`): her sınırı dolduran en büyük geçerli gövdenin UTF-8 boyutunun %25 fazlası, KiB’e yuvarlanmış. Geçerli hiçbir sipariş 413 almaz; vitrin vekili (Next, varsayılan 10 MB) daha küçük sınır koymaz. 413 alan gövde okunmamıştır: ilk deneme için kesin rettir (istemci düzenlemeye döner, sepet korunur); daha önce yanıtı alınamamış bir denemenin tekrarı 413 alırsa ilk denemenin kaydedilip kaydedilmediği bilinmez, istemci bekleyen denemeyi korur. Vitrin göndermeden önce gövdenin gerçek UTF-8 boyutunu denetler.
 
 Ürün hatalarında `details.items` sorunları sepet sırasıyla listeler; `index` sorunun bulunduğu ilk sepet satırıdır (0’dan başlar):
 

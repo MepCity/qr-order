@@ -77,6 +77,8 @@ export const tr = {
   'bag.lineSoldOut': 'Tükendi. Sepetten kaldırın.',
   'bag.lineReselect': 'Seçenekler artık geçerli değil. Düzenleyip yeniden seçin.',
   'bag.lineNewPrice': 'Yeni birim fiyatı {price}',
+  'bag.lineNoteRefused': 'Bu konum artık not almıyor. Düzenleyip notu silin.',
+  'bag.orderNoteRefused': 'Bu konum artık not almıyor. Sipariş notunu silin.',
   'bag.demo': 'Demo siparişi. Ödeme alınmaz ve sipariş mutfağa gönderilmez.',
   'bag.keepDraft': 'Sepeti taslak olarak tut',
   'bag.refreshMenu': 'Menüyü yenile',
@@ -128,6 +130,14 @@ export const tr = {
   'problem.storage': 'Güvenli sipariş için tarayıcıda site verilerine izin verin.',
   'problem.recheck': 'Menü veya ödeme koşulları değişti. Menüyü yenileyip sepetinizi kontrol edin.',
   'problem.invalid': 'Sipariş bilgilerini ve tutarı kontrol edin.',
+  'problem.alreadySent':
+    'Bu sepet başka bir sekmede gönderildi ve sonra değişti. Siparişinizi orada veya personelle kontrol edin; bu hâliyle istiyorsanız yeni sipariş olarak gönderin.',
+  'problem.tooLarge':
+    'Sipariş çok büyük. Notları kısaltın veya bazı satırları çıkarıp tekrar gönderin.',
+  'problem.currency':
+    'Bu konumun para birimi değişti. Menü yenilendi; fiyatları kontrol edip siparişi yeniden onaylayın.',
+  'problem.notes':
+    'Bu konum artık not almıyor. İşaretli satırlardaki ve sipariş notundaki notları silip tekrar gönderin.',
   'problem.unknown':
     'Önceki siparişinizin ulaşıp ulaşmadığı doğrulanamadı. Yeniden göndermeden önce personele sorun.',
 

@@ -110,16 +110,21 @@ interface ReceiptLine {
   selections: ReceiptSelection[];
 }
 
-export async function receipt(
+/** A guest reads only its own rounds by id (GET /orders/{id}). */
+export const receipt = (db: PoolClient, g: Guest, id: string) =>
+  readReceipt(db, 'guest_id', g.id, id);
+
+async function readReceipt(
   db: PoolClient,
-  g: Guest,
+  scope: 'guest_id' | 'visit_id',
+  owner: string,
   id: string,
 ): Promise<ReceiptHead & { items: ReceiptLine[] }> {
   const head = await db.query<ReceiptHead>(
     `SELECT id, state, payment_method AS method, currency, total_minor::int AS "totalMinor",
             note, created_at AS "createdAt"
-     FROM rounds WHERE guest_id = $1 AND id = $2`,
-    [g.id, id],
+     FROM rounds WHERE ${scope} = $1 AND id = $2`,
+    [owner, id],
   );
   const [round] = head.rows;
   if (!round) throw notFound('ORDER_NOT_FOUND');
@@ -140,8 +145,11 @@ export async function receipt(
   return { ...round, items: lines.rows };
 }
 
-/** Advisory lock key serialising one guest's attempts with one Idempotency-Key. */
-export const roundLockKey = (guestId: string, key: string) => guestId + key;
+/**
+ * Advisory lock key serialising the attempts with one Idempotency-Key in one visit, whichever of
+ * its sessions sends them. `key` is already lower case (requestKey in requests.ts).
+ */
+export const roundLockKey = (visitId: string, key: string) => visitId + key;
 
 const hasNotes = (input: Basket) => input.note !== '' || input.items.some((i) => i.note !== '');
 
@@ -152,29 +160,42 @@ const isStaleMenu = (error: unknown) =>
   (error as { code?: unknown }).code === '23514' &&
   (error as { constraint?: unknown }).constraint === 'rounds_bound_menu';
 
+/** The database refused the currency the guest confirmed: the branch now uses another. */
+const isOtherCurrency = (error: unknown) =>
+  typeof error === 'object' &&
+  error !== null &&
+  (error as { code?: unknown }).code === '23514' &&
+  (error as { constraint?: unknown }).constraint === 'rounds_confirmed_currency';
+
 /**
  * Places a round, or replays the one already accepted under this Idempotency-Key. A replay needs
  * an authentic, unexpired session, but not a usable visit: a guest whose visit closed after the
  * round was accepted can still learn that it was (the receipt), never place a new one.
+ *
+ * The key is scoped to the visit, not to the session: copies of one draft in several tabs of a
+ * browser open separate sessions of the same visit and send the draft's one key, so the second
+ * gets the first one's receipt instead of a second round (docs/kararlar.md 13). Only the key's
+ * holder can do that, and only with identical content; the key is 122 random bits that never
+ * leave the browser storage of that draft.
  */
 export async function place(db: PoolClient, p: Point, g: Session, key: string, input: Basket) {
   // Never queue on a key: a concurrent attempt answers at once and the client retries later.
   // A retry must replay the original snapshot even if pricing or settings have since changed.
   const lock = await db.query<{ acquired: boolean }>(
     'SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS acquired',
-    [roundLockKey(g.id, key)],
+    [roundLockKey(g.visit_id, key)],
   );
   if (!lock.rows[0]?.acquired) throw new ApiError(409, 'IN_PROGRESS', undefined, 1);
   const hash = fingerprint(input);
   const prior = (
     await db.query<{ id: string; fingerprint: string }>(
-      'SELECT id, fingerprint FROM rounds WHERE guest_id = $1 AND request_key = $2',
-      [g.id, key],
+      'SELECT id, fingerprint FROM rounds WHERE visit_id = $1 AND request_key = $2',
+      [g.visit_id, key],
     )
   ).rows[0];
   if (prior) {
     if (hash !== prior.fingerprint) throw conflict('REQUEST_KEY_REUSED');
-    return receipt(db, g, prior.id);
+    return readReceipt(db, 'visit_id', g.visit_id, prior.id);
   }
   if (!g.usable) throw unauthorized('SESSION_INVALID');
 
@@ -197,6 +218,9 @@ export async function place(db: PoolClient, p: Point, g: Session, key: string, i
   });
   if (!status.open || !menuId)
     throw conflict('ORDERING_CLOSED', { reason: status.open ? 'NO_MENU' : status.reason });
+  // Same amounts in another currency are another order: the guest confirms again. The insert
+  // below repeats this check against the branch row itself (rounds_confirmed_currency).
+  if (input.currency !== p.branch.currency) throw conflict('CURRENCY_CHANGED');
   if (settings.version !== input.policyVersion) throw conflict('POLICY_CHANGED');
   if (!resolved.payment.methods.includes(input.payment)) throw conflict('METHOD_UNAVAILABLE');
   if (!resolved.ordering.notes && hasNotes(input)) throw unprocessable('NOTES_DISABLED');
@@ -281,13 +305,15 @@ export async function place(db: PoolClient, p: Point, g: Session, key: string, i
     throw unprocessable('SPEND_LIMIT');
 
   const id = randomUUID();
-  // Branch, area, point label and currency are filled in by the database from the point, and the
-  // ROUND_SUBMITTED event is written by it too (round_admission, round_submitted_event).
+  // Branch, area and point label are filled in by the database from the point, which also
+  // checks the confirmed currency against the branch and writes the ROUND_SUBMITTED event
+  // (round_admission, round_submitted_event).
   try {
     await db.query(
-      `INSERT INTO rounds (tenant_id, id, visit_id, guest_id, point_id, menu_id, request_key,
-         fingerprint, payment_method, settings_version, settings, state, total_minor, note)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+      `INSERT INTO rounds (tenant_id, id, visit_id, guest_id, point_id, menu_id, currency,
+         request_key, fingerprint, payment_method, settings_version, settings, state, total_minor,
+         note)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
       [
         p.tenantId,
         id,
@@ -295,6 +321,7 @@ export async function place(db: PoolClient, p: Point, g: Session, key: string, i
         g.id,
         p.id,
         menuId,
+        input.currency,
         key,
         hash,
         snapshot.method,
@@ -309,6 +336,7 @@ export async function place(db: PoolClient, p: Point, g: Session, key: string, i
     // The guest priced the basket against a menu that is no longer bound: like a settings
     // change, the client reloads the menu and confirms again.
     if (isStaleMenu(error)) throw conflict('POLICY_CHANGED');
+    if (isOtherCurrency(error)) throw conflict('CURRENCY_CHANGED');
     throw error;
   }
   await db.query(

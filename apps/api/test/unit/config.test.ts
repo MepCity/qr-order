@@ -1,3 +1,4 @@
+import { ORDER_BODY_LIMIT_BYTES } from '@qr/domain';
 import { describe, expect, it } from 'vitest';
 import { ConfigError, loadConfig } from '../../src/config.js';
 
@@ -10,7 +11,7 @@ describe('loadConfig', () => {
       mode: 'local',
       host: '127.0.0.1',
       port: 4000,
-      bodyLimit: '64kb',
+      bodyLimit: ORDER_BODY_LIMIT_BYTES,
     });
     expect(config.database).toMatchObject({ url, poolMax: 10, statementTimeoutMs: 5000 });
     expect(config.database.lockTimeoutMs).toBeGreaterThan(0);

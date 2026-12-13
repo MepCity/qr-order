@@ -5,8 +5,8 @@ import { validAttempt, type Attempt, type Cart } from './cart';
  * server may record it twice. Tab storage alone loses that key when the guest re-scans the QR
  * code in a new tab, so the unresolved attempt is also kept in localStorage, per service point.
  *
- * The guest token is stored with it, on purpose: request keys are unique per (tenant, guest),
- * so a replay under a fresh session would be treated as a brand-new order. The entry exists
+ * The guest token is stored with it, on purpose: request keys are unique per visit, and a fresh
+ * session may belong to a later visit, where the replay would be a brand-new order. The entry exists
  * only while an attempt is unresolved, is removed as soon as the server answers definitively,
  * and expires with the token (never later than the 4 hour session lifetime).
  */
@@ -61,8 +61,8 @@ export function readPending(point: string | null, now = Date.now()): StoredPendi
       (value as StoredPending).expiresAt > now &&
       (value as StoredPending).expiresAt <= now + PENDING_TTL_MS
     ) {
-      const { key, body, token, expiresAt } = value as StoredPending;
-      return { key, body, token, expiresAt };
+      const { key, body, deltas, token, expiresAt } = value as StoredPending;
+      return { key, body, ...(deltas ? { deltas } : {}), token, expiresAt };
     }
   } catch {}
   try {
@@ -101,6 +101,10 @@ export function adoptPending(cart: Cart, stored: StoredPending | undefined): Car
     method: stored.body.payment,
     token: stored.token,
     tokenExpiresAt: stored.expiresAt,
-    pending: { key: stored.key, body: stored.body },
+    pending: {
+      key: stored.key,
+      body: stored.body,
+      ...(stored.deltas ? { deltas: stored.deltas } : {}),
+    },
   };
 }

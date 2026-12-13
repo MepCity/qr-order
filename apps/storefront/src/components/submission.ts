@@ -16,7 +16,11 @@ export type Problem =
   | 'limit'
   | 'unknown'
   | 'lost'
-  | 'released';
+  | 'released'
+  | 'alreadySent'
+  | 'tooLarge'
+  | 'currency'
+  | 'notes';
 
 export type LineIssue = {
   productId: string;
@@ -189,7 +193,14 @@ export function classifyFailure(
     if (retrying) return keep('lost');
     return { problem: 'session', dropPending: true, dropToken: true };
   }
-  if (status === 409 && message === 'REQUEST_KEY_REUSED') return keep('unknown');
+  // A round with this draft's key and other content exists in this visit: another tab sent a
+  // copy of the draft. Definite for this attempt; the draft gets a new key (Shopping).
+  if (status === 409 && message === 'REQUEST_KEY_REUSED') return drop('alreadySent');
+  // The body was refused before it was read. A first try was recorded nowhere; after an earlier
+  // unanswered try it is unknown whether that one was, so the guest decides as after a 401.
+  if (status === 413) return retrying ? keep('unknown') : drop('tooLarge');
+  if (status === 409 && message === 'CURRENCY_CHANGED') return drop('currency');
+  if (status === 422 && message === 'NOTES_DISABLED') return drop('notes');
   if (status === 409 && message === 'IN_PROGRESS') return keep('retry');
   if (status === 409 && (message === 'POINT_CLOSED' || message === 'ORDERING_CLOSED'))
     return drop('closed');
@@ -209,6 +220,10 @@ export function classifyFailure(
   }
   return keep(sent || retrying ? 'retry' : 'offline');
 }
+
+/** Refusals that the menu at hand cannot explain: it is fetched again before the guest acts. */
+export const needsFreshMenu = (failure: Failure) =>
+  !!failure.issues || failure.problem === 'currency' || failure.problem === 'notes';
 
 /** Turns an unverifiable attempt back into an editable draft. Nothing is sent. */
 export function releasePending(cart: Cart, dropToken: boolean): Cart {

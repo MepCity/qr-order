@@ -62,6 +62,7 @@ for (const [code, payment, state, price] of cases) {
     expect(request.postDataJSON()).toEqual({
       payment,
       policyVersion: expect.stringMatching(/^[a-f0-9]{32}$/),
+      currency: 'TRY',
       note: orderNote,
       items: [
         {

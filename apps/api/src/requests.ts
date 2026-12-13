@@ -1,10 +1,12 @@
 import { z } from 'zod';
 import {
+  CURRENCIES,
   MIN_UNIT_PRICE_MINOR,
   OPTION_ID_PATTERN,
   OPTION_LIMITS,
   ORDER_LIMITS,
   PAYMENT_METHODS,
+  PRODUCT_ID_MAX_LENGTH,
   normalizeNote,
 } from '@qr/domain';
 import { badRequest } from './errors.js';
@@ -26,7 +28,11 @@ export const localeQuery = z
   .string()
   .regex(/^[A-Za-z]{2,3}(-[A-Za-z]{2})?$/)
   .optional();
-export const requestKey = z.uuid();
+/**
+ * Idempotency-Key and order ids: a UUID in any letter case, normalised to lower case here so
+ * that both spellings of one key take the same advisory lock (orders.ts) and find the same round.
+ */
+export const requestKey = z.uuid().transform((value) => value.toLowerCase());
 
 const optionId = z.string().regex(OPTION_ID_PATTERN);
 const { maxGroupsPerProduct, maxSelectionsPerLine } = OPTION_LIMITS;
@@ -50,7 +56,7 @@ const line = z.strictObject({
   productId: z
     .string()
     .min(1)
-    .max(100)
+    .max(PRODUCT_ID_MAX_LENGTH)
     .regex(/^[a-z0-9-]+$/),
   expectedUnitMinor: z.int().min(MIN_UNIT_PRICE_MINOR),
   quantity: z.int().min(ORDER_LIMITS.minQuantity).max(ORDER_LIMITS.maxQuantity),
@@ -64,6 +70,8 @@ export const basket = z.strictObject({
   payment: z.enum(PAYMENT_METHODS),
   /** The settings version the guest saw in the menu (`settings.version`). */
   policyVersion: z.string().regex(/^[a-f0-9]{32}$/),
+  /** The currency the guest saw the prices in (menu `currency`); the branch's must still match. */
+  currency: z.enum(CURRENCIES),
   note,
   items: z.array(line).min(ORDER_LIMITS.minLines).max(ORDER_LIMITS.maxLines),
 });

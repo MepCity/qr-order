@@ -24,6 +24,7 @@ import { forgetLegacyKeys, storageSlot } from './storageSlot';
 import {
   classifyFailure,
   issuesByLine,
+  needsFreshMenu,
   lineIssues,
   releasePending,
   withoutPending,
@@ -59,16 +60,43 @@ describe('failure classification', () => {
   const first = { retrying: false, sent: true };
   const retry = { retrying: true, sent: true };
 
-  it('never forgets a retried attempt after 401 or a reused key', () => {
+  it('never forgets a retried attempt after 401 or a 413', () => {
     expect(classifyFailure(new ApiError(401, 'SESSION_INVALID'), retry)).toEqual({
       problem: 'lost',
       dropPending: false,
       dropToken: false,
     });
-    expect(classifyFailure(new ApiError(409, 'REQUEST_KEY_REUSED'), retry)).toMatchObject({
+    // The body was refused unread: an earlier, unanswered try may still have been recorded.
+    expect(classifyFailure(new ApiError(413, 'PAYLOAD_TOO_LARGE'), retry)).toEqual({
       problem: 'unknown',
       dropPending: false,
+      dropToken: false,
     });
+  });
+
+  it('treats a reused key as sent from another tab, whether or not this tab tried before', () => {
+    // The key is scoped to the visit: a round with other content under it was placed by a copy
+    // of this draft, so this attempt was certainly not recorded (docs/api.md).
+    for (const attempt of [first, retry])
+      expect(classifyFailure(new ApiError(409, 'REQUEST_KEY_REUSED'), attempt)).toEqual({
+        problem: 'alreadySent',
+        dropPending: true,
+        dropToken: false,
+      });
+  });
+
+  it('refuses a first try that is too large, a changed currency and refused notes for good', () => {
+    for (const [error, problem] of [
+      [new ApiError(413, 'PAYLOAD_TOO_LARGE'), 'tooLarge'],
+      [new ApiError(413, 'HTTP_413'), 'tooLarge'],
+      [new ApiError(409, 'CURRENCY_CHANGED'), 'currency'],
+      [new ApiError(422, 'NOTES_DISABLED'), 'notes'],
+    ] as const) {
+      const failure = classifyFailure(error, first);
+      expect(failure).toEqual({ problem, dropPending: true, dropToken: false });
+      expect(needsFreshMenu(failure)).toBe(problem !== 'tooLarge');
+    }
+    expect(needsFreshMenu(classifyFailure(new ApiError(409, 'POINT_CLOSED'), first))).toBe(false);
   });
 
   it('drops session and attempt when a first try is rejected before anything was recorded', () => {
@@ -102,7 +130,6 @@ describe('failure classification', () => {
       dropPending: true,
     });
     expect(classifyFailure(new ApiError(422, 'SPEND_LIMIT'), first).problem).toBe('limit');
-    expect(classifyFailure(new ApiError(422, 'NOTES_DISABLED'), first).problem).toBe('invalid');
     expect(classifyFailure(new ApiError(422, 'TOTAL_LIMIT'), first)).toMatchObject({
       problem: 'limit',
       dropPending: true,
@@ -255,7 +282,7 @@ describe('failure classification', () => {
 
 describe('explicit recovery', () => {
   it('turns the unverified attempt into an editable draft without sending anything', () => {
-    const attempt = attemptFor(draft, 'PAY_LATER', '1'.repeat(32));
+    const attempt = attemptFor(draft, 'PAY_LATER', '1'.repeat(32), 'TRY');
     const stuck: Cart = { ...emptyBag(), token, pending: attempt };
     const released = releasePending(stuck, true);
     expect(released.pending).toBeUndefined();
@@ -274,7 +301,7 @@ function emptyBag(): Cart {
 
 describe('IN_PROGRESS replays', () => {
   it('retries the same key with bounded backoff, then gives up', async () => {
-    const attempt = attemptFor(draft, 'PAY_LATER', '1'.repeat(32));
+    const attempt = attemptFor(draft, 'PAY_LATER', '1'.repeat(32), 'TRY');
     const busy = () => Response.json({ statusCode: 409, message: 'IN_PROGRESS' }, { status: 409 });
     const receipt = {
       id: 'r1',
@@ -315,7 +342,7 @@ describe('IN_PROGRESS replays', () => {
   });
 
   it('keeps status and details from error bodies, also when the body is not JSON', async () => {
-    const attempt = attemptFor(draft, 'PAY_LATER', '1'.repeat(32));
+    const attempt = attemptFor(draft, 'PAY_LATER', '1'.repeat(32), 'TRY');
     const details = { items: [{ productId: 'iced-latte', reason: 'ITEM_UNAVAILABLE' }] };
     vi.stubGlobal(
       'fetch',
@@ -341,7 +368,7 @@ describe('IN_PROGRESS replays', () => {
 describe('pending attempt across tabs', () => {
   it('survives a new tab, scoped to the point, with the same key and token', () => {
     installStorage('localStorage');
-    const attempt = attemptFor(draft, 'PAY_LATER', '1'.repeat(32));
+    const attempt = attemptFor(draft, 'PAY_LATER', '1'.repeat(32), 'TRY');
     const expiresAt = pendingExpiry(now, now + 60_000);
     expect(savePending('salon-12', { ...attempt, token, expiresAt })).toBe(true);
     const stored = readPending('salon-12', now);
@@ -352,13 +379,13 @@ describe('pending attempt across tabs', () => {
     expect(freshTab.pending).toEqual(attempt);
     expect(freshTab.token).toBe(token);
     expect(freshTab.items).toEqual(attempt.body.items);
-    expect(attemptFor(freshTab, 'ONLINE', '9'.repeat(32))).toEqual(attempt);
+    expect(attemptFor(freshTab, 'ONLINE', '9'.repeat(32), 'TRY')).toEqual(attempt);
   });
 
   it("keeps the tab's own attempt and leaves another tab's newer attempt alone", () => {
     installStorage('localStorage');
-    const mine = attemptFor(draft, 'PAY_LATER', '1'.repeat(32));
-    const other = attemptFor(draft, 'PAY_LATER', '1'.repeat(32));
+    const mine = attemptFor(draft, 'PAY_LATER', '1'.repeat(32), 'TRY');
+    const other = attemptFor(draft, 'PAY_LATER', '1'.repeat(32), 'TRY');
     savePending('salon-12', { ...other, token, expiresAt: now + 1000 });
     const own: Cart = { ...draft, pending: mine };
     expect(adoptPending(own, readPending('salon-12', now))).toBe(own);
@@ -370,7 +397,7 @@ describe('pending attempt across tabs', () => {
 
   it('expires within the session lifetime and rejects malformed entries', () => {
     const memory = installStorage('localStorage');
-    const attempt = attemptFor(draft, 'PAY_LATER', '1'.repeat(32));
+    const attempt = attemptFor(draft, 'PAY_LATER', '1'.repeat(32), 'TRY');
     expect(pendingExpiry(now)).toBe(now + PENDING_TTL_MS);
     expect(pendingExpiry(now, now + 5)).toBe(now + 5);
     expect(pendingExpiry(now, now + PENDING_TTL_MS * 2)).toBe(now + PENDING_TTL_MS);
@@ -425,7 +452,7 @@ describe('pending attempt across tabs', () => {
   it('stores nothing without a storage slot (no Web Crypto)', () => {
     const local = installStorage('localStorage');
     const session = installStorage('sessionStorage');
-    const attempt = attemptFor(draft, 'PAY_LATER', '1'.repeat(32));
+    const attempt = attemptFor(draft, 'PAY_LATER', '1'.repeat(32), 'TRY');
     expect(savePending(null, { ...attempt, token, expiresAt: now + 1000 })).toBe(false);
     expect(saveCart(null, draft)).toBe(false);
     expect(readCart(null)).toEqual({ items: [], note: '' });

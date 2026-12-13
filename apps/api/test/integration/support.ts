@@ -118,6 +118,7 @@ export function client(api: Api) {
     return {
       payment,
       policyVersion: m.settings.version as string,
+      currency: m.currency as string,
       items: [{ productId, expectedUnitMinor: item?.priceMinor ?? 1, quantity: 1 }],
     };
   };

@@ -1,7 +1,17 @@
 import { randomUUID } from 'node:crypto';
+import { closeVisit, withTenant } from '@qr/database';
 import { ORDER_LIMITS } from '@qr/domain';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { client, fixture, owned, setSettings, tenantOf, tokenOf, useApi } from './support.js';
+import {
+  client,
+  fixture,
+  owned,
+  setSettings,
+  tenantOf,
+  tokenOf,
+  useApi,
+  type Fixture,
+} from './support.js';
 
 const api = useApi();
 const { request, guest, submit, cartFor } = client(api);
@@ -301,5 +311,73 @@ describe('stale baskets', () => {
     });
     expect(chosen.status).toBe(201);
     expect(chosen.data.totalMinor).toBe(44000);
+  });
+});
+
+describe('currency', () => {
+  const AUTO = { visit: { mode: 'AUTO' as const, idleMinutes: 30 } };
+  const setCurrency = (v: Fixture, currency: string) =>
+    owned(api, v.tenant, 'UPDATE branches SET currency = $2 WHERE id = $1', [v.branchId, currency]);
+  const rounds = async (v: Fixture) =>
+    (
+      await owned(
+        api,
+        v.tenant,
+        'SELECT currency, total_minor::int AS total FROM rounds ORDER BY created_at',
+      )
+    ).rows;
+
+  it('refuses a basket confirmed in a currency the branch no longer uses', async () => {
+    // The audit's case: 18,000 minor units confirmed as TRY must never be recorded as EUR.
+    const v = await fixture(api, { settings: AUTO });
+    const confirmed = await cartFor(v.token);
+    expect(confirmed.currency).toBe('TRY');
+    // No visit is open yet: the change is allowed, while the guest still holds a TRY basket.
+    await setCurrency(v, 'EUR');
+    const g = await guest(v.token);
+    const refused = await submit(v.token, g, confirmed);
+    expect(refused.data).toEqual({ statusCode: 409, message: 'CURRENCY_CHANGED' });
+    expect(await rounds(v)).toEqual([]);
+    // Confirmed again against the menu, which now says EUR, it goes through.
+    const again = await cartFor(v.token);
+    expect(again).toMatchObject({ currency: 'EUR', policyVersion: confirmed.policyVersion });
+    expect((await submit(v.token, g, again)).data).toMatchObject({
+      currency: 'EUR',
+      totalMinor: 18000,
+    });
+    expect(await rounds(v)).toEqual([{ currency: 'EUR', total: 18000 }]);
+  });
+
+  it('requires the confirmed currency in every order', async () => {
+    const v = await fixture(api, { settings: AUTO });
+    const { currency: _confirmed, ...unconfirmed } = await cartFor(v.token);
+    const g = await guest(v.token);
+    for (const body of [unconfirmed, { ...unconfirmed, currency: 'XXX' }])
+      expect((await submit(v.token, g, body)).data).toEqual({
+        statusCode: 400,
+        message: 'INVALID_REQUEST',
+      });
+    expect(await rounds(v)).toEqual([]);
+  });
+
+  it('keeps the branch currency while a visit is open and replays a recorded order unchanged', async () => {
+    const v = await fixture(api, { settings: AUTO });
+    const g = await guest(v.token);
+    const body = await cartFor(v.token);
+    const key = randomUUID();
+    const first = await submit(v.token, g, body, key);
+    expect(first.data).toMatchObject({ currency: 'TRY', totalMinor: 18000 });
+    await expect(setCurrency(v, 'EUR')).rejects.toMatchObject({
+      code: '23514',
+      constraint: 'branches_currency_open_visit',
+    });
+    const { rows } = await owned(api, v.tenant, 'SELECT id FROM visits WHERE closed_at IS NULL');
+    await withTenant(api.admin, v.tenant, () => closeVisit(api.admin, rows[0].id));
+    await setCurrency(v, 'EUR');
+    // The session outlives its visit: replaying the same key still returns the first receipt.
+    const replay = await submit(v.token, g, body, key);
+    expect(replay.status).toBe(201);
+    expect(replay.data).toEqual(first.data);
+    expect(await rounds(v)).toEqual([{ currency: 'TRY', total: 18000 }]);
   });
 });

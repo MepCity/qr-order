@@ -70,11 +70,13 @@ export default function CartPanel({
   onAcceptPrices,
   onSubmit,
 }: CartPanelProps) {
-  const { t, money: price } = i18n;
+  const { t } = i18n;
   const paymentGroup = useRef<HTMLFieldSetElement>(null);
   const { photoFor } = guestTheme(data.brand);
   const lines = cart.items;
   const pending = cart.pending;
+  // A waiting attempt is shown as it was sent: its own amounts, currency and option surcharges.
+  const price = (minor: number) => i18n.money(minor, pending?.body.currency);
   const receipt = cart.receipt;
   const frozen = !!pending || busy;
   const demo = data.mode === 'DEMO';
@@ -85,6 +87,8 @@ export default function CartPanel({
   const soldOut = states.some((state) => state.kind === 'unavailable');
   const reselect = states.some((state) => state.kind === 'selection');
   const changed = states.some((state) => state.kind === 'price');
+  const orderNoteRefused = !data.notes && !!cart.note;
+  const notesRefused = orderNoteRefused || states.some((state) => state.kind === 'note');
 
   function showPaymentOptions() {
     const group = paymentGroup.current;
@@ -137,7 +141,14 @@ export default function CartPanel({
               const label = p ? p.name : line.productId;
               const img = p && photoFor(p.id);
               const state = states[i] ?? { kind: 'ok' };
-              const chosen = chosenLabels(p, line.selections);
+              const chosen = chosenLabels(p, line.selections).map((option) =>
+                pending
+                  ? {
+                      ...option,
+                      deltaMinor: pending.deltas?.[option.groupId + ':' + option.choiceId] ?? 0,
+                    }
+                  : option,
+              );
               return (
                 <div
                   key={lineKey(line)}
@@ -169,6 +180,7 @@ export default function CartPanel({
                               group={{ text: option.group, lang: i18n.locale }}
                               choice={{ text: option.choice, lang: i18n.locale }}
                               deltaMinor={option.deltaMinor}
+                              {...(pending ? { currency: pending.body.currency } : {})}
                               i18n={i18n}
                             />
                           </li>
@@ -181,6 +193,10 @@ export default function CartPanel({
                         <span className={s.warning}>{t('bag.lineSoldOut')}</span>
                       ) : state.kind === 'selection' ? (
                         <span className={s.warning}>{t('bag.lineReselect')}</span>
+                      ) : state.kind === 'note' ? (
+                        <span className={s.warning} data-testid="line-note-refused">
+                          {t('bag.lineNoteRefused')}
+                        </span>
                       ) : state.kind === 'price' ? (
                         <span className={s.warning}>
                           {t('bag.lineNewPrice', { price: price(state.currentUnitMinor) })}
@@ -220,6 +236,11 @@ export default function CartPanel({
               i18n={i18n}
               onChange={onOrderNoteChange}
             />
+            {orderNoteRefused && !pending && (
+              <p className={s.warning} data-testid="order-note-refused">
+                {t('bag.orderNoteRefused')}
+              </p>
+            )}
             <fieldset ref={paymentGroup} className={s.payments} disabled={frozen}>
               <legend>{t('payment.legend')}</legend>
               {(pending ? [pending.body.payment] : data.policy.methods).map((m) => {
@@ -275,7 +296,11 @@ export default function CartPanel({
                 type="button"
                 className={s.primary}
                 data-testid="submit-order"
-                disabled={busy || (!payment && !needsChoice) || (!pending && (soldOut || reselect))}
+                disabled={
+                  busy ||
+                  (!payment && !needsChoice) ||
+                  (!pending && (soldOut || reselect || notesRefused))
+                }
                 onClick={needsChoice ? showPaymentOptions : onSubmit}
               >
                 {busy
@@ -284,7 +309,7 @@ export default function CartPanel({
                     ? t('bag.retry')
                     : needsChoice
                       ? t('bag.choosePayment')
-                      : problem === 'released'
+                      : problem === 'released' || problem === 'alreadySent'
                         ? t('bag.sendAsNew')
                         : t('bag.placeOrder')}
                 <b>{price(totalMinor)}</b>

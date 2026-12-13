@@ -73,6 +73,8 @@ export const en: Catalog = {
   'bag.lineSoldOut': 'Sold out. Remove this item.',
   'bag.lineReselect': 'These options are no longer available. Edit to choose again.',
   'bag.lineNewPrice': 'New unit price {price}',
+  'bag.lineNoteRefused': 'Notes are no longer taken here. Edit the item to remove its note.',
+  'bag.orderNoteRefused': 'Notes are no longer taken here. Remove the order note.',
   'bag.demo': 'Demo only. No payment will be taken or order sent to the kitchen.',
   'bag.keepDraft': 'Keep bag as draft',
   'bag.refreshMenu': 'Refresh menu',
@@ -124,6 +126,14 @@ export const en: Catalog = {
   'problem.storage': 'Allow site storage in your browser to place an order safely.',
   'problem.recheck': 'Menu or payment options changed. Refresh and review your bag.',
   'problem.invalid': 'Check the order details and amount.',
+  'problem.alreadySent':
+    'This bag was sent from another tab and changed afterwards. Check that order there or with staff; to order it as it is now, send it as a new order.',
+  'problem.tooLarge':
+    'This order is too large. Shorten the notes or remove some items, then send again.',
+  'problem.currency':
+    'The currency here has changed. The menu was refreshed; check the prices and confirm your order again.',
+  'problem.notes':
+    'Notes are no longer taken here. Remove the notes on the marked items and the order note, then send again.',
   'problem.unknown':
     'We could not confirm whether your previous order arrived. Check with staff before sending it again.',
 

@@ -12,11 +12,13 @@ import type { Basket } from './requests.js';
  * v2: policyVersion became the settings version string.
  * v3: each line adds its selections in canonical form (canonicalSelections), so their order
  * does not matter; an omitted list equals an empty one.
+ * v4: the currency the guest confirmed follows the policy version.
  */
 export function fingerprint(input: Basket): string {
   const canonical = [
     input.payment,
     input.policyVersion,
+    input.currency,
     normalizeNote(input.note),
     input.items.map((i) => [
       i.productId,
@@ -26,5 +28,5 @@ export function fingerprint(input: Basket): string {
       canonicalSelections(i.selections),
     ]),
   ];
-  return 'v3:' + sha256Hex(JSON.stringify(canonical));
+  return 'v4:' + sha256Hex(JSON.stringify(canonical));
 }

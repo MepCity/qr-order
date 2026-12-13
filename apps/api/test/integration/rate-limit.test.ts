@@ -1,3 +1,4 @@
+import { ORDER_BODY_LIMIT_BYTES } from '@qr/domain';
 import { describe, expect, it } from 'vitest';
 import { RATE_LIMIT_DEFAULTS } from '../../src/config.js';
 import { memoryLimiters, type RateLimiters } from '../../src/rate-limit/rate-limits.js';
@@ -211,9 +212,10 @@ describe('rate limits before the body', () => {
         })
       ).status;
     expect(await post('{"broken"')).toBe(400);
-    expect(await post('{"note":"' + 'x'.repeat(100_000) + '"}')).toBe(413);
+    const oversized = '{"note":"' + 'x'.repeat(ORDER_BODY_LIMIT_BYTES) + '"}';
+    expect(await post(oversized)).toBe(413);
     expect(await post('{"broken"')).toBe(429);
-    expect(await post('{"note":"' + 'x'.repeat(100_000) + '"}')).toBe(429);
+    expect(await post(oversized)).toBe(429);
     time.now += 60_000;
   });
 });

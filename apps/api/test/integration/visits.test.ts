@@ -118,6 +118,63 @@ describe('AUTO visits', () => {
   });
 });
 
+describe('visit mode changes', () => {
+  // docs/veri-modeli.md: an open visit runs under the mode it opened with until it closes; only
+  // the next visit follows the new setting.
+  const setMode = (v: Fixture, visit: { mode: 'AUTO'; idleMinutes: number } | { mode: 'STAFF' }) =>
+    setSettings(
+      api,
+      { tenantId: v.tenant, level: 'TENANT', scopeId: v.tenant },
+      { payment: { methods: ['PAY_LATER'] }, visit },
+    );
+
+  it('AUTO to STAFF: the open AUTO visit keeps admitting guests until it goes idle', async () => {
+    const v = await fixture(api, { settings: AUTO });
+    const a = await guest(v.token);
+    await setMode(v, { mode: 'STAFF' });
+    expect((await menu(v.token)).settings.visit).toMatchObject({ mode: 'STAFF' });
+    const b = await guest(v.token);
+    expect((await menu(v.token)).ordering).toEqual({ open: true });
+    for (const session of [a, b])
+      expect((await submit(v.token, session, await cartFor(v.token))).status).toBe(201);
+    expect(await visitsAt(v)).toEqual([
+      expect.objectContaining({ mode: 'AUTO', idle_minutes: 30, closed_at: null }),
+    ]);
+    await ageVisit(api, v.tenant, v.pointId, 31);
+    expect((await request(v.token, 'sessions', 'POST')).data).toEqual({
+      statusCode: 409,
+      message: 'POINT_CLOSED',
+    });
+    expect((await menu(v.token)).ordering).toEqual({ open: false, reason: 'POINT_CLOSED' });
+    // No new visit was opened; the idle one is left for the cleanup job to close.
+    expect(await visitsAt(v)).toEqual([expect.objectContaining({ mode: 'AUTO' })]);
+  });
+
+  it('STAFF to AUTO: the staff visit runs on without an idle end; the next one is AUTO', async () => {
+    const v = await fixture(api);
+    const a = await guest(v.token);
+    await setMode(v, { mode: 'AUTO', idleMinutes: 30 });
+    const b = await guest(v.token);
+    await ageVisit(api, v.tenant, v.pointId, 120);
+    expect((await submit(v.token, b, await cartFor(v.token))).status).toBe(201);
+    expect(await visitsAt(v)).toEqual([
+      expect.objectContaining({ mode: 'STAFF', idle_minutes: null, closed_at: null }),
+    ]);
+    await owned(
+      api,
+      v.tenant,
+      'UPDATE visits SET closed_at = greatest(now(), last_activity_at) WHERE point_id = $1',
+      [v.pointId],
+    );
+    expect((await submit(v.token, a, await cartFor(v.token))).status).toBe(401);
+    await guest(v.token);
+    expect((await visitsAt(v)).map((x) => [x.mode, x.idle_minutes])).toEqual([
+      ['STAFF', null],
+      ['AUTO', 30],
+    ]);
+  });
+});
+
 describe('STAFF and STAY visits', () => {
   it.each(['STAFF', 'STAY'] as const)('%s points never open a visit themselves', async (mode) => {
     const v = await fixture(api, { settings: { visit: { mode } } });

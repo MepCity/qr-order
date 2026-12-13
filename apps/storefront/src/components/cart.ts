@@ -1,3 +1,4 @@
+import { CURRENCIES, ORDER_BODY_LIMIT_BYTES, utf8Length } from '@qr/domain';
 import type { MenuData, Method, Product } from '../types';
 import {
   OPTION_ID,
@@ -24,6 +25,8 @@ export type Basket = {
   note: string;
   payment: Method;
   policyVersion: MenuData['policy']['version'];
+  /** The menu currency the guest saw the prices in; the API refuses another (CURRENCY_CHANGED). */
+  currency: MenuData['currency'];
 };
 
 export interface ReceiptSelection {
@@ -52,10 +55,21 @@ export interface Receipt {
   })[];
 }
 
-export type Attempt = { key: string; body: Basket };
+/**
+ * One submission of a draft. `deltas` is a client-only copy of the option surcharges shown when
+ * it was made ("groupId:choiceId" → minor units), so a waiting attempt keeps showing what it
+ * sends even after the menu changes; it is never sent.
+ */
+export type Attempt = { key: string; body: Basket; deltas?: Record<string, number> };
 export type Cart = {
   items: CartItem[];
   note: string;
+  /**
+   * The Idempotency-Key of this draft (docs/api.md): created when the draft first gets a line,
+   * copied with the tab storage into a tab opened from this one, and replaced only after the
+   * draft was recorded or the guest chose to send it as a new order.
+   */
+  draftKey?: string;
   method?: Method;
   token?: string;
   /** Epoch milliseconds reported by the API for `token`, when known. */
@@ -188,27 +202,75 @@ export function totals(items: CartItem[]) {
   );
 }
 
-export function attemptFor(
-  cart: Cart,
-  payment: Method,
-  policyVersion: Basket['policyVersion'],
-): Attempt {
-  if (cart.pending) return cart.pending;
+/** A random (version 4) UUID for an Idempotency-Key. */
+export function newRequestKey(): string {
   // getRandomValues is also available on local, non-TLS preview hosts.
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   // Indexes 6 and 8 always exist in 16 bytes; `?? 0` only satisfies noUncheckedIndexedAccess.
   bytes[6] = ((bytes[6] ?? 0) & 15) | 64;
   bytes[8] = ((bytes[8] ?? 0) & 63) | 128;
   const hex = Array.from(bytes, (n) => n.toString(16).padStart(2, '0')).join('');
-  const key = [
+  return [
     hex.slice(0, 8),
     hex.slice(8, 12),
     hex.slice(12, 16),
     hex.slice(16, 20),
     hex.slice(20),
   ].join('-');
-  return { key, body: { items: cart.items, note: cart.note, payment, policyVersion } };
 }
+
+/** A draft with lines has a key; an empty one without a waiting attempt has none. */
+export function withDraftKey(cart: Cart): Cart {
+  if (cart.items.length && !cart.draftKey) return { ...cart, draftKey: newRequestKey() };
+  if (!cart.items.length && !cart.pending && cart.draftKey) {
+    const { draftKey: _key, ...rest } = cart;
+    return rest;
+  }
+  return cart;
+}
+
+/** The same draft under a new key: the old one is spent (recorded, or given up by the guest). */
+export function withNewDraftKey(cart: Cart): Cart {
+  return { ...cart, draftKey: newRequestKey() };
+}
+
+/** The option surcharges `items` are shown with in the menu at hand (see Attempt.deltas). */
+export function deltaSnapshot(
+  items: readonly CartItem[],
+  products: ReadonlyMap<string, Product>,
+): Record<string, number> {
+  const deltas: Record<string, number> = {};
+  for (const line of items) {
+    const groups = products.get(line.productId)?.optionGroups ?? [];
+    for (const { groupId, choiceIds } of line.selections) {
+      const choices = groups.find((g) => g.id === groupId)?.choices ?? [];
+      for (const id of choiceIds) {
+        const delta = choices.find((c) => c.id === id)?.priceDeltaMinor;
+        if (delta !== undefined) deltas[groupId + ':' + id] = delta;
+      }
+    }
+  }
+  return deltas;
+}
+
+export function attemptFor(
+  cart: Cart,
+  payment: Method,
+  policyVersion: Basket['policyVersion'],
+  currency: Basket['currency'],
+  deltas?: Record<string, number>,
+): Attempt {
+  if (cart.pending) return cart.pending;
+  return {
+    key: cart.draftKey ?? newRequestKey(),
+    body: { items: cart.items, note: cart.note, payment, policyVersion, currency },
+    ...(deltas ? { deltas } : {}),
+  };
+}
+
+/** Whether the API would refuse `body` for its size (413); measured as the bytes sent. */
+export const bodyTooLarge = (body: Basket) =>
+  utf8Length(JSON.stringify(body)) > ORDER_BODY_LIMIT_BYTES;
 
 export const METHODS: readonly Method[] = ['ONLINE', 'PAY_LATER', 'ROOM_CHARGE', 'ON_DELIVERY'];
 
@@ -237,14 +299,26 @@ export function validItems(items: unknown): items is CartItem[] {
   return Array.isArray(items) && items.length <= 40 && items.every(isCartItem);
 }
 
-const REQUEST_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const REQUEST_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DELTA_KEY = /^[a-z0-9-]{1,64}:[a-z0-9-]{1,64}$/;
+
+function validDeltas(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const entries = Object.entries(value);
+  return (
+    entries.length <= 400 &&
+    entries.every(([key, delta]) => DELTA_KEY.test(key) && Number.isSafeInteger(delta))
+  );
+}
 
 export function validAttempt(value: unknown): value is Attempt {
   if (!value || typeof value !== 'object') return false;
-  const { key, body } = value as Partial<Attempt>;
+  const { key, body, deltas } = value as Partial<Attempt>;
   return (
     typeof key === 'string' &&
     REQUEST_KEY.test(key) &&
+    validDeltas(deltas) &&
     !!body &&
     typeof body === 'object' &&
     validItems(body.items) &&
@@ -253,7 +327,8 @@ export function validAttempt(value: unknown): value is Attempt {
     [...body.note].length <= 300 &&
     METHODS.includes(body.payment) &&
     typeof body.policyVersion === 'string' &&
-    /^[a-f0-9]{32}$/.test(body.policyVersion)
+    /^[a-f0-9]{32}$/.test(body.policyVersion) &&
+    (CURRENCIES as readonly unknown[]).includes(body.currency)
   );
 }
 
@@ -333,6 +408,8 @@ export function readCart(point: string | null): Cart {
       typeof c.note !== 'string' ||
       !validItems(c.items) ||
       (c.tokenExpiresAt !== undefined && !Number.isSafeInteger(c.tokenExpiresAt)) ||
+      (c.draftKey !== undefined &&
+        (typeof c.draftKey !== 'string' || !REQUEST_KEY.test(c.draftKey))) ||
       (c.pending && (!c.token || !validAttempt(c.pending))) ||
       (c.receipt !== undefined && !validReceipt(c.receipt))
     )

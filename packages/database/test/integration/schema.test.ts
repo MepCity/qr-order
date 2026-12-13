@@ -1015,6 +1015,107 @@ describe('menu bindings', () => {
   });
 });
 
+describe('branch currency', () => {
+  const changeTo = async (client: pg.Client, tenant: string, branch: string, currency: string) => {
+    try {
+      await withTenant(client, tenant, () =>
+        client.query('UPDATE branches SET currency = $2 WHERE id = $1', [branch, currency]),
+      );
+      return null;
+    } catch (error) {
+      const { code, constraint } = error as { code?: string; constraint?: string };
+      return { code, constraint };
+    }
+  };
+  const closeAll = (tenant: string) =>
+    withTenant(owner, tenant, () =>
+      owner.query(
+        'UPDATE visits SET closed_at = greatest(now(), last_activity_at) WHERE closed_at IS NULL',
+      ),
+    );
+
+  it('cannot change while a visit of the branch is open', async () => {
+    const d = await writeTenant(owner, definition('d'));
+    const branch = d.points['d-1']!.branchId;
+    const refused = { code: '23514', constraint: 'branches_currency_open_visit' };
+    expect(await changeTo(owner, d.tenantId, branch, 'EUR')).toEqual(refused);
+    // Writing the same currency again is no change.
+    expect(await changeTo(owner, d.tenantId, branch, 'TRY')).toBeNull();
+    // Other tenants' open visits (a, b) do not count.
+    await closeAll(d.tenantId);
+    expect(await changeTo(owner, d.tenantId, branch, 'EUR')).toBeNull();
+    await withTenant(owner, d.tenantId, () => openVisit(owner, d.tenantId, d.points['d-2']!.id));
+    expect(await changeTo(owner, d.tenantId, branch, 'GBP')).toEqual(refused);
+  });
+
+  it('serialises a visit being opened with a change of its branch currency', async () => {
+    const e = await writeTenant(owner, definition('e'));
+    const branch = e.points['e-1']!.branchId;
+    const point = e.points['e-1']!.id;
+    await closeAll(e.tenantId);
+    const [first, second] = [await connect(db.owner), await connect(db.owner)];
+    const begin = async (client: pg.Client) => {
+      await client.query('BEGIN');
+      await client.query("SELECT set_config('qr.tenant', $1, true)", [e.tenantId]);
+    };
+    /** Resolves once `pid` waits for a lock, without sleeping on the wall clock. */
+    const waiting = async (pid: number) => {
+      for (let i = 0; i < 100; i++) {
+        const { rows } = await owner.query(
+          "SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock'",
+          [pid],
+        );
+        if (rows.length) return true;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      return false;
+    };
+    const pid = async (client: pg.Client) =>
+      (await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
+    const blocked = await pid(second);
+    try {
+      // A change in flight first: the visit waits, then opens under the new currency.
+      await begin(first);
+      await first.query('UPDATE branches SET currency = $2 WHERE id = $1', [branch, 'EUR']);
+      await begin(second);
+      const opening = openVisit(second, e.tenantId, point);
+      expect(await waiting(blocked)).toBe(true);
+      await first.query('COMMIT');
+      const visit = await opening;
+      await second.query('COMMIT');
+      expect(visit).toEqual(expect.any(String));
+      // A visit being opened first: the change waits, then sees it and is refused.
+      await closeAll(e.tenantId);
+      await begin(first);
+      await openVisit(first, e.tenantId, point);
+      await begin(second);
+      const changing = second
+        .query('UPDATE branches SET currency = $2 WHERE id = $1', [branch, 'TRY'])
+        .then(
+          () => null,
+          (error: { code?: string; constraint?: string }) => ({
+            code: error.code,
+            constraint: error.constraint,
+          }),
+        );
+      expect(await waiting(blocked)).toBe(true);
+      await first.query('COMMIT');
+      expect(await changing).toEqual({
+        code: '23514',
+        constraint: 'branches_currency_open_visit',
+      });
+      await second.query('ROLLBACK');
+    } finally {
+      await first.end();
+      await second.end();
+    }
+    const { rows } = await withTenant(owner, e.tenantId, () =>
+      owner.query('SELECT currency FROM branches WHERE id = $1', [branch]),
+    );
+    expect(rows).toEqual([{ currency: 'EUR' }]);
+  });
+});
+
 describe('rounds at the database', () => {
   // Its own tenant: a second, unbound menu and a second branch with another currency.
   let c: WrittenTenant;
@@ -1204,14 +1305,44 @@ describe('rounds at the database', () => {
     }
   });
 
-  it('cannot choose branch, area, label or currency: no grant for them', async () => {
+  it('cannot choose branch, area or label: no grant for them', async () => {
     for (const forged of [
-      { currency: 'EUR' },
       { branch_id: c.points['c-x']!.branchId },
       { point_label: 'VIP' },
       { area_id: null },
     ])
       expect(await submit(forged)).toEqual({ code: '42501', constraint: undefined });
+  });
+
+  it('takes a confirmed currency only when it is the branch currency', async () => {
+    const confirmed = await submit({ currency: 'TRY' });
+    expect(confirmed).toEqual({ id: expect.any(String) });
+    expect((await stored(confirmed.id!)).round.currency).toBe('TRY');
+    for (const currency of ['EUR', 'USD'])
+      expect(await submit({ currency })).toEqual({
+        code: '23514',
+        constraint: 'rounds_confirmed_currency',
+      });
+  });
+
+  it('keeps a request key unique per visit, whichever of its sessions sends it', async () => {
+    const key = randomUUID();
+    expect(await submit({ request_key: key })).toEqual({ id: expect.any(String) });
+    const sibling = randomUUID();
+    await withTenant(owner, c.tenantId, () =>
+      owner.query(
+        'INSERT INTO guests (tenant_id, id, visit_id, token_hash) VALUES ($1, $2, $3, $4)',
+        [c.tenantId, sibling, visitId, randomUUID().replaceAll('-', '').padEnd(64, '1')],
+      ),
+    );
+    expect(await submit({ request_key: key, guest_id: sibling })).toEqual({
+      code: '23505',
+      constraint: 'rounds_request_key_per_visit',
+    });
+    expect(await submit({ guest_id: sibling })).toEqual({ id: expect.any(String) });
+    // The next visit at the point may use the key again.
+    ({ visitId, guestId } = await session(point().id));
+    expect(await submit({ request_key: key })).toEqual({ id: expect.any(String) });
   });
 
   it('refuses a closed visit, another point, a dead session or another visit', async () => {

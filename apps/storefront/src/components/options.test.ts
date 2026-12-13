@@ -418,7 +418,7 @@ describe('basket lines with options', () => {
     installStorage('localStorage');
     const now = Date.now();
     const cart = addProduct(empty, latte, 1, '', oatDouble);
-    const attempt = attemptFor(cart, 'PAY_LATER', '1'.repeat(32));
+    const attempt = attemptFor(cart, 'PAY_LATER', '1'.repeat(32), 'TRY');
     expect(attempt.body.items[0]?.selections).toEqual(oatDouble);
     const token = 'b'.repeat(64);
     expect(savePending('salon-12', { ...attempt, token, expiresAt: now + 1000 })).toBe(true);

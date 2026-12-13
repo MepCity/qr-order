@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import type { I18n } from '../i18n';
-import type { MenuData, Product } from '../types';
+import type { MenuData, Method, Product } from '../types';
 import * as cartStore from './cart';
 import CartPanel from './CartPanel';
 import { lineState } from './lineState';
@@ -9,9 +9,17 @@ import { missingGroups, prunePicks, requiresChoice, toSelections } from './optio
 import { adoptPending, clearPending, pendingExpiry, readPending, savePending } from './pending';
 import ProductPanel from './ProductPanel';
 import ReceiptPanel from './ReceiptPanel';
+import { findSent, recordSent, sameBasket } from './sent';
 import { AddedFeedback } from './ShoppingParts';
 import * as uiState from './shoppingState';
-import { classifyFailure, releasePending, withoutPending, withoutToken } from './submission';
+import {
+  classifyFailure,
+  needsFreshMenu,
+  releasePending,
+  withoutPending,
+  withoutToken,
+} from './submission';
+import { withSubmitLock } from './submitLock';
 import s from '@qr/guest-theme/Shopping.module.css';
 
 export interface Props {
@@ -58,19 +66,27 @@ function ShoppingAtPoint({ data, code, slot, i18n, refreshMenu, children }: Prop
   const frozen = !!cart.pending || ui.busy;
   const payment = cartStore.chosenMethod(cart, data.policy.methods);
   const states = lines.map((line) =>
-    lineState(line, products.get(line.productId), ui.flags.get(cartStore.lineKey(line))),
+    lineState(
+      line,
+      products.get(line.productId),
+      ui.flags.get(cartStore.lineKey(line)),
+      data.notes,
+    ),
   );
+  // The point stopped taking notes: a note still in the draft must go before it can be sent.
+  const orderNoteRefused = !data.notes && !!cart.note;
   const selections = item ? toSelections(item.optionGroups, picks) : [];
   const missing = item ? missingGroups(item.optionGroups, picks) : [];
 
   useEffect(() => {
     const own = cartStore.readCart(slot);
-    const restored = adoptPending(own, readPending(slot));
+    const adopted = adoptPending(own, readPending(slot));
+    const restored = cartStore.withDraftKey(adopted);
     latest.current = restored;
     setCart(restored);
     if (restored !== own) cartStore.saveCart(slot, restored);
     if (restored.pending)
-      dispatch({ type: 'RESTORE_PENDING', problem: restored === own ? 'retry' : 'shared' });
+      dispatch({ type: 'RESTORE_PENDING', problem: adopted === own ? 'retry' : 'shared' });
   }, [slot]);
 
   const open = ui.panel !== null;
@@ -99,9 +115,17 @@ function ShoppingAtPoint({ data, code, slot, i18n, refreshMenu, children }: Prop
   }, [ui.added, ui.keepUndo]);
 
   function persist(next: cartStore.Cart) {
-    latest.current = next;
-    setCart(next);
-    return cartStore.saveCart(slot, next);
+    const keyed = cartStore.withDraftKey(next);
+    latest.current = keyed;
+    setCart(keyed);
+    return cartStore.saveCart(slot, keyed);
+  }
+  /** The cart after `receipt` was recorded: empty, keeping the session for the next order. */
+  function recorded(current: cartStore.Cart, receipt: cartStore.Receipt): cartStore.Cart {
+    const done: cartStore.Cart = { ...cartStore.emptyCart(), receipt };
+    if (current.token) done.token = current.token;
+    if (current.token && current.tokenExpiresAt) done.tokenExpiresAt = current.tokenExpiresAt;
+    return done;
   }
   const close = () => {
     if (!lock.current) dispatch({ type: 'CLOSE_PANEL' });
@@ -156,8 +180,20 @@ function ShoppingAtPoint({ data, code, slot, i18n, refreshMenu, children }: Prop
     dispatch({ type: 'CLEAR_PROBLEM' });
   }
   async function submit() {
-    const blocked = states.some((state) => state.kind !== 'ok');
+    const blocked = states.some((state) => state.kind !== 'ok') || orderNoteRefused;
     if (lock.current || !payment || !lines.length || (!cart.pending && blocked)) return;
+    lock.current = true;
+    dispatch({ type: 'SUBMIT_START' });
+    try {
+      // Another tab of this point may be sending a copy of this draft: wait for it, then decide
+      // from what it stored (docs/api.md, Idempotency-Key).
+      await withSubmitLock(slot, () => submitAlone(payment));
+    } finally {
+      lock.current = false;
+      dispatch({ type: 'SUBMIT_END' });
+    }
+  }
+  async function submitAlone(payment: Method) {
     let current = latest.current;
     if (!current.pending) {
       const adopted = adoptPending(current, readPending(slot));
@@ -167,9 +203,31 @@ function ShoppingAtPoint({ data, code, slot, i18n, refreshMenu, children }: Prop
         return;
       }
     }
-    lock.current = true;
-    dispatch({ type: 'SUBMIT_START' });
     const retrying = !!current.pending;
+    const attempt = cartStore.attemptFor(
+      current,
+      payment,
+      data.policy.version,
+      data.currency,
+      cartStore.deltaSnapshot(current.items, products),
+    );
+    const known = findSent(slot, attempt.key);
+    if (known) {
+      clearPending(slot, attempt.key);
+      if (sameBasket(known.body, attempt.body)) {
+        // Recorded from another tab: this one shows that order instead of sending it again.
+        persist(recorded(current, known.receipt));
+        dispatch({ type: 'SUBMIT_SUCCEEDED' });
+      } else {
+        persist(cartStore.withNewDraftKey(withoutPending(current)));
+        dispatch({ type: 'SUBMIT_REFUSED', problem: 'alreadySent' });
+      }
+      return;
+    }
+    if (!retrying && cartStore.bodyTooLarge(attempt.body)) {
+      dispatch({ type: 'SUBMIT_REFUSED', problem: 'tooLarge' });
+      return;
+    }
     let sent = false;
     try {
       let token = current.token;
@@ -180,7 +238,6 @@ function ShoppingAtPoint({ data, code, slot, i18n, refreshMenu, children }: Prop
         if (guest.expiresAt) current.tokenExpiresAt = guest.expiresAt;
         persist(current);
       }
-      const attempt = cartStore.attemptFor(current, payment, data.policy.version);
       const expiresAt = pendingExpiry(Date.now(), current.tokenExpiresAt);
       const stored = { ...attempt, token, expiresAt };
       if (!persist({ ...current, pending: attempt }) || !savePending(slot, stored)) {
@@ -193,10 +250,10 @@ function ShoppingAtPoint({ data, code, slot, i18n, refreshMenu, children }: Prop
       }
       sent = true;
       const receipt = await cartStore.sendOrder(code, token, attempt);
+      // Recorded before the pending entry goes, so another tab always finds one of the two.
+      recordSent(slot, { key: attempt.key, body: attempt.body, receipt });
       clearPending(slot, attempt.key);
-      const done: cartStore.Cart = { ...cartStore.emptyCart(), token, receipt };
-      if (current.tokenExpiresAt) done.tokenExpiresAt = current.tokenExpiresAt;
-      persist(done);
+      persist(recorded(current, receipt));
       dispatch({ type: 'SUBMIT_SUCCEEDED' });
     } catch (error) {
       const failure = classifyFailure(error, { retrying, sent });
@@ -206,23 +263,23 @@ function ShoppingAtPoint({ data, code, slot, i18n, refreshMenu, children }: Prop
         next = withoutPending(next);
       }
       if (failure.dropToken) next = withoutToken(next);
+      // The key is spent elsewhere; any other definite refusal recorded nothing under it.
+      if (failure.problem === 'alreadySent') next = cartStore.withNewDraftKey(next);
       persist(next);
       const flags = failure.issues
         ? uiState.flagsFromIssues(next.items, failure.issues)
         : undefined;
       dispatch({ type: 'SUBMIT_REFUSED', problem: failure.problem, flags });
       // The menu loaded with the page is older than what the server just refused: recheck in place.
-      if (failure.issues && !(await refreshMenu()))
+      if (needsFreshMenu(failure) && !(await refreshMenu()))
         dispatch({ type: 'SET_PROBLEM', problem: 'recheck' });
-    } finally {
-      lock.current = false;
-      dispatch({ type: 'SUBMIT_END' });
     }
   }
   function keepAsDraft() {
     if (lock.current) return;
     clearPending(slot, latest.current.pending?.key);
-    persist(releasePending(latest.current, ui.problem === 'lost'));
+    // Sending it again is a new order: the old key may have been recorded.
+    persist(cartStore.withNewDraftKey(releasePending(latest.current, ui.problem === 'lost')));
     dispatch({ type: 'KEEP_AS_DRAFT' });
   }
 

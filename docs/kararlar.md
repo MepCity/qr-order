@@ -74,3 +74,23 @@ B2’de `0001`–`0005` yeni dosya eklemek yerine yerinde değiştirildi. Bu dos
 ## 12 · Tur ve ayar geçmişinin değişmezlerini veritabanı zorlar
 
 Bir turun açık ziyarete ve canlı oturuma ait olması, yeri ve para biriminin noktadan gelmesi, menünün noktaya bağlı menü olması, başlangıç durumunun ödeme yönteminden çıkması, toplamın satırların toplamı olması ve `ROUND_SUBMITTED` olayı tetikleyici ve kısıtlarla veritabanında zorlanır; ayar geçmişi de `settings` üzerindeki tetikleyiciyle yazılır. Gerekçe: misafir API’si ile ileride personel API’si ve toplu araçlar aynı tablolara yazacak; kural tek yerde, her yazar için geçerli olmalı. API kontrolleri kullanıcıya anlamlı hata vermek için kalır, güvence veritabanındadır. Durum kuralının doğruluk kaynağı `@qr/domain` (`initialRoundState`), veritabanındaki `CHECK` onun yansımasıdır ve bir test ikisini karşılaştırır. Sınır: tetikleyicileri tablo sahibi kapatabilir; sahip ile yazan rolün ayrılması D aşamasındadır (08).
+
+## 13 · İstek anahtarı ziyarete bağlıdır, taslağa aittir
+
+Denetim (D1): aynı taslak iki sekmede açıkken (tarayıcı yeni sekmeye sekme deposunu kopyalar) her sekme kendi oturumunu açıyor ve kendi anahtarını üretiyordu; anahtar oturuma bağlı olduğu için iki tur kaydediliyordu.
+
+Karar: anahtar **taslağın** kimliğidir ve sunucuda **ziyarete** bağlıdır.
+
+- İstemci anahtarı taslak ilk satırını aldığında üretir ve sepetle birlikte nokta deposunda saklar; kopyalanan sekme aynı anahtarı taşır. Anahtar yanıtı alınamayan deneme boyunca korunur, kesin retten sonra da değişmez (retli istek hiçbir şey kaydetmez; aynı düzeltmeyi yapan iki kopya böylece yine tek tur olur). Yeni anahtar yalnız tur kaydedildikten, anahtar başka sekmede başka içerikle kullanıldıktan (`REQUEST_KEY_REUSED`) veya misafir belirsiz siparişi bilerek yeni sipariş olarak gönderdiğinde üretilir.
+- Gönderim, nokta başına sekmeler arası kilit altında yapılır (Web Locks; yoksa `localStorage` kirası): kilidi alan sekme önce bekleyen denemeyi ve bu tarayıcıda kaydedilmiş taslakları (`qr:sent:v1:`) yeniden okur. Anahtarı kaydedilmiş ve içerik aynıysa saklı fişi gösterir, istek göndermez; içerik değişmişse misafire taslağın başka sekmede gönderildiğini söyler, sepeti korur.
+- Sunucu: `UNIQUE (tenant_id, visit_id, request_key)`, danışma kilidi ziyaret + anahtar üzerinde, anahtar küçük harfe çevrilir. Aynı ziyaretin başka oturumu aynı anahtar ve aynı içerikle saklı fişi alır, başka içerikle `REQUEST_KEY_REUSED` alır. Sunucu içerikten birleştirme yapmaz: farklı anahtar her zaman ayrı turdur (iki misafirin aynı kahveyi istemesi meşrudur).
+
+Güvenlik gerekçesi: anahtar 122 bit rastgeledir ve yalnız o taslağın tarayıcı deposunda bulunur; tahmin edilemez, ağda yalnız TLS içinde gider. Başka ziyarette veya işletmede aynı anahtar ayrı bir kapsamdır, bilgi sızdırmaz. Aynı ziyaretin başka bir oturumu yalnız anahtarı **ve** içeriğin tamamını bildiğinde fişi alabilir; bu, zaten kendi elinde olan taslağın sonucudur. İçerik farklıysa yalnız "anahtar kullanılmış" bilgisini alır, turu göremez. `GET /orders/{id}` yalnız turu açan oturuma yanıt verir; aynı masadaki başka misafir başkasının fişini kimlikle okuyamaz.
+
+Bedel: bir anahtar ziyaret boyunca tektir; ziyaret kapanınca aynı taslak yeni ziyarette yeniden gönderilirse yeni tur olur. İstemci bunu bekleyen deneme kaydı (oturum anahtarıyla, 4 saat) ve kaydedilmiş taslak listesiyle karşılar.
+
+## 14 · Para birimi misafirin onayıdır
+
+Denetim (D2): şubenin para birimi sipariş sırasında değişirse misafirin TRY olarak onayladığı tutar EUR olarak kaydediliyordu; ayar sürümü para birimini kapsamıyordu.
+
+Karar: sipariş gövdesi misafirin gördüğü para birimini (`currency`) zorunlu taşır ve parmak izine girer (`v4`). API ve veritabanı (`rounds_confirmed_currency`) şubenin para birimiyle karşılaştırır; farklıysa tur kaydedilmez, 409 `CURRENCY_CHANGED` döner, vitrin menüyü yenileyip sepeti koruyarak yeniden onay ister. Ayrıca şubede açık ziyaret varken para birimi değiştirilemez (veri-modeli.md): bir ziyaretin turları ve harcama limiti tek para birimindedir. Para birimini ayar sürümüne katmak yerine ayrı alan seçildi: sürüm ayar belgelerinin özetidir, para birimi ise şubenin niteliğidir ve hata kodu misafire ayrı bir şey söyler.

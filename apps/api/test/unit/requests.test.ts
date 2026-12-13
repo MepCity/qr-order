@@ -1,10 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { OPTION_LIMITS, ORDER_LIMITS } from '@qr/domain';
-import { basket } from '../../src/requests.js';
+import { OPTION_LIMITS, ORDER_LIMITS, largestOrderBody } from '@qr/domain';
+import { basket, requestKey } from '../../src/requests.js';
 const item = { productId: 'iced-latte', expectedUnitMinor: 18000, quantity: 1 };
 const cart = {
   payment: 'ONLINE',
   policyVersion: '0123456789abcdef0123456789abcdef',
+  currency: 'TRY',
   items: [item],
 };
 describe('Input boundary', () => {
@@ -22,6 +23,21 @@ describe('Input boundary', () => {
     'rejects the settings version %j',
     (policyVersion) => expect(basket.safeParse({ ...cart, policyVersion }).success).toBe(false),
   );
+  it.each([undefined, '', 'try', 'XXX', 'JPY', 1])('rejects the currency %j', (currency) => {
+    const { currency: _confirmed, ...unconfirmed } = cart;
+    expect(
+      basket.safeParse(currency === undefined ? unconfirmed : { ...cart, currency }).success,
+    ).toBe(false);
+  });
+  it('accepts the largest body the size limit is derived from', () =>
+    expect(basket.safeParse(largestOrderBody()).success).toBe(true));
+  it('normalises request keys to lower case and rejects anything but a UUID', () => {
+    const key = 'E5CC8981-CE85-4568-AD31-DF7C1CFB69CB';
+    expect(requestKey.parse(key)).toBe(key.toLowerCase());
+    expect(requestKey.parse(key.toLowerCase())).toBe(key.toLowerCase());
+    for (const bad of ['', 'abc', key + '0', '{' + key + '}', undefined])
+      expect(requestKey.safeParse(bad).success).toBe(false);
+  });
   it('does not accept tenant data from callers', () =>
     expect(basket.safeParse({ ...cart, tenantId: 'abc' }).success).toBe(false));
   it('keeps Turkish letters and trims comments', () =>

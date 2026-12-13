@@ -17,7 +17,8 @@
 REVOKE ALL ON FUNCTION current_tenant(), current_actor(), is_locale(text),
   is_localized_text(jsonb), is_locale_list(text[]), touch_updated_at(), reject_change(),
   idle_deadline(timestamptz, integer), settings_next_version(), settings_record_history(),
-  visits_activity_forward(), round_admission(), round_total_matches_lines(),
+  visits_activity_forward(), visits_hold_branch(), branches_currency_guard(), round_admission(),
+  round_total_matches_lines(),
   line_selection_admission(), round_submitted_event() FROM PUBLIC;
 -- Every tenant_scope policy calls current_tenant(), so each role subject to one needs it.
 GRANT EXECUTE ON FUNCTION current_tenant() TO qr_runtime, qr_worker, qr_directory;
@@ -82,11 +83,13 @@ CREATE POLICY runtime_touches_open ON visits AS RESTRICTIVE FOR UPDATE TO qr_run
   );
 
 GRANT INSERT (tenant_id, id, visit_id, token_hash) ON guests TO qr_runtime;
--- Branch, area, point label and currency are filled in from the point by round_admission, and
--- the ROUND_SUBMITTED event is written by round_submitted_event: the guest API can choose none of
--- them and has no right on outbox.
-GRANT INSERT (tenant_id, id, visit_id, guest_id, point_id, menu_id, request_key, fingerprint,
-  payment_method, settings_version, settings, state, total_minor, note) ON rounds TO qr_runtime;
+-- Branch, area and point label are filled in from the point by round_admission, and the
+-- ROUND_SUBMITTED event is written by round_submitted_event: the guest API can choose none of
+-- them and has no right on outbox. It sends the currency the guest confirmed, which
+-- round_admission accepts only when it is the branch currency.
+GRANT INSERT (tenant_id, id, visit_id, guest_id, point_id, menu_id, currency, request_key,
+  fingerprint, payment_method, settings_version, settings, state, total_minor, note)
+  ON rounds TO qr_runtime;
 GRANT INSERT (tenant_id, round_id, position, product_id, name, base_minor, unit_minor,
   tax_rate_bp, station, quantity, note) ON lines TO qr_runtime;
 GRANT INSERT (tenant_id, round_id, line_position, position, group_id, choice_id, group_name,

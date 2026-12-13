@@ -54,6 +54,42 @@ $$;
 CREATE TRIGGER activity_forward BEFORE UPDATE OF last_activity_at ON visits
   FOR EACH ROW EXECUTE FUNCTION visits_activity_forward();
 
+-- A branch keeps its currency while any of its visits is open, so every round of a visit has one
+-- currency (spend limit, bill). A visit being opened holds its branch row FOR SHARE until it
+-- commits, and a currency change locks that row before its check runs: whichever comes second
+-- sees the other. SECURITY DEFINER because the guest API may not lock hierarchy rows itself.
+CREATE FUNCTION visits_hold_branch() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog
+AS $$
+BEGIN
+  PERFORM 1 FROM public.branches AS b
+  JOIN public.service_points AS p ON (p.tenant_id, p.branch_id) = (b.tenant_id, b.id)
+  WHERE (p.tenant_id, p.id) = (NEW.tenant_id, NEW.point_id)
+  FOR SHARE OF b;
+  RETURN NEW;
+END
+$$;
+CREATE TRIGGER hold_branch BEFORE INSERT ON visits
+  FOR EACH ROW EXECUTE FUNCTION visits_hold_branch();
+
+CREATE FUNCTION branches_currency_guard() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog
+AS $$
+BEGIN
+  IF NEW.currency IS DISTINCT FROM OLD.currency AND EXISTS (
+    SELECT 1 FROM public.visits AS v
+    JOIN public.service_points AS p ON (p.tenant_id, p.id) = (v.tenant_id, v.point_id)
+    WHERE (p.tenant_id, p.branch_id) = (OLD.tenant_id, OLD.id) AND v.closed_at IS NULL
+  ) THEN
+    RAISE EXCEPTION 'branch currency cannot change while a visit is open'
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'branches_currency_open_visit';
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE TRIGGER currency_guard BEFORE UPDATE OF currency ON branches
+  FOR EACH ROW EXECUTE FUNCTION branches_currency_guard();
+
 CREATE TABLE guests (
   tenant_id uuid NOT NULL,
   id uuid NOT NULL,
@@ -92,7 +128,8 @@ CREATE TABLE rounds (
   point_label text NOT NULL CHECK (btrim(point_label) <> ''),
   -- The menu whose prices the round was charged at.
   menu_id uuid NOT NULL,
-  -- The branch currency at order time. Mirrors CURRENCIES in @qr/domain.
+  -- The branch currency at order time, which the writer may confirm but never choose (the guest
+  -- API sends the currency the guest saw). Mirrors CURRENCIES in @qr/domain.
   currency text NOT NULL CHECK (currency IN ('TRY', 'EUR', 'USD', 'GBP')),
   request_key uuid NOT NULL,
   fingerprint text NOT NULL,
@@ -107,7 +144,9 @@ CREATE TABLE rounds (
   note text NOT NULL CHECK (char_length(note) <= 300),
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (tenant_id, id),
-  UNIQUE (tenant_id, guest_id, request_key),
+  -- Idempotency is scoped to the visit, not the session: tabs of one browser that copied the
+  -- same draft open separate sessions but send its one key (docs/kararlar.md 13).
+  CONSTRAINT rounds_request_key_per_visit UNIQUE (tenant_id, visit_id, request_key),
   -- The state a round starts in follows from its payment method. Mirrors initialRoundState in
   -- @qr/domain, the source of truth (a schema test compares the two). Stage E adds later states.
   CONSTRAINT rounds_state_follows_method CHECK (state = CASE payment_method
@@ -121,6 +160,8 @@ CREATE TABLE rounds (
   FOREIGN KEY (tenant_id, menu_id) REFERENCES menus (tenant_id, id)
 );
 CREATE INDEX rounds_visit ON rounds (tenant_id, visit_id, created_at);
+-- A guest's own receipts, and the foreign key check when the cleanup job deletes a session.
+CREATE INDEX rounds_guest ON rounds (tenant_id, guest_id);
 CREATE INDEX rounds_point ON rounds (tenant_id, point_id, created_at);
 CREATE INDEX rounds_branch ON rounds (tenant_id, branch_id, created_at);
 CREATE INDEX rounds_menu ON rounds (tenant_id, menu_id);
@@ -129,7 +170,9 @@ CREATE POLICY tenant_scope ON rounds USING (tenant_id = current_tenant());
 
 -- Admits a new round only for an open, usable visit at its point and a live session of that visit
 -- (the visit row is locked until commit, so nobody closes it meanwhile), and fills in or checks
--- what the hierarchy decides: branch, area, the point label and the branch currency. The menu
+-- what the hierarchy decides: branch, area, the point label and the branch currency. A currency
+-- the writer sent is the one its guest confirmed: when the branch now uses another, the insert
+-- fails with rounds_confirmed_currency, which the guest API answers with CURRENCY_CHANGED. The menu
 -- must be the one bound to the point now (point, then area, then branch, skipping archived
 -- menus): a binding changed after the order read it makes the insert fail with
 -- rounds_bound_menu, which the guest API answers like a settings change. Runs with the rights of
@@ -176,10 +219,13 @@ BEGIN
   END IF;
   IF (NEW.branch_id IS NOT NULL AND NEW.branch_id <> place.branch_id)
      OR (NEW.area_id IS NOT NULL AND NEW.area_id IS DISTINCT FROM place.area_id)
-     OR (NEW.point_label IS NOT NULL AND NEW.point_label <> place.label)
-     OR (NEW.currency IS NOT NULL AND NEW.currency <> place.currency) THEN
-    RAISE EXCEPTION 'round place or currency differs from its point'
+     OR (NEW.point_label IS NOT NULL AND NEW.point_label <> place.label) THEN
+    RAISE EXCEPTION 'round place differs from its point'
       USING ERRCODE = 'check_violation', CONSTRAINT = 'rounds_point_hierarchy';
+  END IF;
+  IF NEW.currency IS NOT NULL AND NEW.currency <> place.currency THEN
+    RAISE EXCEPTION 'round currency % is not the branch currency %', NEW.currency, place.currency
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'rounds_confirmed_currency';
   END IF;
   NEW.branch_id := place.branch_id;
   NEW.area_id := place.area_id;
