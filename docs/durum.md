@@ -12,7 +12,7 @@ Hedef basit bir ilk sürüm değil, müşteriyle görüşmeden büyük oranda ta
 
 ## Çalışma düzeni
 
-- Geliştirmeyi ana oturum yönetir, uygulama işlerini alt ajanlara böler ([AGENTS.md](../AGENTS.md)). Büyük işler Opus 5.5, küçük işler Sonnet 5.5 ile, orta çaba düzeyinde yürütülür.
+- Geliştirmeyi ana oturum yönetir, uygulama işlerini alt ajanlara böler ([AGENTS.md](../AGENTS.md)). Büyük uygulama görevleri ve bağımsız incelemeler Opus 5.5, küçük işler (belirli bulgu düzeltmeleri, dar değişiklikler, belge güncellemeleri, mekanik düzenlemeler) Sonnet 5.5 ile, orta çaba düzeyinde yürütülür.
 - İkinci bir yapay zekâ belirli aralıklarla bağımsız denetim yapar.
 - Çalışma `main` dalında yürür. Doğrulanmış her adım `origin` (`MepCity/qr-order`) deposuna gönderilir.
 - Commit mesajı tek satır, kısa ve açıklayıcıdır. Yapay zekâ imzası eklenmez.

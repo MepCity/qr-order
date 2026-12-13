@@ -18,7 +18,7 @@ Bu depo birden çok makinede ve oturumda sürdürülür. Devralan oturum şunlar
 
 - Önce `docs/durum.md` okunur; sıradaki iş ve açık kalemler oradadır. Tasarım belgeleri `docs/` altındadır.
 - Kullanıcı geliştirmenin yönetimini ana ajana bıraktı: aşamalar sırayla, onay beklemeden ilerler. Hız değil kalite önceliklidir. Tasarım (F aşaması) en sona bırakılır.
-- Alt ajan modeli: büyük görevler için Opus (orta çaba), küçük görevler için Sonnet (orta çaba).
+- Alt ajan modeli: büyük uygulama görevleri ve bağımsız incelemeler Opus (orta çaba) ile, küçük işler Sonnet 5.5 (orta çaba) ile yürütülür. Küçük iş: dosyası ve satırı belli inceleme bulgularının düzeltilmesi, dar kapsamlı değişiklikler, belge güncellemeleri, mekanik yeniden düzenlemeler. Sonnet karar vermez ve ana işi yapmaz; tasarım kararları ana ajanda kalır, Sonnet'e verilen görevde ne yapılacağı açıkça yazılır.
 - Her uygulama görevinden sonra ana ajan `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm format:check`, `pnpm verify`, `pnpm verify:e2e` komutlarını kendisi çalıştırır, sonra ayrı bir salt okunur ajana bağımsız inceleme yaptırır ve bulguları `docs/teknik-borc.md` içine işler.
 - Commit mesajı tek satırdır (ör. `fix(api): ...`). Commit ve PR metinlerinde yapay zekâ imzası, `Co-Authored-By` satırı veya benzeri yer almaz.
 - Çalışma `main` dalında yürür. Doğrulanmış her adım `origin` (`MepCity/qr-order`) deposuna gönderilir. İşe başlamadan önce `git pull --ff-only` yapılır; aynı anda iki makinede düzenleme yapılmaz.
