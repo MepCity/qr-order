@@ -18,7 +18,7 @@ Hedef basit bir ilk sürüm değil, müşteriyle görüşmeden büyük oranda ta
 - Commit mesajı tek satır, kısa ve açıklayıcıdır. Yapay zekâ imzası eklenmez.
 - Müşteriyle henüz teknik görüşme yapılmadı. Müşteriye özgü her şey ayar veya bağlantı olarak kurulur, gerçek sağlayıcı yokken simülatör kullanılır. Simülatörde çalışan bağlantı canlıya hazır diye raporlanmaz.
 
-## Bugünkü durum (commit `9b2742e`)
+## Bugünkü durum (commit `dceb6e0`)
 
 Çalışan: Türkçe ve İngilizce misafir menüsü (Luwi Ataşehir, 20 kategori, 147 fiyatlı satır), ürün penceresi, satır ve sipariş notları, nokta kapsamlı sepet, bağlantı kopmasında güvenli tekrar, sunucuda fiyat ve kural doğrulaması, satır düzeyinde güvenlikle işletme ayrımı, PostgreSQL'e sipariş turu kaydı.
 
@@ -28,8 +28,8 @@ Doğrulama (13 Aralık 2026, bu oturumda çalıştırıldı):
 
 | Komut               | Sonuç                                                                     |
 | ------------------- | ------------------------------------------------------------------------- |
-| `pnpm verify`       | 316 birim testi ve gerçek PostgreSQL üzerinde 107 entegrasyon testi geçti |
-| `pnpm verify:e2e`   | 74 tarayıcı testi geçti (telefon ve masaüstü), kendi açtığı ortamda       |
+| `pnpm verify`       | 356 birim testi ve gerçek PostgreSQL üzerinde 127 entegrasyon testi geçti |
+| `pnpm verify:e2e`   | 82 tarayıcı testi geçti (telefon ve masaüstü), kendi açtığı ortamda       |
 | `pnpm format:check` | Temiz                                                                     |
 
 Bağımsız denetim (`b9af130`) 4 kritik, 13 yüksek önemde bulgu çıkardı; A aşamasında 19 kalem kapandı. Hiçbiri yerel demoyu bozmaz, kritik olanlar herkese açık yayını engeller. Tam liste: [teknik-borc.md](teknik-borc.md).
@@ -57,10 +57,9 @@ Değişiklik geçmişi için `git log` esas alınır.
 
 ## Sıradaki iş
 
-B aşaması (veri modeli) kod olarak tamamlandı; bağımsız incelemesi sürüyor.
+B aşaması (veri modeli) tamamlandı: iki bağımsız inceleme yapıldı, bulguları düzeltildi.
 
-- **Tamamlanan:** A (sağlamlaştırma), B1 (sürümlü şema, şube hiyerarşisi, ayar kalıtımı, rastgele QR anahtarı), B2 (ziyaret yaşam döngüsü, hız sınırı, temizlik işi, B1 inceleme düzeltmeleri). Son doğrulama `9b2742e` üzerinde: 316 birim, 107 entegrasyon, 74 tarayıcı testi geçti.
-- **Sırada:** B2'nin bağımsız incelemesi ve bulgularının düzeltilmesi; ardından C aşaması (ürün seçenekleri, set menü, çeviri katmanı, sunucuda çizim).
-- **Açık kalanlar:** [teknik-borc.md](teknik-borc.md) içinde S1–S4 ve R6.
-
-3180 ve 3181 bağlantı noktalarında bu çalışmadan önce başlatılmış eski bir demo çalışıyor olabilir; güncel kodla uyumsuzdur. Kapatıp `pnpm demo` ile yeniden başlatın.
+- **Son doğrulama (`dceb6e0`):** 356 birim, 127 entegrasyon, 82 tarayıcı testi geçti (4 tarayıcı testi mobil kopyası olduğu için atlanır).
+- **Sırada:** C aşaması. İlk iş ürün seçenekleri ve set menü; tasarımı ve kabul ölçütleri [menu-secenekleri.md](menu-secenekleri.md) içindedir. Ardından çeviri katmanı (U6) ve sunucuda çizim.
+- **Her aşamada:** uygulama, ana ajanın kendi doğrulaması, bağımsız inceleme, bulguların düzeltilmesi, belgelerin güncellenmesi, gönderim. Kurallar [AGENTS.md](../AGENTS.md) içindedir.
+- **Açık kalanlar:** [teknik-borc.md](teknik-borc.md) içinde durumu "Açık" olan kalemler.
