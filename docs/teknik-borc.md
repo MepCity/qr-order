@@ -73,14 +73,16 @@ Eksik tarayıcı testleri: aynı masada iki cihaz, bekleyen gönderimde 401, `PO
 
 | No  | Önem | Bulgu                                                                                                               | Çözüm                                                                  | Aşama | Durum               |
 | --- | ---- | ------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- | ----- | ------------------- |
-| T1  | O    | ESLint yok. `tsconfig` ayarları paketler arasında tutarsız.                                                         | Ortak temel `tsconfig`, ESLint, modül sınırı kuralları.                | A     | Açık                |
-| T2  | O    | Sürüm sabitleme karışık. `engines` ile `.nvmrc` farklı. CI eylemleri etiketle sabitlenmiş, bağımlılık denetimi yok. | Tutarlı sabitleme, SHA ile eylemler, bağımlılık denetimi.              | A     | Açık                |
+| T1  | O    | ESLint yok. `tsconfig` ayarları paketler arasında tutarsız.                                                         | Ortak temel `tsconfig`, ESLint, modül sınırı kuralları.                | A     | Kapandı (`ea84f78`) |
+| T2  | O    | Sürüm sabitleme karışık. `engines` ile `.nvmrc` farklı. CI eylemleri etiketle sabitlenmiş, bağımlılık denetimi yok. | Tutarlı sabitleme, SHA ile eylemler, bağımlılık denetimi.              | A     | Kapandı (`ea84f78`) |
 | T3  | O    | Tarayıcı testleri çalışan bir demoya ve sabit bağlantı noktalarına bağlı. `pnpm verify` bunları kapsamıyor.         | Bağlantı noktaları ayarlanabilir, tarayıcı testleri doğrulamaya girer. | A     | Kapandı (`1d5aa4f`) |
 | T4  | D    | `lab.mjs` zorla sonlandırmada konteyneri bırakıyor (etiketle bulunabiliyor).                                        | Başlangıçta eski konteyner temizliği.                                  | A     | Kapandı (`1d5aa4f`) |
 | T5  | D    | `@qr/catalog` genel adlı ama içeriği Luwi verisi. Luwi değerleri `seed.mjs` içine gömülü.                           | Örnek veri ayrı pakete, katalog modeli genel kalır.                    | B     | Açık                |
 
 ## Doğrulanamayanlar
 
+- CI iş akışı hiç çalıştırılmadı (uzak depo yok). Eylem sürümleri ve Dependabot ayarı ilk gönderimde doğrulanmalı.
+- ESLint 9 kullanılıyor; React ve erişilebilirlik eklentileri 10 sürümünü destekleyince yükseltilmeli.
 - Gerçek cihazda klavye açıkken sepet erişimi, ekran okuyucu davranışı ve ölçülmüş kontrast oranları.
 - Havuz tükenmesi senaryosu (G4) çalıştırılarak denenmedi, kod okumasından çıkarımdır.
 - Luwi ile görsel kullanım anlaşması olup olmadığı.
