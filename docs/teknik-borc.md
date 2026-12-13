@@ -119,10 +119,10 @@ Kritik bulgu yok. Ziyaret açma yarışı, harcama limiti yarışı, yol izin li
 
 ## B2 düzeltmelerinden kalanlar (`dceb6e0`)
 
-| No  | Önem | Bulgu                                                                                          | Çözüm                                   | Aşama | Durum |
-| --- | ---- | ---------------------------------------------------------------------------------------------- | --------------------------------------- | ----- | ----- |
-| Q1  | D    | Yeni testlerin düzeltme olmadan kaldığı sistematik olarak gösterilmedi (P5 yarış testi dahil). | Seçili testler için mutasyon denemesi.  | C     | Açık  |
-| Q2  | D    | Sahip rolü `qr_directory` rolüne geçebiliyor.                                                  | Rol ayrımı personel API'siyle birlikte. | D     | Açık  |
+| No  | Önem | Bulgu                                                                                          | Çözüm                                   | Aşama | Durum               |
+| --- | ---- | ---------------------------------------------------------------------------------------------- | --------------------------------------- | ----- | ------------------- |
+| Q1  | D    | Yeni testlerin düzeltme olmadan kaldığı sistematik olarak gösterilmedi (P5 yarış testi dahil). | Seçili testler için mutasyon denemesi.  | C     | Kapandı (`1bf644c`) |
+| Q2  | D    | Sahip rolü `qr_directory` rolüne geçebiliyor.                                                  | Rol ayrımı personel API'siyle birlikte. | D     | Açık                |
 
 ## C1 incelemesi (`c0d78d6`)
 
@@ -170,6 +170,24 @@ Kritik veya yüksek önemde bulgu yok. "Kapandı" kalemleri aynı commit içinde
 | R5  | D    | Tarayıcı testlerindeki hidrasyon denetimi üretim derlemesinde öznitelik farklarını yakalamaz. Sunucu tarafı menüyü değiştiren testler API ikizi üzerinden çalışır; güven zinciri yalnız `proxy-chain` testinde sınanır. | Geliştirme kipinde ek hidrasyon koşusu.                                                          | I     | Açık                |
 | R6  | D    | Vekil sırrı ve istemci adresi başlığı ayarlanmamışsa tüm misafirler tek hız sınırı kovasını paylaşır; artık her sayfa açılışı bu kovadan harcar. Kodlanmış anahtar yolu (`%41…`) yalnız `lang` tahminini etkiler.       | Üretim yapılandırmasında zorunlu ayar denetimi.                                                  | I     | Açık                |
 | R7  | D    | İlk HTML gerçek Luwi menüsüyle yaklaşık 200 KiB (sıkıştırılmış 18 KiB); ilk yükleme betiği 161 KiB (sıkıştırılmış).                                                                                                     | Tasarım aşamasında bütçe.                                                                        | F     | Açık                |
+
+## C aşaması kapanışı (`3620b6e`, 14 Aralık 2026)
+
+Bağımsız Opus incelemesi (`33a8c09`, `e2cff62`, `3620b6e`) ve mutasyon denemesi (Q1). Kritik bulgu yok. Mutasyon denemesinde 14 korumanın 12'sini testler yakaladı; kalan ikisi için test eklendi.
+
+| No  | Önem | Bulgu                                                                                                                                               | Çözüm                                                                        | Aşama | Durum               |
+| --- | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- | ----- | ------------------- |
+| N1  | O    | Web Locks beklemesi süresizdi; donmuş sekme diğer sekmede gönderimi kilitliyordu.                                                                   | 20 saniyelik bekleme, sonra sunucu korumasına düşme.                         | C     | Kapandı (`1bf644c`) |
+| N2  | O    | Gönderilmiş taslak kayıtları (`qr:sent`) silinmiyordu; sepet içeriği tarayıcıda kalıyordu.                                                          | Yalnız özet saklanır, süresi dolan kayıtlar açılışta ve her yazmada silinir. | C     | Kapandı (`1bf644c`) |
+| N3  | O    | Başka sekmenin bekleyen denemesi, farklı içerikli kendi taslağın üzerine yazılıyordu.                                                               | Yalnız aynı anahtar veya boş sepet devralır; aksi halde taslak korunur.      | C     | Kapandı (`1bf644c`) |
+| N4  | O    | Parmak izi sürümü değişince yinelenen istek yanlışlıkla yeni anahtar alabilirdi; depolama biçimi sürüm artmadan değişmişti.                         | Sürüm kayıt defteri, depolama sürümleri artırıldı, kural yorumda.            | C     | Kapandı (`1bf644c`) |
+| N5  | O    | Para birimi koruması nokta taşımayla ve `READ COMMITTED` dışı işlemle aşılabiliyordu.                                                               | Alan ve noktanın şubesi değişmez; değişim yalnız `READ COMMITTED` altında.   | C     | Kapandı (`1bf644c`) |
+| N6  | O    | Yönetim tablolarında `version` sütunu yoktu.                                                                                                        | 14 tabloya sütun ve ortak tetikleyici.                                       | C     | Kapandı (`1bf644c`) |
+| N7  | D    | Ham not uzunluğu sınırsızdı, gövde sınırı her geçerli gövdeyi kapsamıyordu; vekil sınırı farklıydı.                                                 | Ham sınır, en kötü durumdan türetilen sınır, vekilde aynı sabit.             | C     | Kapandı (`1bf644c`) |
+| N8  | D    | Tur kaydı ile ziyaret kapanışı yarışını ve veritabanı düzeyinde kiracı ayrımını sınayan test yoktu (mutasyon denemesi).                             | İki bağlantılı kilit testi, kiracılar arası okuma ve yazma testi.            | C     | Kapandı (`1bf644c`) |
+| N9  | D    | Aynı noktanın iki QR bağlantısı tarayıcıda iki ayrı depolama yuvası açar; sekme kilidi ve kayıt listesi bunları kapsamaz (sunucu koruması geçerli). | Yuva nokta kimliğinden türetilir.                                            | E     | Açık                |
+| N10 | D    | Yinelemeyle fiş alan ikinci oturum `GET /orders/{id}` ile 404 alır.                                                                                 | Sipariş durumu sorgusu ziyaret kapsamında tasarlanır.                        | E     | Açık                |
+| N11 | D    | "Başka sekmede onay bekliyor" iletisi yalnız gönderme anında gösterilir; vekilin parçalı gövde denetimi tek okumanın sınırı aşmadığını varsayar.    | İleti açılışta da gösterilir; vekil denetimi yük testinde sınanır.           | F, I  | Açık                |
 
 ## Dış denetim (`a91ada8`, 14 Aralık 2026)
 

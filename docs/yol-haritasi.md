@@ -9,8 +9,8 @@ Aşamalar teknik bağımlılık sırasına göre dizilmiştir. Her aşama, kabul
 | 1, 2  | Katalog, kanal kuralları, sipariş kaydı ve misafir menüsü                                                                                    | Tamamlandı (`b9af130`) |
 | A     | Sağlamlaştırma: denetimde bulunan güvenlik, kurtarma ve araç eksikleri. Mimari değişiklik içermez.                                           | Tamamlandı (`ea84f78`) |
 | B     | Veri modeli: geçiş aracı, roller, işletme → marka → şube → alan → servis noktası, ayar kalıtımı, rastgele QR anahtarı, ziyaret yaşam döngüsü | Tamamlandı (`dceb6e0`) |
-| C     | Menü derinliği: seçenekler, set menü, şube menüsü ve fiyatı, vergi oranı, çeviri katmanı, sunucuda çizim                                     | Sürüyor                |
-| D     | Kimlik ve yönetim: personel hesapları, roller, denetim kaydı, işletme paneli (menü, masa, oda, QR, kurallar)                                 | Bekliyor               |
+| C     | Menü derinliği: seçenekler, set menü, şube menüsü ve fiyatı, vergi oranı, çeviri katmanı, sunucuda çizim                                     | Tamamlandı (`1bf644c`) |
+| D     | Kimlik ve yönetim: personel hesapları, roller, denetim kaydı, işletme paneli (menü, masa, oda, QR, kurallar)                                 | Sürüyor                |
 | E     | Operasyon: açık adisyon, mutfak ve bar ekranı, sipariş durumu, garson çağırma, canlı güncelleme (aşağıda 3)                                  | Bekliyor               |
 | F     | Tasarım: tema sınırı, tasarım sistemi, nihai görsel yön, görsel hakları, performans ve erişilebilirlik bütçeleri                             | Bekliyor               |
 | G     | Tahsilat: sağlayıcı arayüzü, simülatör, iyzico ve PayTR test ortamı, iade, hesap bölme, mutabakat (aşağıda 4)                                | Bekliyor               |
