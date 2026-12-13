@@ -28,3 +28,21 @@ Kanalın izin verdiği yöntemler, etkin ödeme imkanları ve varsa yerel kısı
 - **Otel.** Oda numarası yerine doğrulanmış aktif konaklama esas alınır. Harcama izni ve limit kontrol edilir. PMS kaydı onaylanınca hareket “oda hesabına aktarıldı” olarak işaretlenir. Tahsilat ayrıca izlenir.
 - **Tekrarlanan istekler.** Bir sipariş turunu tanımlayan tekrar anahtarı (idempotency key) işletme ve misafir oturumu kapsamında benzersizdir. Aynı anahtar ve içerik önceki sonucu döndürür. Farklı içerik çakışma üretir. Sağlayıcı olayları ve mali hareketler için ayrı benzersiz kayıtlar gerekir.
 - **Belirsiz sonuç.** Zaman aşımında işlem beklemede kalır. Yeni tahsilat veya aktarım başlatılmadan önce ilk işlem referansıyla mutabakat yapılır. Eşzamanlı tahsilat taleplerinde kalan bakiye ve bekleyen paylar tek veritabanı işlemi içinde kontrol edilir.
+
+## 05 · Veritabanı erişimi ve altyapı sadeliği
+
+Veritabanına `pg` ile parametreli SQL yazarak erişmeye devam ediyoruz; ORM eklemiyoruz. Satır düzeyinde güvenlik, işlem kapsamlı işletme bağlamı ve satır kilitleri düz SQL ile açık ve denetlenebilir kalıyor. Şema değişiklikleri sürümlü SQL geçiş dosyalarıyla yönetilir.
+
+Redis, iş kuyruğu ve ayrı gerçek zamanlı sunucu şimdilik eklenmez. Kalıcı gönderim için PostgreSQL outbox tablosu, canlı güncelleme için sunucudan gönderilen olaylar ve yedek sorgulama kullanılır. Ölçüm bunların yetmediğini gösterirse karar yeniden açılır.
+
+Modüller ihtiyaç doğdukça eklenir. Stok, kampanya motoru, abonelik ve platform yönetim paneli ilk müşteri için gerekli değildir ve sonraki aşamalara bırakılmıştır.
+
+## 06 · Müşteriden bağımsız geliştirme
+
+Müşteriye özgü her şey (ödeme sağlayıcı, kasa ve otel yazılımı, yazarkasa, yazıcı, marka) çekirdeğin dışında, ayar veya bağlantı arayüzü arkasında durur. Her bağlantının bir simülatörü vardır ve otomatik testler simülatöre karşı çalışır. Simülatörde geçen bağlantı "doğrulanmamış" sayılır; gerçek hesapla sınanmadan canlıya hazır denmez.
+
+Ayarlar işletme, şube, alan ve servis noktası düzeyinde verilir; alt düzey üst düzeyi daraltır. Sunucu, karşılığı olmayan ayarı reddeder (ör. bağlı sağlayıcı yokken zorunlu online ödeme).
+
+## 07 · Hazırlığa gönderim ayrı bir adımdır
+
+Sipariş kaydı, ödeme doğrulaması, mali kayıt ve hazırlığa gönderim ayrı durumlardır. Yazarkasa yükümlülüğü siparişin hazırlığa gönderildiği ana bağlı olduğundan, gönderim adımı önüne mali kayıt adımı takılabilecek şekilde tasarlanır. Mali kayıt bağlantısı kapalıyken adım atlanır, açıkken sonucu beklenir.
