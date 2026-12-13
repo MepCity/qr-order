@@ -114,7 +114,7 @@ export default function CategoryIndex({ data, lang, active, onChoose }: Props) {
           </div>
           <div className={s.grid} ref={grid}>
             {categories.map(({ id, name, nameEn }) => {
-              const Icon = Object.hasOwn(icons, id) ? icons[id] : UtensilsCrossed;
+              const Icon = (Object.hasOwn(icons, id) ? icons[id] : undefined) ?? UtensilsCrossed;
               const label = localName({ name, nameEn }, lang);
               const count = id ? (counts.get(id) ?? 0) : data.items.length;
               const descId = uid + '-' + id;

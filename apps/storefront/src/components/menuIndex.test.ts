@@ -31,17 +31,25 @@ const menu: MenuData = {
     },
   ],
 };
+/** Indexed access that fails the test with a clear message instead of yielding undefined. */
+function at<T>(list: readonly T[], index: number): T {
+  const entry = list[index];
+  if (entry === undefined) throw new Error('missing entry at index ' + index);
+  return entry;
+}
 describe('guest menu index', () => {
   it('displays each product once and keeps unavailable items out of the selection', () => {
     const { featured, sections } = indexMenu(menu).select('', '');
-    expect(featured).toEqual([menu.items[0]]);
+    expect(featured).toEqual([at(menu.items, 0)]);
     expect(sections.flatMap((s) => s.items)).toEqual([menu.items[1]]);
   });
   it('finds featured products in the category and in both languages', () => {
     const { select } = indexMenu(menu);
     for (const q of ['SOGUK', ' SOĞUK ', 'ıced', 'BuZLu', 'İCED'])
-      expect(select('', normalize(q)).sections.flatMap((s) => s.items)).toEqual([menu.items[0]]);
-    expect(select('soguk-kahveler', '').sections[0].items).toEqual([menu.items[0]]);
+      expect(select('', normalize(q)).sections.flatMap((s) => s.items)).toEqual([
+        at(menu.items, 0),
+      ]);
+    expect(at(select('soguk-kahveler', '').sections, 0).items).toEqual([at(menu.items, 0)]);
     expect(select('tatlilar', 'latte').sections).toEqual([]);
   });
   it('keeps identical product IDs isolated when switching brands', () => {
@@ -49,14 +57,14 @@ describe('guest menu index', () => {
     const other = indexMenu({
       ...menu,
       brand: 'unknown',
-      items: [{ ...menu.items[0], priceMinor: 9000 }],
+      items: [{ ...at(menu.items, 0), priceMinor: 9000 }],
     });
     expect(other.theme.photoFor('iced-latte')).toBeUndefined();
     expect(other.theme.cover).toBeUndefined();
     expect(other.theme.wordmark).toBeUndefined();
-    expect(other.select('', '').sections[0].items[0].priceMinor).toBe(9000);
-    expect(first.select('', '').featured[0].priceMinor).toBe(18000);
+    expect(at(at(other.select('', '').sections, 0).items, 0).priceMinor).toBe(9000);
+    expect(at(first.select('', '').featured, 0).priceMinor).toBe(18000);
     expect(other.categories).toEqual(menu.categories);
-    expect(first.categories[0].id).toBe('soguk-kahveler');
+    expect(at(first.categories, 0).id).toBe('soguk-kahveler');
   });
 });

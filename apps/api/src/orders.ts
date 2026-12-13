@@ -58,19 +58,39 @@ export async function guestAt(db: PoolClient, p: Point, auth?: string): Promise<
   return rows[0];
 }
 
-export async function receipt(db: PoolClient, g: Guest, id: string) {
-  const head = await db.query(
+interface ReceiptHead {
+  id: string;
+  state: string;
+  note: string;
+  policy: unknown;
+  totalMinor: number;
+}
+interface ReceiptLine {
+  productId: string;
+  name: string;
+  quantity: number;
+  unitMinor: number;
+  note: string;
+}
+
+export async function receipt(
+  db: PoolClient,
+  g: Guest,
+  id: string,
+): Promise<ReceiptHead & { items: ReceiptLine[] }> {
+  const head = await db.query<ReceiptHead>(
     `SELECT id, state, note, policy, total_minor::int AS "totalMinor"
  FROM rounds WHERE guest_id=$1 AND id=$2`,
     [g.id, id],
   );
-  if (!head.rows[0]) throw notFound('ORDER_NOT_FOUND');
-  const lines = await db.query(
+  const [round] = head.rows;
+  if (!round) throw notFound('ORDER_NOT_FOUND');
+  const lines = await db.query<ReceiptLine>(
     `SELECT product_id AS "productId",name,quantity,unit_minor AS "unitMinor",note
  FROM lines WHERE round_id=$1 ORDER BY position`,
     [id],
   );
-  return { ...head.rows[0], items: lines.rows };
+  return { ...round, items: lines.rows };
 }
 
 /** Advisory lock key serialising one guest's attempts with one Idempotency-Key. */

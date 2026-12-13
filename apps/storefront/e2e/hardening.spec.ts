@@ -30,7 +30,14 @@ async function loseFirstResponse(route: Route, seen: { key: string | null; id: s
 
 function newContext(browser: Browser) {
   const { baseURL, viewport, locale, isMobile, hasTouch } = test.info().project.use;
-  return browser.newContext({ baseURL, viewport, locale, isMobile, hasTouch });
+  // Optional properties are spread only when set: exactOptionalPropertyTypes rejects explicit undefined.
+  return browser.newContext({
+    ...(baseURL !== undefined && { baseURL }),
+    ...(viewport !== undefined && { viewport }),
+    ...(locale !== undefined && { locale }),
+    ...(isMobile !== undefined && { isMobile }),
+    ...(hasTouch !== undefined && { hasTouch }),
+  });
 }
 
 test('Kök adres karşılama sayfasıdır ve sipariş sunmaz', async ({ page }) => {

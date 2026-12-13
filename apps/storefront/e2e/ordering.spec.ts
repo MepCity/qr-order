@@ -176,8 +176,8 @@ test('Sunucu kaydettikten sonra bağlantı koparsa tekrar aynı siparişi dönd�
   await page.getByTestId('submit-order').click();
   await expect(page.getByTestId('receipt')).toBeVisible();
   expect(attempts).toHaveLength(2);
-  expect(attempts[0].id).toBeTruthy();
-  expect(attempts[0].key).toBeTruthy();
+  expect(attempts[0]?.id).toBeTruthy();
+  expect(attempts[0]?.key).toBeTruthy();
   expect(attempts[1]).toEqual(attempts[0]);
 });
 

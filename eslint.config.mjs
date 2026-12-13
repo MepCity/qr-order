@@ -1,0 +1,267 @@
+import { fileURLToPath } from 'node:url';
+import js from '@eslint/js';
+import nextPlugin from '@next/eslint-plugin-next';
+import prettier from 'eslint-config-prettier';
+import { createNodeResolver, flatConfigs as importConfigs } from 'eslint-plugin-import-x';
+import jsxA11y from 'eslint-plugin-jsx-a11y';
+import react from 'eslint-plugin-react';
+import reactHooks from 'eslint-plugin-react-hooks';
+import globals from 'globals';
+import tseslint from 'typescript-eslint';
+
+const root = fileURLToPath(new URL('.', import.meta.url));
+
+// Every TypeScript project that ESLint may type-check against. A file must belong to one of them.
+const projects = [
+  'apps/api/tsconfig.test.json',
+  'apps/storefront/tsconfig.json',
+  'packages/catalog/tsconfig.test.json',
+  'packages/domain/tsconfig.test.json',
+  'packages/guest-theme/tsconfig.json',
+];
+
+const tsFiles = ['**/*.{ts,tsx,mts,cts}'];
+const scriptFiles = ['**/*.{js,mjs,cjs}'];
+
+/** Workspace packages that code may never reach into through a path, only through the package name. */
+const deepWorkspaceImport = {
+  // `@qr/guest-theme/<name>.css` is the one sanctioned subpath (see its `exports` map).
+  group: ['@qr/*/*', '!@qr/guest-theme/*.css'],
+  message: 'Import workspace packages by name only; deep paths bypass the package boundary.',
+};
+
+/** Builds a `no-restricted-imports` rule that forbids the given workspace packages. */
+function forbidImports(patterns) {
+  return { 'no-restricted-imports': ['error', { patterns: [deepWorkspaceImport, ...patterns] }] };
+}
+
+export default tseslint.config(
+  {
+    ignores: [
+      '**/dist/**',
+      '**/.next/**',
+      '**/.local/**',
+      '**/node_modules/**',
+      '**/next-env.d.ts',
+      '**/test-results/**',
+      '**/playwright-report/**',
+      'apps/storefront/public/**',
+      'reports/**',
+      'research_notes/**',
+    ],
+  },
+  { linterOptions: { reportUnusedDisableDirectives: 'error' } },
+
+  // Baseline for all JavaScript and TypeScript.
+  js.configs.recommended,
+  importConfigs.recommended,
+  {
+    settings: {
+      'import-x/extensions': ['.ts', '.tsx', '.mts', '.js', '.mjs'],
+      // NodeNext sources import `./x.js` for a `./x.ts` file, hence the extension alias.
+      'import-x/resolver-next': [
+        createNodeResolver({
+          extensions: ['.ts', '.tsx', '.mts', '.js', '.mjs', '.json'],
+          extensionAlias: { '.js': ['.ts', '.tsx', '.js'], '.mjs': ['.mts', '.mjs'] },
+          conditionNames: ['types', 'import', 'node', 'default'],
+        }),
+      ],
+    },
+    rules: {
+      eqeqeq: ['error', 'always'],
+      'no-var': 'error',
+      'prefer-const': 'error',
+      // Best-effort storage and cleanup calls are written as an empty `catch {}` on purpose.
+      'no-empty': ['error', { allowEmptyCatch: true }],
+      'import-x/no-duplicates': 'error',
+      'import-x/no-self-import': 'error',
+      'import-x/no-useless-path-segments': 'error',
+      // Forbids reaching into a sibling package through `../../other/src`.
+      'import-x/no-relative-packages': 'error',
+      'import-x/no-extraneous-dependencies': [
+        'error',
+        { devDependencies: true, optionalDependencies: false, peerDependencies: false },
+      ],
+      'import-x/no-cycle': 'error',
+      'import-x/first': 'error',
+      // Resolution of `.js` specifiers to `.ts` sources and workspace links is tsc's job, and a
+      // missing module already fails `pnpm build`. Re-checking it here only duplicates errors.
+      'import-x/no-unresolved': 'off',
+      // TypeScript knows which names a module exports, and `export default` is required by Next.
+      'import-x/named': 'off',
+      'import-x/default': 'off',
+      'import-x/namespace': 'off',
+      'import-x/no-named-as-default': 'off',
+      'import-x/no-named-as-default-member': 'off',
+    },
+  },
+
+  // Type-aware TypeScript rules.
+  {
+    files: tsFiles,
+    extends: [...tseslint.configs.recommendedTypeChecked],
+    languageOptions: {
+      parserOptions: { project: projects, tsconfigRootDir: root },
+    },
+    rules: {
+      '@typescript-eslint/no-explicit-any': 'error',
+      '@typescript-eslint/no-floating-promises': 'error',
+      '@typescript-eslint/no-misused-promises': 'error',
+      '@typescript-eslint/await-thenable': 'error',
+      '@typescript-eslint/consistent-type-imports': [
+        'error',
+        { prefer: 'type-imports', fixStyle: 'separate-type-imports' },
+      ],
+      '@typescript-eslint/consistent-type-exports': 'error',
+      '@typescript-eslint/no-import-type-side-effects': 'error',
+      '@typescript-eslint/switch-exhaustiveness-check': [
+        'error',
+        { requireDefaultForNonUnion: true },
+      ],
+      '@typescript-eslint/no-non-null-assertion': 'error',
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        { argsIgnorePattern: '^_', varsIgnorePattern: '^_', caughtErrorsIgnorePattern: '^_' },
+      ],
+    },
+  },
+
+  // Plain JavaScript (config files and scripts) is not part of any tsconfig, so no type information.
+  {
+    files: scriptFiles,
+    extends: [tseslint.configs.disableTypeChecked],
+    languageOptions: { globals: globals.node },
+  },
+  { files: ['apps/api/**/*.ts', 'packages/**/*.ts'], languageOptions: { globals: globals.node } },
+
+  // Storefront application code: React, hooks, accessibility and Next.js. The Playwright specs
+  // and config are plain Node and Playwright code, so they are left out.
+  ...[
+    react.configs.flat.recommended,
+    react.configs.flat['jsx-runtime'],
+    {
+      plugins: { 'react-hooks': reactHooks },
+      // Only the two classic rules. The rest of the v7 preset is built for the React Compiler
+      // (set-state-in-effect, refs, purity); this project does not use it, and its flagged patterns
+      // (restoring sessionStorage after mount to stay hydration-safe) are deliberate.
+      rules: { 'react-hooks/rules-of-hooks': 'error', 'react-hooks/exhaustive-deps': 'error' },
+    },
+    jsxA11y.flatConfigs.recommended,
+    {
+      plugins: { '@next/next': nextPlugin },
+      settings: { react: { version: 'detect' } },
+      languageOptions: { globals: { ...globals.browser, ...globals.node } },
+      rules: {
+        ...nextPlugin.configs['core-web-vitals'].rules,
+        // TypeScript checks props, and React 19 no longer needs PropTypes.
+        'react/prop-types': 'off',
+        // Photos are pre-sized static .webp files under /public, so the image optimizer endpoint
+        // would add server work without a benefit. Plain <img> with dimensions is intended.
+        '@next/next/no-img-element': 'off',
+        // App Router only: there is no pages/ directory to check links against.
+        '@next/next/no-html-link-for-pages': 'off',
+      },
+    },
+  ].map((config) => ({
+    ...config,
+    files: ['apps/storefront/**/*.{ts,tsx,js,mjs}'],
+    ignores: ['apps/storefront/e2e/**', 'apps/storefront/playwright.config.ts'],
+  })),
+
+  // A <dialog> closes on Escape natively; the backdrop click handler is only a pointer shortcut.
+  // jsx-a11y does not know that <dialog> is interactive, so these two rules misfire on it.
+  {
+    files: [
+      'apps/storefront/src/components/CategoryIndex.tsx',
+      'apps/storefront/src/components/Shopping.tsx',
+    ],
+    rules: {
+      'jsx-a11y/click-events-have-key-events': 'off',
+      'jsx-a11y/no-noninteractive-element-interactions': 'off',
+    },
+  },
+  // aria-description is a global attribute in ARIA 1.3; the plugin's role tables predate it.
+  {
+    files: ['apps/storefront/src/components/Menu.tsx'],
+    rules: { 'jsx-a11y/role-supports-aria-props': 'off' },
+  },
+
+  // Tests read JSON bodies from the real HTTP surface and from mocked fetch calls, where `any`
+  // is the honest type and the assertions are the validation. A throwing `!` is also an
+  // acceptable failure mode there. Production code keeps all of these rules.
+  {
+    files: ['**/*.test.ts', 'apps/storefront/e2e/**/*.ts'],
+    rules: {
+      '@typescript-eslint/no-unsafe-assignment': 'off',
+      '@typescript-eslint/no-unsafe-member-access': 'off',
+      '@typescript-eslint/no-unsafe-call': 'off',
+      '@typescript-eslint/no-unsafe-return': 'off',
+      '@typescript-eslint/no-unsafe-argument': 'off',
+      '@typescript-eslint/no-non-null-assertion': 'off',
+    },
+  },
+
+  // Module boundaries. The dependency direction is domain <- catalog <- apps, and
+  // guest-theme is a leaf that apps consume. Apps never reach into one another.
+  {
+    files: ['packages/domain/**/*.ts'],
+    rules: forbidImports([
+      { group: ['@qr/*'], message: '@qr/domain must not depend on any other workspace package.' },
+    ]),
+  },
+  {
+    files: ['packages/catalog/**/*.ts'],
+    rules: forbidImports([
+      {
+        group: ['@qr/*', '!@qr/domain'],
+        message: '@qr/catalog may depend on @qr/domain only.',
+      },
+    ]),
+  },
+  {
+    files: ['packages/guest-theme/**/*.ts'],
+    rules: forbidImports([
+      {
+        group: ['@qr/api', '@qr/api/*', '@qr/storefront', '@qr/storefront/*'],
+        message: '@qr/guest-theme must not import from apps.',
+      },
+    ]),
+  },
+  {
+    files: ['apps/api/**/*.ts'],
+    rules: forbidImports([
+      { group: ['@qr/storefront', '@qr/storefront/*'], message: 'Apps must not import apps.' },
+    ]),
+  },
+  {
+    files: ['apps/storefront/**/*.{ts,tsx}'],
+    rules: forbidImports([
+      { group: ['@qr/api', '@qr/api/*'], message: 'Apps must not import apps.' },
+    ]),
+  },
+
+  // The tenant context is set by exactly one helper (apps/api/src/database.ts). The unit test in
+  // apps/api/test/unit/tenant-scope.test.ts stays as well: it also catches `SET qr.tenant` and
+  // proves the call sits inside the helper. Integration tests call set_config on purpose to probe
+  // row-level security, which is why this rule covers source folders only.
+  {
+    files: ['apps/api/src/**/*.ts', 'packages/*/src/**/*.ts'],
+    ignores: ['apps/api/src/database.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'Literal[value=/set_config\\s*\\(/i]',
+          message: 'Set the tenant context through scopeToTenantOf in apps/api/src/database.ts.',
+        },
+        {
+          selector: 'TemplateElement[value.raw=/set_config\\s*\\(/i]',
+          message: 'Set the tenant context through scopeToTenantOf in apps/api/src/database.ts.',
+        },
+      ],
+    },
+  },
+
+  // Prettier owns formatting; this must stay last so it switches off any conflicting rule.
+  prettier,
+);

@@ -154,8 +154,9 @@ describe('IN_PROGRESS replays', () => {
     const busy = () => Response.json({ statusCode: 409, message: 'IN_PROGRESS' }, { status: 409 });
     const receipt = { id: 'r1', items: [], policy: { method: 'PAY_LATER' }, totalMinor: 36000 };
     const pauses: number[] = [];
-    const pause = async (ms: number) => {
+    const pause = (ms: number) => {
       pauses.push(ms);
+      return Promise.resolve();
     };
     const mock = vi
       .fn()
@@ -171,7 +172,7 @@ describe('IN_PROGRESS replays', () => {
     pauses.length = 0;
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockImplementation(async () => busy()),
+      vi.fn().mockImplementation(() => Promise.resolve(busy())),
     );
     await expect(sendOrder('salon-12', token, attempt, pause)).rejects.toMatchObject({
       status: 409,

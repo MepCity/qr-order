@@ -243,7 +243,7 @@ describe('ordering', () => {
     expect(rows[0].visit_id).toBe(rows[1].visit_id);
     expect(rows[0].guest_id).not.toBe(rows[1].guest_id);
     expect((await request(cafe + '/orders/' + ids[0], 'GET', b)).status).toBe(404);
-    expect((await request(cafe + '/orders/' + ids[0], 'GET', a)).data).toEqual(result[0]!.data);
+    expect((await request(cafe + '/orders/' + ids[0], 'GET', a)).data).toEqual(result[0].data);
   });
 
   it('keeps the same product on separate lines within one basket', async () => {

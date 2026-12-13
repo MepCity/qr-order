@@ -36,7 +36,8 @@ export default function Storefront({ code }: { code: string }) {
           return;
         }
         if (!response.ok) throw Error();
-        const data: MenuData = await response.json();
+        // The checks below reject a body that does not look like a menu.
+        const data = (await response.json()) as MenuData;
         // `mode` only switches the demo notices; it never decides whether the menu opens.
         if (
           !Array.isArray(data.items) ||

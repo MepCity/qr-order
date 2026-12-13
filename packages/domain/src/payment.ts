@@ -43,7 +43,9 @@ function checkIdentity(channel: Channel, version: PolicyVersion): void {
 }
 
 function knownMethods(values: readonly PaymentMethod[]): PaymentMethod[] {
-  if (!Array.isArray(values)) return [];
+  // Checked through an `unknown` alias so `values` keeps its type (isArray narrows readonly arrays to any[]).
+  const runtimeValue: unknown = values;
+  if (!Array.isArray(runtimeValue)) return [];
   return [...new Set(values.filter((method) => PAYMENT_METHODS.includes(method)))];
 }
 

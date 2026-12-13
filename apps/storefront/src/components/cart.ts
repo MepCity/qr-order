@@ -109,8 +109,9 @@ export function attemptFor(
   if (cart.pending) return cart.pending;
   // getRandomValues is also available on local, non-TLS preview hosts.
   const bytes = crypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = (bytes[6]! & 15) | 64;
-  bytes[8] = (bytes[8]! & 63) | 128;
+  // Indexes 6 and 8 always exist in 16 bytes; `?? 0` only satisfies noUncheckedIndexedAccess.
+  bytes[6] = ((bytes[6] ?? 0) & 15) | 64;
+  bytes[8] = ((bytes[8] ?? 0) & 63) | 128;
   const hex = Array.from(bytes, (n) => n.toString(16).padStart(2, '0')).join('');
   const key = [
     hex.slice(0, 8),
@@ -124,23 +125,24 @@ export function attemptFor(
 
 export const METHODS: readonly Method[] = ['ONLINE', 'PAY_LATER', 'ROOM_CHARGE', 'ON_DELIVERY'];
 
-export function validItems(items: unknown): items is CartItem[] {
+function isCartItem(item: unknown): item is CartItem {
+  if (!item || typeof item !== 'object') return false;
+  const { productId, expectedUnitMinor, quantity, note } = item as Record<string, unknown>;
   return (
-    Array.isArray(items) &&
-    items.length <= 40 &&
-    items.every(
-      (i) =>
-        !!i &&
-        typeof i === 'object' &&
-        typeof i.productId === 'string' &&
-        Number.isSafeInteger(i.expectedUnitMinor) &&
-        i.expectedUnitMinor >= 1 &&
-        Number.isInteger(i.quantity) &&
-        i.quantity >= 1 &&
-        i.quantity <= 20 &&
-        typeof i.note === 'string',
-    )
+    typeof productId === 'string' &&
+    typeof expectedUnitMinor === 'number' &&
+    Number.isSafeInteger(expectedUnitMinor) &&
+    expectedUnitMinor >= 1 &&
+    typeof quantity === 'number' &&
+    Number.isInteger(quantity) &&
+    quantity >= 1 &&
+    quantity <= 20 &&
+    typeof note === 'string'
   );
+}
+
+export function validItems(items: unknown): items is CartItem[] {
+  return Array.isArray(items) && items.length <= 40 && items.every(isCartItem);
 }
 
 const REQUEST_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -177,7 +179,8 @@ export function readCart(code: string): Cart {
   try {
     const raw = sessionStorage.getItem(slot(code));
     if (!raw) return emptyCart();
-    const c: Cart = JSON.parse(raw);
+    // Untrusted storage content: every field is validated below before it is used.
+    const c = JSON.parse(raw) as Cart;
     if (
       !c ||
       typeof c.note !== 'string' ||

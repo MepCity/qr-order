@@ -4,7 +4,7 @@
 
 ## Çalıştırma
 
-Node.js 24 LTS önerilir. pnpm 10.34.10 ve çalışır bir Docker kurulumu gerekir. Komutları proje kökünde çalıştırın.
+Node.js 24 LTS önerilir (`.nvmrc`, CI de 24 kullanır). `engines` alt sınırı 24'tür. pnpm 10.34.10 ve çalışır bir Docker kurulumu gerekir. Komutları proje kökünde çalıştırın.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -20,6 +20,17 @@ pnpm demo
 - Demo çalışırken ikinci terminalde `pnpm --filter @qr/storefront e2e` komutu tarayıcı testlerini o demoya karşı çalıştırır. Demo farklı bir web bağlantı noktasındaysa aynı `QR_WEB_PORT` değerini verin veya `QR_WEB_ORIGIN` ile tam adresi belirtin. Demo sıfırlandığında önceki oturumu taşımamak için yeni bir sekme açın.
 - Her koşu bağımsız, rastgele bağlantı noktalı bir konteyner oluşturur. Veriler bellekte tutulur ve kapanışta silinir. Mevcut veritabanlarına bağlanılmaz. Konteynerler koşu kimliği ve başlatan sürecin numarasıyla etiketlenir. Yeni bir koşu, başlatan süreci artık yaşamayan eski konteynerleri kendisi siler, çalışan koşulara dokunmaz. `docker ps --filter label=qr.scope=local-demo` ile yalnız bu laboratuvarın konteynerlerini listeleyebilirsiniz.
 - `pnpm test` Docker gerektirmeyen kontrolleri, `pnpm format:check` biçim denetimini çalıştırır.
+
+## Kod kalitesi
+
+Komutlar proje kökünde çalışır. CI aynı komutları sırayla çalıştırır ve biri başarısız olursa durur.
+
+- `pnpm lint` tip bilgili ESLint denetimidir (`eslint.config.mjs`). `any`, beklenmeyen promise, tür içe aktarımı, `switch` kapsamı ve `eqeqeq` kuralları ile modül sınırlarını denetler: `@qr/domain` hiçbir çalışma alanı paketini, `@qr/catalog` yalnız `@qr/domain`'i, `@qr/guest-theme` hiçbir uygulamayı içe aktaramaz, uygulamalar birbirini içe aktaramaz ve paket kökünü aşan göreli yol kullanılamaz. Tip bilgisi için önce `packages/*` derlenir. `set_config(` çağrısı yalnız `apps/api/src/database.ts` içinde olabilir. Aynı kuralı `tenant-scope.test.ts` birim testi de denetler.
+- `pnpm format:check` Prettier biçimini denetler, `pnpm format` düzeltir. Biçim için ESLint kuralı yoktur.
+- `pnpm verify` paketleri derler, ESLint, tip denetimi ve birim testlerini çalıştırır, ardından geçici PostgreSQL üzerinde API testlerini koşar. Docker gerekir.
+- `pnpm verify:e2e` tarayıcı testlerini kendi açtığı ortamda çalıştırır (yukarıya bakın).
+
+Ortak TypeScript ayarları `tsconfig.base.json` dosyasındadır, paketler yalnız farklarını yazar. Bağımlılıklar tam sürümle sabitlenir, birden çok pakette geçen sürümler `pnpm-workspace.yaml` içindeki `catalog` bölümünden gelir. Güncellemeyi Dependabot haftalık açar. `pnpm audit --prod --audit-level high` CI'da çalışır.
 
 ## Demo verisi
 

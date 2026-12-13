@@ -21,7 +21,7 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import type { MenuData, Product, Lang, Method } from '../types';
+import type { MenuData, Product, Lang } from '../types';
 import { guestTheme } from '@qr/guest-theme';
 import {
   addProduct,
@@ -316,13 +316,14 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
     const retrying = !!current.pending;
     let sent = false;
     try {
-      if (!current.token) {
+      let token = current.token;
+      if (!token) {
         const guest = await openGuest(code);
-        current = { ...withoutToken(current), token: guest.token };
+        token = guest.token;
+        current = { ...withoutToken(current), token };
         if (guest.expiresAt) current.tokenExpiresAt = guest.expiresAt;
         persist(current);
       }
-      const token = current.token!;
       const attempt = attemptFor(current, payment, data.policy.version);
       const stored = {
         ...attempt,
