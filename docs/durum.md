@@ -18,7 +18,7 @@ Hedef basit bir ilk sürüm değil, müşteriyle görüşmeden büyük oranda ta
 - Commit mesajı tek satır, kısa ve açıklayıcıdır. Yapay zekâ imzası eklenmez.
 - Müşteriyle henüz teknik görüşme yapılmadı. Müşteriye özgü her şey ayar veya bağlantı olarak kurulur, gerçek sağlayıcı yokken simülatör kullanılır. Simülatörde çalışan bağlantı canlıya hazır diye raporlanmaz.
 
-## Bugünkü durum (commit `b9af130` üzerine)
+## Bugünkü durum (commit `1d5aa4f`)
 
 Çalışan: Türkçe ve İngilizce misafir menüsü (Luwi Ataşehir, 20 kategori, 147 fiyatlı satır), ürün penceresi, satır ve sipariş notları, nokta kapsamlı sepet, bağlantı kopmasında güvenli tekrar, sunucuda fiyat ve kural doğrulaması, satır düzeyinde güvenlikle işletme ayrımı, PostgreSQL'e sipariş turu kaydı.
 
@@ -26,13 +26,13 @@ Yok: yönetim paneli, personel hesapları, mutfak ve bar ekranı, açık adisyon
 
 Doğrulama (13 Aralık 2026, bu oturumda çalıştırıldı):
 
-| Komut                              | Sonuç                                                                   |
-| ---------------------------------- | ----------------------------------------------------------------------- |
-| `pnpm verify`                      | 61 birim testi ve gerçek PostgreSQL üzerinde 12 entegrasyon testi geçti |
-| `pnpm --filter @qr/storefront e2e` | 40 tarayıcı testi geçti (telefon ve masaüstü)                           |
-| `pnpm format:check`                | Temiz                                                                   |
+| Komut               | Sonuç                                                                    |
+| ------------------- | ------------------------------------------------------------------------ |
+| `pnpm verify`       | 133 birim testi ve gerçek PostgreSQL üzerinde 29 entegrasyon testi geçti |
+| `pnpm verify:e2e`   | 64 tarayıcı testi geçti (telefon ve masaüstü), kendi açtığı ortamda      |
+| `pnpm format:check` | Temiz                                                                    |
 
-Bağımsız denetim 4 kritik, 13 yüksek önemde bulgu çıkardı. Hiçbiri yerel demoyu bozmaz, kritik olanlar herkese açık yayını engeller. Tam liste: [teknik-borc.md](teknik-borc.md).
+Bağımsız denetim (`b9af130`) 4 kritik, 13 yüksek önemde bulgu çıkardı; A aşamasında 19 kalem kapandı. Hiçbiri yerel demoyu bozmaz, kritik olanlar herkese açık yayını engeller. Tam liste: [teknik-borc.md](teknik-borc.md).
 
 ## Belgeler
 
@@ -57,4 +57,4 @@ Değişiklik geçmişi için `git log` esas alınır.
 
 ## Sıradaki iş
 
-[Yol haritasındaki](yol-haritasi.md) A aşaması: mevcut kodun sağlamlaştırılması. Ardından B aşaması: veri modeli, geçiş aracı ve roller.
+A aşamasından kalan araç düzeni (ESLint, ortak `tsconfig`, sürüm sabitleme). Ardından B aşaması: [veri modeli](veri-modeli.md), geçiş aracı ve roller.
