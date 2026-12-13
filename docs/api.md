@@ -66,13 +66,46 @@ Web istemcisi menü yüklemesinde 429 alırsa `Retry-After` süresine uyarak en 
     {
       "id": "sicak-icecekler",
       "name": "Sıcak İçecekler",
-      "items": [{ "id": "espresso", "name": "Espresso", "priceMinor": 12000, "available": true }]
+      "items": [
+        {
+          "id": "latte",
+          "name": "Latte",
+          "priceMinor": 22000,
+          "available": true,
+          "optionGroups": [
+            {
+              "id": "sut-secimi",
+              "name": "Süt seçimi",
+              "min": 0,
+              "max": 1,
+              "choices": [
+                {
+                  "id": "laktozsuz",
+                  "name": "Laktozsuz süt",
+                  "priceDeltaMinor": 0,
+                  "available": true
+                },
+                { "id": "yulaf", "name": "Yulaf sütü", "priceDeltaMinor": 6000, "available": true }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "espresso",
+          "name": "Espresso",
+          "priceMinor": 12000,
+          "available": true,
+          "optionGroups": []
+        }
+      ]
     }
   ]
 }
 ```
 
-- Bölümler ve ürünler menüdeki sırayla gelir. `available=false` olan ürünler listelenir ancak sipariş edilemez. `brand.theme` görsel kimliği belirler; tanınmayan temada genel görünüm kullanılır.
+- Bölümler ve ürünler menüdeki sırayla gelir. `available=false` olan ürünler listelenir ancak sipariş edilemez.
+- Her ürün `optionGroups` taşır (seçeneği yoksa boş dizi), ürünün grup sırasıyla. `min` en az, `max` en çok seçim sayısıdır; `min >= 1` grup zorunludur. Seçenekler gösterim sırasıyla gelir; `priceDeltaMinor` bu menüdeki fiyat farkıdır (menüye özel ezme uygulanmış, sıfır veya pozitif), `priceMinor` ürünün seçenek farkları eklenmeden önceki taban fiyatıdır. Yazma katmanı her zorunlu grupta satışta, farksız bir seçenek ister; menüye özel ezme, kapatma veya arşivleme bunu sonradan bozabilir, bu yüzden sipariş edilebilen en düşük birim fiyat `priceMinor`’dan yüksek olabilir. `available=false` seçenek gösterilir ama seçilemez (menüye özel kapatma, seçeneğin kendisi kapalı veya bağlı bileşen ürün arşivlenmiş). Arşivlenmiş grup ve seçenek hiç gelmez; hiç seçeneği kalmayan isteğe bağlı grup da gelmez.
+- Zorunlu bir grubun satıştaki seçeneği `min` sayısından azsa ürün `available=false` döner ("şu an sipariş edilemiyor"); grup ve kapalı seçenekleri yine listelenir, menü hata vermez. Ayrı bir neden alanı yoktur: istemci, `available=false` olan ürünün zorunlu bir grubunda yeterli satışta seçenek kalmadıysa nedeni bu sayabilir. `brand.theme` görsel kimliği belirler; tanınmayan temada genel görünüm kullanılır.
 - Sipariş kapalıyken menü yine okunur: `ordering` `{ "open": false, "reason": "…" }` olur ve `payment.methods` boş gelir. Nedenler: `ORDERING_DISABLED` (herhangi bir düzeyde kapatılmış), `NO_PAYMENT_METHOD`, `TIME_ZONE_INVALID` (şubenin kayıtlı saat dilimi tanınmıyor; sunucu hata kaydı yazar), `OUTSIDE_SERVICE_HOURS` (şube saat diliminde), `NO_MENU`, `SETTINGS_INVALID` (kayıtlı bir ayar belgesi doğrulanamıyor), `POINT_CLOSED` (`STAFF`/`STAY` noktasında açık ziyaret yok; `AUTO` nokta bu nedenle kapanmaz).
 - Arşivlenmiş menü, bölüm, ürün ve menü kalemleri listelenmez ve sipariş edilemez (`ITEM_UNAVAILABLE`).
 - `settings.version` siparişte `policyVersion` olarak geri gönderilir. Noktaya katkı veren herhangi bir ayar belgesi veya işletmenin ödeme yetenekleri değişince değişir.
@@ -89,12 +122,31 @@ token=$(curl -fsS -X POST "$url/sessions" | node -p 'JSON.parse(require("node:fs
 key=$(node -p 'crypto.randomUUID()')
 curl -fsS "$url/orders" -H 'Content-Type: application/json' \
   -H "Authorization: Bearer $token" -H "Idempotency-Key: $key" \
-  -d '{"payment":"PAY_LATER","policyVersion":"'$version'","note":"Birlikte gelsin","items":[{"productId":"iced-latte","expectedUnitMinor":18000,"quantity":1,"note":"Az buzlu"}]}'
+  -d '{"payment":"PAY_LATER","policyVersion":"'$version'","note":"Birlikte gelsin","items":[{"productId":"iced-latte","expectedUnitMinor":23000,"quantity":1,"note":"Az buzlu","selections":[{"groupId":"sut-secimi","choiceIds":["yulaf"]}]}]}'
 ```
+
+### Seçimler
+
+Sipariş kalemi isteğe bağlı `selections` taşır; verilmezse boş sayılır. `expectedUnitMinor` seçenekler dahil birim fiyattır (menü fiyatı + seçilen farklar).
+
+```json
+{
+  "productId": "latte",
+  "quantity": 1,
+  "expectedUnitMinor": 23000,
+  "selections": [{ "groupId": "sut-secimi", "choiceIds": ["yulaf"] }]
+}
+```
+
+- Biçim ve boyut 400 `INVALID_REQUEST` ile denetlenir: kimlikler `^[a-z0-9][a-z0-9-]{0,63}$`, satır başına en çok 10 grup girdisi ve toplam 20 seçim (`OPTION_LIMITS`, `@qr/domain`). Boş `choiceIds` taşıyan girdi hiç yazılmamış sayılır (doğrulamada da parmak izinde de).
+- Seçimlerin ürüne uygunluğu 422 `INVALID_SELECTION` ile döner (bkz. Hatalar). Bir grup veya bir seçenek iki kez yazılırsa `DUPLICATE` olur.
+- Sunucu seçimleri noktaya bağlı menüye göre doğrular ve fiyatlar (fiyat, satış durumu ve seçenekler tek sorguda, aynı anlık görüntüden okunur); birim fiyat = menü fiyatı + menüye özel ezme uygulanmış farklar. Harcama limiti ve toplam sınırı bu birim fiyatla hesaplanır. Satırın tamamı ana ürünün vergi oranıyla kaydedilir.
+- Aynı ürün farklı seçimlerle ayrı satırdır. İstek parmak izi (`v3`) seçimleri sıradan bağımsız içerir: aynı anahtarla grupları veya seçenekleri başka sırayla gönderen tekrar aynı turu alır, farklı seçim `REQUEST_KEY_REUSED` alır. `v2` ile kaydedilmiş bir tur yeni sürümle tekrarlanamaz (henüz kurulu ortam yok).
+- Satır, şubenin varsayılan dilindeki grup ve seçenek adlarını, farkı ve set menü bileşeninin ürününü ve istasyonunu (`line_selections`) aynı işlemde saklar; sonradan ad, fiyat veya istasyon değişse de kayıtlı tur değişmez.
 
 Aynı sipariş için bağlantı kesilirse aynı anahtarı ve gövdeyi kullanın. Ziyaret bu arada kapanmış olsa da, oturum anahtarı süresi dolmadıkça aynı anahtar ve gövdeyle tekrar saklı fişi 201 ile döndürür; yeni sipariş ve `GET /orders/{id}` ise 401 `SESSION_INVALID` alır. Ayrı bir sipariş turu için yeni UUID oluşturun. Aynı anahtar ve değişen içerik 409 `REQUEST_KEY_REUSED` döndürür. İçerik karşılaştırması alan sırasından ve notlardaki boşluk ile satır sonu farkından etkilenmez. Aynı anahtarla gönderilen ilk istek henüz sürüyorsa sunucu beklemez, 409 `IN_PROGRESS` ve `Retry-After: 1` döner. Eski siparişin tutarı fiyat veya ayar değişse bile korunur.
 
-Her satırda adet 1–20, turda 1–40 satır, not başına en çok 300 Unicode kod noktası kabul edilir. Aynı ürün sepette birden çok satırda yer alabilir, her satır ayrı saklanır. Notlar NFC biçimine getirilir, `\r\n` `\n` olur, baştaki ve sondaki boşluk silinir. NUL karakteri reddedilir. Tutarlar para biriminin küçük birimindedir (TRY için kuruş), birim fiyat en az 1’dir. `expectedUnitMinor` müşterinin gördüğü fiyatı bildirir. Toplam, noktaya bağlı menüdeki sunucu fiyatından hesaplanır. Her satır, şubenin varsayılan dilindeki adı, birim fiyatı ve vergi oranını (`tax_rate_bp`) saklar. Tur sunucuda para birimini, şube, alan, nokta ve o anki nokta etiketini, fiyatlandıran menüyü, uygulanan çözülmüş ayarları ve sürümünü saklar; bunlar fişte gösterilmez.
+Her satırda adet 1–20, turda 1–40 satır, not başına en çok 300 Unicode kod noktası kabul edilir. Aynı ürün sepette birden çok satırda yer alabilir, her satır ayrı saklanır. Notlar NFC biçimine getirilir, `\r\n` `\n` olur, baştaki ve sondaki boşluk silinir. NUL karakteri reddedilir. Tutarlar para biriminin küçük birimindedir (TRY için kuruş), birim fiyat en az 1’dir. `expectedUnitMinor` müşterinin gördüğü fiyatı bildirir. Toplam, noktaya bağlı menüdeki sunucu fiyatından hesaplanır. Her satır, şubenin varsayılan dilindeki adı, seçeneksiz fiyatı (`base_minor`), seçenekli birim fiyatı, vergi oranını (`tax_rate_bp`) ve ürünün istasyonunu saklar. Tur sunucuda para birimini, şube, alan, nokta ve o anki nokta etiketini, fiyatlandıran menüyü, uygulanan çözülmüş ayarları ve sürümünü saklar; bunlar fişte gösterilmez.
 
 ## Fiş
 
@@ -114,12 +166,17 @@ Her satırda adet 1–20, turda 1–40 satır, not başına en çok 300 Unicode 
       "productId": "iced-latte",
       "name": "Iced Latte",
       "quantity": 1,
-      "unitMinor": 18000,
-      "note": "Az buzlu"
+      "unitMinor": 23000,
+      "note": "Az buzlu",
+      "selections": [
+        { "groupName": "Süt seçimi", "choiceName": "Yulaf sütü", "priceDeltaMinor": 5000 }
+      ]
     }
   ]
 }
 ```
+
+`unitMinor` seçenekler dahildir. `selections` her satırda bulunur (seçimsiz satırda boş dizi), ürünün grup sırasıyla, sonra seçenek sırasıyla; adlar ve farklar sipariş anının kopyasıdır.
 
 ## Hatalar
 
@@ -138,13 +195,14 @@ Her hata aynı gövdeyle döner: `{ "statusCode": 409, "message": "PRICE_CHANGED
 | 409  | `IN_PROGRESS`                                   | Aynı anahtarla ilk istek sürüyor. `Retry-After` sonrası aynı anahtar ve gövdeyle yeniden deneyin.    |
 | 413  | `PAYLOAD_TOO_LARGE`                             | Gövde 64 KB sınırını aşıyor.                                                                         |
 | 415  | `UNSUPPORTED_MEDIA_TYPE`                        | Gövde UTF-8 kodlu JSON olmalı.                                                                       |
+| 422  | `INVALID_SELECTION`                             | `details.items` içindeki satırların seçimlerini düzelttirin (menüyü yenileyin).                      |
 | 422  | `TOTAL_LIMIT`                                   | Tur toplamı üst sınırı aşıyor. Sepeti bölün.                                                         |
 | 422  | `SPEND_LIMIT`                                   | Ziyaretin toplam harcama limiti aşılıyor (`settings.ordering.spendLimitMinor`).                      |
 | 422  | `NOTES_DISABLED`                                | Bu noktada not kabul edilmiyor (`settings.ordering.notes=false`). Notları kaldırın.                  |
 | 429  | `RATE_LIMITED`                                  | Hız sınırı aşıldı. `Retry-After` saniye bekleyin; otomatik tekrar sınırlı tutulmalı.                 |
 | 500  | `INTERNAL`                                      | Durum belirsizse aynı istek anahtarıyla yeniden deneyin.                                             |
 
-Ürün hatalarında `details.items` sorunlu her ürünü bir kez, sepet sırasıyla listeler:
+Ürün hatalarında `details.items` sorunları sepet sırasıyla listeler; `index` sorunun bulunduğu ilk sepet satırıdır (0’dan başlar):
 
 ```json
 {
@@ -152,14 +210,38 @@ Her hata aynı gövdeyle döner: `{ "statusCode": 409, "message": "PRICE_CHANGED
   "message": "ITEM_UNAVAILABLE",
   "details": {
     "items": [
-      { "productId": "mocha", "reason": "PRICE_CHANGED", "currentUnitMinor": 20000 },
-      { "productId": "cheesecake", "reason": "ITEM_UNAVAILABLE" }
+      { "index": 0, "productId": "mocha", "reason": "PRICE_CHANGED", "currentUnitMinor": 20000 },
+      { "index": 2, "productId": "cheesecake", "reason": "ITEM_UNAVAILABLE" }
     ]
   }
 }
 ```
 
-`reason` değeri `PRICE_CHANGED` veya `ITEM_UNAVAILABLE` olur. `currentUnitMinor` yalnız `PRICE_CHANGED` satırında bulunur. Bir ürün bile satışta değilse üst düzey `message` `ITEM_UNAVAILABLE`, aksi halde `PRICE_CHANGED` olur. Noktanın menüsünde olmayan ürün `ITEM_UNAVAILABLE` sayılır.
+`reason` değeri `PRICE_CHANGED` veya `ITEM_UNAVAILABLE` olur. `ITEM_UNAVAILABLE` her ürün için bir kez, `PRICE_CHANGED` her ürün ve seçim bileşimi için bir kez listelenir. `currentUnitMinor` yalnız `PRICE_CHANGED` satırında bulunur ve o satırın seçimleriyle güncel birim fiyattır. Noktanın menüsünde olmayan, satışta olmayan veya zorunlu grubunda yeterli satışta seçeneği kalmayan ürün `ITEM_UNAVAILABLE` sayılır.
+
+Seçim hatası 422 ile döner; her satırın her sorunu (grup ve neden başına bir kez) yer alır:
+
+```json
+{
+  "statusCode": 422,
+  "message": "INVALID_SELECTION",
+  "details": {
+    "items": [
+      {
+        "index": 0,
+        "productId": "klasik-burger",
+        "groupId": "pisirme-derecesi",
+        "reason": "MIN_NOT_MET"
+      },
+      { "index": 1, "productId": "latte", "groupId": "sut-secimi", "reason": "CHOICE_UNAVAILABLE" }
+    ]
+  }
+}
+```
+
+Nedenler: `UNKNOWN_GROUP` (grup bu ürünün bu menüdeki grubu değil; başka işletmenin veya arşivlenmiş grup dahil), `UNKNOWN_CHOICE`, `DUPLICATE` (grup veya seçenek iki kez), `MIN_NOT_MET`, `MAX_EXCEEDED`, `CHOICE_UNAVAILABLE` (menüde veya seçenekte satışa kapalı). `groupId` bugün her nedende bulunur; istemci yokluğunu da kaldırabilmelidir.
+
+Öncelik: önce `ITEM_UNAVAILABLE` (seçimi geçerli ama fiyatı eskimiş satırlar aynı listede `PRICE_CHANGED` olarak gelir), sonra `INVALID_SELECTION`, sonra `PRICE_CHANGED`. Seçim hatası olan satırın fiyatı karşılaştırılmaz.
 
 ## İşletim
 

@@ -10,7 +10,9 @@ describe('toErrorResponse', () => {
       message: 'POLICY_CHANGED',
     });
     const details = {
-      items: [{ productId: 'latte', reason: 'PRICE_CHANGED' as const, currentUnitMinor: 1 }],
+      items: [
+        { index: 0, productId: 'latte', reason: 'PRICE_CHANGED' as const, currentUnitMinor: 1 },
+      ],
     };
     expect(toErrorResponse(new ApiError(409, 'PRICE_CHANGED', details)).body).toEqual({
       statusCode: 409,

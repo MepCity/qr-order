@@ -5,6 +5,8 @@ import {
   putSettings,
   withTenant,
   writeTenant,
+  type ChoiceOverrideDefinition,
+  type OptionGroupDefinition,
   type SettingsTarget,
   type TenantDefinition,
 } from '@qr/database';
@@ -145,7 +147,19 @@ export interface Fixture {
 }
 
 export interface FixtureOptions {
-  products?: { id: string; price: number; available?: boolean; name?: Record<string, string> }[];
+  products?: {
+    id: string;
+    price: number;
+    available?: boolean;
+    name?: Record<string, string>;
+    station?: string;
+    taxRateBp?: number;
+    optionGroups?: string[];
+  }[];
+  /** Product cards that are not on the menu (e.g. set menu components). */
+  cards?: { id: string; station: string }[];
+  optionGroups?: OptionGroupDefinition[];
+  overrides?: ChoiceOverrideDefinition[];
   methods?: PaymentMethod[];
   settings?: SettingsDocument;
   locales?: string[];
@@ -161,16 +175,27 @@ export async function fixture(api: Api, options: FixtureOptions = {}): Promise<F
     name: 'Test',
     capabilities: ['ONLINE', 'PAY_LATER', 'ROOM_CHARGE'],
     settings: { ...options.settings, payment: { methods } },
-    products: products.map((p) => ({
-      id: p.id,
-      name: p.name ?? { tr: p.id },
-      taxRateBp: 1000,
-      station: 'BAR',
-    })),
+    products: [
+      ...products.map((p) => ({
+        id: p.id,
+        name: p.name ?? { tr: p.id },
+        taxRateBp: p.taxRateBp ?? 1000,
+        station: p.station ?? 'BAR',
+        ...(p.optionGroups ? { optionGroups: p.optionGroups } : {}),
+      })),
+      ...(options.cards ?? []).map((c) => ({
+        id: c.id,
+        name: { tr: c.id },
+        taxRateBp: 1000,
+        station: c.station,
+      })),
+    ],
+    ...(options.optionGroups ? { optionGroups: options.optionGroups } : {}),
     menus: [
       {
         key: 'main',
         name: 'Ana',
+        ...(options.overrides ? { choiceOverrides: options.overrides } : {}),
         sections: [
           {
             id: 'kahve',

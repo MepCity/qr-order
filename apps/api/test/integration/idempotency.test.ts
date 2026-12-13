@@ -103,7 +103,7 @@ describe('idempotency', () => {
     const { rows } = await owned(api, tenant, 'SELECT fingerprint FROM rounds WHERE id = $1', [
       first.data.id,
     ]);
-    expect(rows[0].fingerprint).toMatch(/^v2:[a-f0-9]{64}$/);
+    expect(rows[0].fingerprint).toMatch(/^v3:[a-f0-9]{64}$/);
   });
 
   it('answers IN_PROGRESS while another attempt holds the key, then succeeds', async () => {

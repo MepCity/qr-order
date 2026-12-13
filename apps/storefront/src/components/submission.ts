@@ -1,4 +1,5 @@
-import { ApiError, type Cart } from './cart';
+import { ApiError, type Cart, type CartItem } from './cart';
+import { selectionKey } from './options';
 
 export type Problem =
   | 'offline'
@@ -10,6 +11,7 @@ export type Problem =
   | 'storage'
   | 'recheck'
   | 'review'
+  | 'options'
   | 'invalid'
   | 'limit'
   | 'unknown'
@@ -18,8 +20,14 @@ export type Problem =
 
 export type LineIssue = {
   productId: string;
-  kind: 'unavailable' | 'price';
+  kind: 'unavailable' | 'price' | 'selection';
+  /** The first basket line concerned (0-based), when the server names it. */
+  index?: number;
+  /** For `price`: the server's unit price for that line, options included. */
   currentUnitMinor?: number;
+  /** For `selection`: the groups the server refused on this line, when named. */
+  groupIds?: string[];
+  reason?: string;
 };
 
 export type Failure = {
@@ -34,25 +42,86 @@ export type Failure = {
 /** Problems that need the guest to decide, with staff, whether to send the bag again. */
 export const UNVERIFIED: ReadonlySet<Problem> = new Set(['unknown', 'lost']);
 
-/** Reads optional `details.items` from PRICE_CHANGED and ITEM_UNAVAILABLE responses. */
+/**
+ * Reads optional `details.items` from PRICE_CHANGED, ITEM_UNAVAILABLE and INVALID_SELECTION
+ * responses.
+ */
 export function lineIssues(code: string, details: unknown): LineIssue[] | undefined {
   const items = (details as { items?: unknown } | null | undefined)?.items;
   if (!Array.isArray(items)) return undefined;
   const issues: LineIssue[] = [];
   for (const entry of items) {
     if (!entry || typeof entry !== 'object') continue;
-    const { productId, reason, currentUnitMinor } = entry as Record<string, unknown>;
+    const { productId, reason, currentUnitMinor, index, groupId } = entry as Record<
+      string,
+      unknown
+    >;
     if (typeof productId !== 'string' || !productId) continue;
+    const at =
+      Number.isSafeInteger(index) && (index as number) >= 0 ? { index: index as number } : {};
+    if (code === 'INVALID_SELECTION') {
+      issues.push({
+        productId,
+        kind: 'selection',
+        ...at,
+        ...(typeof groupId === 'string' && groupId ? { groupIds: [groupId] } : {}),
+        ...(typeof reason === 'string' ? { reason } : {}),
+      });
+      continue;
+    }
     const priced = Number.isSafeInteger(currentUnitMinor) && (currentUnitMinor as number) > 0;
     const price =
       typeof reason === 'string' ? /PRICE/i.test(reason) : code === 'PRICE_CHANGED' || priced;
     issues.push(
       price && priced
-        ? { productId, kind: 'price', currentUnitMinor: currentUnitMinor as number }
-        : { productId, kind: price ? 'price' : 'unavailable' },
+        ? { productId, kind: 'price', ...at, currentUnitMinor: currentUnitMinor as number }
+        : { productId, kind: price ? 'price' : 'unavailable', ...at },
     );
   }
   return issues.length ? issues : undefined;
+}
+
+const precedence = { unavailable: 3, selection: 2, price: 1 } as const;
+
+/**
+ * Which basket line each issue concerns, by position in `items` (the lines that were sent).
+ * - unavailable: every line of the product, whatever its options.
+ * - price: the server lists one issue per product and selection combination, naming its first
+ *   line; every line with that product and those selections gets it.
+ * - selection: the named line only; several issues of one line are merged (all groups).
+ * Without a usable `index` (an older API, or one naming another product), every line of the
+ * product is flagged; a price is then only taken for lines without options, the others keep
+ * their own price and ask the guest to review it.
+ */
+export function issuesByLine(
+  items: readonly CartItem[],
+  issues: readonly LineIssue[],
+): (LineIssue | undefined)[] {
+  const result: (LineIssue | undefined)[] = items.map(() => undefined);
+  const put = (i: number, issue: LineIssue) => {
+    const current = result[i];
+    if (!current || precedence[issue.kind] > precedence[current.kind]) result[i] = issue;
+    else if (current.kind === 'selection' && issue.kind === 'selection') {
+      // Every refused group of the line is kept, so one round fixes them all.
+      const groupIds = [...new Set([...(current.groupIds ?? []), ...(issue.groupIds ?? [])])];
+      result[i] = { ...current, ...(groupIds.length ? { groupIds } : {}) };
+    }
+  };
+  for (const issue of issues) {
+    const named = issue.index === undefined ? undefined : items[issue.index];
+    const anchor = named?.productId === issue.productId ? named : undefined;
+    items.forEach((line, i) => {
+      if (line.productId !== issue.productId) return;
+      if (issue.kind === 'unavailable') put(i, issue);
+      else if (!anchor) {
+        const { currentUnitMinor: _price, ...unpriced } = issue;
+        put(i, issue.kind === 'price' && line.selections.length ? unpriced : issue);
+      } else if (issue.kind === 'selection') {
+        if (line === anchor) put(i, issue);
+      } else if (selectionKey(line.selections) === selectionKey(anchor.selections)) put(i, issue);
+    });
+  }
+  return result;
 }
 
 /**
@@ -87,6 +156,11 @@ export function classifyFailure(
   if (status === 409 && (message === 'POINT_CLOSED' || message === 'ORDERING_CLOSED'))
     return drop('closed');
   if (message === 'TOTAL_LIMIT' || message === 'SPEND_LIMIT') return drop('limit');
+  if (status === 422 && message === 'INVALID_SELECTION') {
+    // Without details the guest cannot tell which line: the menu changed, so it is reloaded.
+    const issues = lineIssues(message, error.details);
+    return issues ? drop('options', issues) : drop('recheck');
+  }
   if (status === 400 || status === 422) return drop('invalid');
   if (status === 409) {
     const issues =

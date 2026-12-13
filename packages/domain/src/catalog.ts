@@ -7,6 +7,8 @@
 export const PRODUCT_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,99}$/;
 /** Section identifier, unique within one menu. */
 export const SECTION_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
+/** Option group and choice identifier ("sut-secimi", "yulaf"); a choice is unique per group. */
+export const OPTION_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 /** Preparation station key (e.g. BAR, KITCHEN). Stations become managed records in stage E. */
 export const STATION_PATTERN = /^[A-Z][A-Z0-9_]{0,31}$/;
 

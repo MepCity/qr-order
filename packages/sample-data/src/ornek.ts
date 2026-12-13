@@ -11,6 +11,21 @@ export const ornek: TenantDefinition = {
       name: { tr: 'Iced Latte', en: 'Iced Latte' },
       taxRateBp: 1000,
       station: 'BAR',
+      optionGroups: ['surup-secimi'],
+    },
+  ],
+  // ASSUMPTION: invented sample data. A group of its own, so tests can try this tenant's group
+  // and choice ids against Luwi.
+  optionGroups: [
+    {
+      id: 'surup-secimi',
+      name: { tr: 'Şurup', en: 'Syrup' },
+      min: 0,
+      max: 1,
+      choices: [
+        { id: 'vanilya', name: { tr: 'Vanilya', en: 'Vanilla' }, priceDeltaMinor: 1000 },
+        { id: 'karamel', name: { tr: 'Karamel', en: 'Caramel' }, priceDeltaMinor: 1000 },
+      ],
     },
   ],
   menus: [

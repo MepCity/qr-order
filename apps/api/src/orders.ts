@@ -1,11 +1,11 @@
 import { randomUUID, randomBytes } from 'node:crypto';
 import { initialRoundState, localize, priceLine, snapshotPayment, sumCents } from '@qr/domain';
 import type { PoolClient } from 'pg';
-import { issueCode, reviewBasket } from './basket-review.js';
+import { reviewBasket, type CatalogEntry } from './basket-review.js';
 import { ApiError, conflict, notFound, unauthorized, unprocessable } from './errors.js';
 import { fingerprint } from './fingerprint.js';
 import { sha256Hex } from './hash.js';
-import { pricedItems } from './menu.repository.js';
+import { loadCatalog } from './menu.repository.js';
 import type { Point } from './point.repository.js';
 import type { Basket } from './requests.js';
 import { orderingStatus, pointSettings } from './settings.js';
@@ -92,12 +92,19 @@ interface ReceiptHead {
   note: string;
   createdAt: Date;
 }
+interface ReceiptSelection {
+  groupName: string;
+  choiceName: string;
+  priceDeltaMinor: number;
+}
 interface ReceiptLine {
   productId: string;
   name: string;
   quantity: number;
+  /** Including the selected options. */
   unitMinor: number;
   note: string;
+  selections: ReceiptSelection[];
 }
 
 export async function receipt(
@@ -113,9 +120,17 @@ export async function receipt(
   );
   const [round] = head.rows;
   if (!round) throw notFound('ORDER_NOT_FOUND');
+  // Names and deltas come from the copies taken at order time, never from the live options.
   const lines = await db.query<ReceiptLine>(
-    `SELECT product_id AS "productId", name, quantity, unit_minor AS "unitMinor", note
-     FROM lines WHERE round_id = $1 ORDER BY position`,
+    `SELECT l.product_id AS "productId", l.name, l.quantity, l.unit_minor AS "unitMinor", l.note,
+            coalesce(
+              (SELECT jsonb_agg(jsonb_build_object('groupName', s.group_name,
+                        'choiceName', s.choice_name, 'priceDeltaMinor', s.price_delta_minor)
+                      ORDER BY s.position)
+               FROM line_selections s
+               WHERE (s.tenant_id, s.round_id, s.line_position) = (l.tenant_id, l.round_id, l.position)),
+              '[]'::jsonb) AS selections
+     FROM lines l WHERE l.round_id = $1 ORDER BY l.position`,
     [id],
   );
   return { ...round, items: lines.rows };
@@ -187,30 +202,69 @@ export async function place(db: PoolClient, p: Point, g: Session, key: string, i
     new Date(),
   );
 
-  const products = await pricedItems(
+  // Prices, availability and option groups are read in one statement, so from one snapshot
+  // (loadCatalog); the guest confirmed that snapshot's unit prices (expectedUnitMinor).
+  const read = await loadCatalog(
     db,
     menuId,
     input.items.map((i) => i.productId),
   );
-  const issues = reviewBasket(input.items, products);
-  if (issues.length) throw conflict(issueCode(issues), { items: issues });
+  const products = new Map(read.items.map((item) => [item.productId, item]));
+  const catalog = new Map<string, CatalogEntry>(
+    read.items.map((item) => [
+      item.productId,
+      {
+        price_minor: item.priceMinor,
+        available: item.available,
+        groups: read.options.get(item.productId) ?? [],
+      },
+    ]),
+  );
+  const review = reviewBasket(input.items, catalog);
+  if (!review.ok) {
+    if (review.code === 'INVALID_SELECTION')
+      throw unprocessable('INVALID_SELECTION', { items: review.issues });
+    throw conflict(review.code, { items: review.issues });
+  }
 
+  // Kitchen tickets and receipts keep names in the branch language at order time.
   const { defaultLocale } = p.branch;
+  const name = (text: Readonly<Record<string, string>>) =>
+    localize(text, defaultLocale, defaultLocale);
+  const selections: Record<string, unknown>[] = [];
   const lines = input.items.map((item, position) => {
     const product = products.get(item.productId);
-    if (!product) throw new Error('Reviewed basket lost a product');
+    const reviewed = review.lines[position];
+    if (!product || !reviewed) throw new Error('Reviewed basket lost a line');
     const line = priceLine({
-      unitPriceCents: product.price_minor,
+      unitPriceCents: product.priceMinor,
       quantity: item.quantity,
+      extraCents: reviewed.selected.map((s) => s.choice.priceDeltaMinor),
       note: item.note,
     });
+    if (line.unitPriceCents !== reviewed.unitMinor) throw new Error('Line price mismatch');
+    reviewed.selected.forEach(({ group, choice }, index) =>
+      selections.push({
+        line_position: position,
+        position: index,
+        group_id: group.id,
+        choice_id: choice.id,
+        group_name: name(group.name),
+        choice_name: name(choice.name),
+        price_delta_minor: choice.priceDeltaMinor,
+        product_id: choice.productId,
+        station: choice.station,
+      }),
+    );
     return {
       position,
       product_id: item.productId,
-      // Kitchen tickets and receipts keep the name in the branch language at order time.
-      name: localize(product.name, defaultLocale, defaultLocale),
+      name: name(product.name),
+      base_minor: product.priceMinor,
       unit_minor: line.unitPriceCents,
-      tax_rate_bp: product.tax_rate_bp,
+      // The whole line, set menus included, is taxed at the product's rate (stage H apportions).
+      tax_rate_bp: product.taxRateBp,
+      station: product.station,
       quantity: line.quantity,
       note: line.note,
       total: line.totalCents,
@@ -254,11 +308,25 @@ export async function place(db: PoolClient, p: Point, g: Session, key: string, i
     throw error;
   }
   await db.query(
-    `INSERT INTO lines (tenant_id, round_id, position, product_id, name, unit_minor, tax_rate_bp, quantity, note)
-     SELECT $1, $2, x.position, x.product_id, x.name, x.unit_minor, x.tax_rate_bp, x.quantity, x.note
+    `INSERT INTO lines (tenant_id, round_id, position, product_id, name, base_minor, unit_minor,
+       tax_rate_bp, station, quantity, note)
+     SELECT $1, $2, x.position, x.product_id, x.name, x.base_minor, x.unit_minor, x.tax_rate_bp,
+       x.station, x.quantity, x.note
      FROM jsonb_to_recordset($3::jsonb)
-       AS x(position int, product_id text, name text, unit_minor int, tax_rate_bp int, quantity int, note text)`,
+       AS x(position int, product_id text, name text, base_minor int, unit_minor int,
+         tax_rate_bp int, station text, quantity int, note text)`,
     [p.tenantId, id, JSON.stringify(lines)],
   );
+  if (selections.length)
+    await db.query(
+      `INSERT INTO line_selections (tenant_id, round_id, line_position, position, group_id,
+         choice_id, group_name, choice_name, price_delta_minor, product_id, station)
+       SELECT $1, $2, s.line_position, s.position, s.group_id, s.choice_id, s.group_name,
+         s.choice_name, s.price_delta_minor, s.product_id, s.station
+       FROM jsonb_to_recordset($3::jsonb)
+         AS s(line_position int, position int, group_id text, choice_id text, group_name text,
+           choice_name text, price_delta_minor int, product_id text, station text)`,
+      [p.tenantId, id, JSON.stringify(selections)],
+    );
   return receipt(db, g, id);
 }

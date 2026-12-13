@@ -23,7 +23,25 @@ const definition = (name: string): TenantDefinition => ({
   name,
   capabilities: ['ONLINE', 'PAY_LATER'],
   settings: { payment: { methods: ['ONLINE', 'PAY_LATER'] } },
-  products: [{ id: 'tea', name: { tr: 'Çay', en: 'Tea' }, taxRateBp: 1000, station: 'BAR' }],
+  products: [
+    {
+      id: 'tea',
+      name: { tr: 'Çay', en: 'Tea' },
+      taxRateBp: 1000,
+      station: 'BAR',
+      optionGroups: [name + '-seker'],
+    },
+  ],
+  // Each tenant has a group of its own (a-seker, b-seker): cross-tenant ids can be tried.
+  optionGroups: [
+    {
+      id: name + '-seker',
+      name: { tr: 'Şeker' },
+      min: 0,
+      max: 1,
+      choices: [{ id: 'az', name: { tr: 'Az şekerli' }, priceDeltaMinor: 100, productId: 'tea' }],
+    },
+  ],
   menus: [
     {
       key: 'main',
@@ -31,6 +49,7 @@ const definition = (name: string): TenantDefinition => ({
       sections: [
         { id: 'icecek', name: { tr: 'İçecek' }, items: [{ productId: 'tea', priceMinor: 5000 }] },
       ],
+      choiceOverrides: [{ groupId: name + '-seker', choiceId: 'az', priceDeltaMinor: 200 }],
     },
   ],
   brands: [
@@ -301,6 +320,35 @@ describe('cross-tenant references', () => {
         theirs.id,
       ]),
     ).toBe(fk);
+    // Options: groups, choices and overrides only reach rows of their own tenant.
+    expect(
+      await attempt(
+        t,
+        "INSERT INTO product_option_groups (tenant_id, product_id, group_id, position) VALUES ($1, 'tea', 'b-seker', 1)",
+        [t],
+      ),
+    ).toBe(fk);
+    expect(
+      await attempt(
+        t,
+        "INSERT INTO menu_choice_overrides (tenant_id, menu_id, group_id, choice_id, available) VALUES ($1, $2, 'b-seker', 'az', false)",
+        [t, a.menus.main],
+      ),
+    ).toBe(fk);
+    expect(
+      await attempt(
+        t,
+        "INSERT INTO menu_choice_overrides (tenant_id, menu_id, group_id, choice_id, available) VALUES ($1, $2, 'a-seker', 'az', false)",
+        [t, b.menus.main],
+      ),
+    ).toBe(fk);
+    expect(
+      await attempt(
+        t,
+        "INSERT INTO option_choices (tenant_id, group_id, id, name, position) VALUES ($1, 'b-seker', 'cok', '{\"tr\":\"x\"}', 1)",
+        [t],
+      ),
+    ).toBe(fk);
     // Within one tenant, a point's area must belong to the point's own branch.
     const otherBranch = randomUUID();
     expect(
@@ -345,6 +393,46 @@ describe('constraints', () => {
     expect(await attempt(t, 'UPDATE menu_items SET price_minor = 0')).toBe('23514');
     expect(await attempt(t, "UPDATE branches SET default_locale = 'en'")).toBe('23514');
     expect(await attempt(t, "UPDATE branches SET locales = '{tr,tr}'")).toBe('23514');
+  });
+
+  it('bounds option groups, choices and overrides like OPTION_LIMITS', async () => {
+    const t = a.tenantId;
+    // attempt commits what succeeds, so every insert gets an id of its own.
+    const group = (min: number, max: number) =>
+      attempt(
+        t,
+        'INSERT INTO option_groups (tenant_id, id, name, min_select, max_select) VALUES ($1, $2, \'{"tr":"G"}\', $3, $4)',
+        [t, `g${min + 1}-${max + 1}`, min, max],
+      );
+    for (const [min, max] of [
+      [-1, 1],
+      [0, 0],
+      [2, 1],
+      [0, 21],
+      [21, 21],
+    ] as const)
+      expect({ min, max, code: await group(min, max) }).toEqual({ min, max, code: '23514' });
+    expect(await group(20, 20)).toBeNull();
+    expect(await group(0, 1)).toBeNull();
+    expect(
+      await attempt(
+        t,
+        'INSERT INTO option_groups (tenant_id, id, name, min_select, max_select) VALUES ($1, \'Süt\', \'{"tr":"G"}\', 0, 1)',
+        [t],
+      ),
+    ).toBe('23514');
+    expect(await attempt(t, 'UPDATE option_choices SET price_delta_minor = -1')).toBe('23514');
+    expect(await attempt(t, 'UPDATE option_choices SET position = -1')).toBe('23514');
+    expect(await attempt(t, "UPDATE option_choices SET name = '{}'")).toBe('23514');
+    expect(
+      await attempt(
+        t,
+        'UPDATE menu_choice_overrides SET price_delta_minor = NULL, available = NULL',
+      ),
+    ).toBe('23514');
+    expect(await attempt(t, 'UPDATE menu_choice_overrides SET price_delta_minor = -1')).toBe(
+      '23514',
+    );
   });
 });
 
@@ -676,6 +764,52 @@ describe('runtime role at the database', () => {
     ).toBeNull();
   });
 
+  it('reads option definitions but cannot write them', async () => {
+    for (const table of [
+      'option_groups',
+      'option_choices',
+      'product_option_groups',
+      'menu_choice_overrides',
+      'line_selections',
+    ])
+      expect({ table, code: await asRuntime(t(), `SELECT * FROM ${table}`) }).toEqual({
+        table,
+        code: null,
+      });
+    for (const sql of [
+      'INSERT INTO option_groups (tenant_id, id, name, min_select, max_select) VALUES ($1, \'x\', \'{"tr":"X"}\', 0, 1)',
+      "INSERT INTO product_option_groups (tenant_id, product_id, group_id, position) VALUES ($1, 'tea', 'a-seker', 5)",
+      "INSERT INTO menu_choice_overrides (tenant_id, menu_id, group_id, choice_id, available) SELECT $1, id, 'a-seker', 'az', false FROM menus",
+      'UPDATE option_groups SET min_select = 0 WHERE tenant_id = $1',
+      'UPDATE option_choices SET price_delta_minor = 0 WHERE tenant_id = $1',
+      'UPDATE menu_choice_overrides SET available = true WHERE tenant_id = $1',
+      'DELETE FROM option_choices WHERE tenant_id = $1',
+      'DELETE FROM product_option_groups WHERE tenant_id = $1',
+      'SELECT id FROM option_choices WHERE tenant_id = $1 FOR SHARE',
+    ])
+      expect({ sql, code: await asRuntime(t(), sql, [t()]) }).toEqual({ sql, code: '42501' });
+    const { rows } = await owner.query(
+      `SELECT column_name FROM information_schema.column_privileges
+       WHERE grantee = 'qr_runtime' AND table_name = 'line_selections' AND privilege_type = 'INSERT'
+       ORDER BY 1`,
+    );
+    expect(rows.map((r) => r.column_name)).toEqual(
+      [
+        'choice_id',
+        'choice_name',
+        'group_id',
+        'group_name',
+        'line_position',
+        'position',
+        'price_delta_minor',
+        'product_id',
+        'round_id',
+        'station',
+        'tenant_id',
+      ].sort(),
+    );
+  });
+
   it('cannot write the outbox at all: the database writes round events', async () => {
     const outbox = (type: string, round: string | null, payload: object) =>
       asRuntime(
@@ -731,6 +865,8 @@ describe('outbox and timestamps', () => {
       'menus',
       'menu_sections',
       'menu_items',
+      'option_groups',
+      'option_choices',
     ]) {
       const { rows } = await owner.query(
         `SELECT array_agg(column_name::text ORDER BY column_name) AS cols
@@ -745,9 +881,11 @@ describe('outbox and timestamps', () => {
     }
   });
 
-  it('indexes every foreign key of menu_bindings and settings', async () => {
+  it('indexes every foreign key of menu_bindings, settings and the option tables', async () => {
     const { rows } = await owner.query(
-      `SELECT indexname FROM pg_indexes WHERE tablename IN ('menu_bindings', 'settings')
+      `SELECT indexname FROM pg_indexes
+       WHERE tablename IN ('menu_bindings', 'settings', 'option_choices', 'product_option_groups',
+                           'menu_choice_overrides', 'line_selections')
        ORDER BY 1`,
     );
     const names = rows.map((r) => r.indexname as string);
@@ -759,6 +897,11 @@ describe('outbox and timestamps', () => {
       'settings_area',
       'settings_branch',
       'settings_point',
+      'option_choices_product',
+      'product_option_groups_group',
+      'menu_choice_overrides_choice',
+      'line_selections_choice',
+      'line_selections_product',
     ])
       expect(names).toContain(expected);
   });
@@ -926,7 +1069,7 @@ describe('rounds at the database', () => {
    * Inserts a round as qr_runtime, the guest API's role, with `lines` lines of 5000 each, and
    * commits. Returns the SQLSTATE and constraint of the failure, or the stored round.
    */
-  async function submit(forged: Forged = {}, lines = 1) {
+  async function submit(forged: Forged = {}, lines = 1, selections: Forged[] = []) {
     const id = randomUUID();
     const row: Forged = {
       tenant_id: c.tenantId,
@@ -957,11 +1100,12 @@ describe('rounds at the database', () => {
       );
       for (let i = 0; i < lines; i++)
         await runtime.query(
-          `INSERT INTO lines (tenant_id, round_id, position, product_id, name, unit_minor,
-             tax_rate_bp, quantity, note)
-           VALUES ($1, $2, $3, 'tea', 'Çay', 5000, 1000, 1, '')`,
+          `INSERT INTO lines (tenant_id, round_id, position, product_id, name, base_minor,
+             unit_minor, tax_rate_bp, station, quantity, note)
+           VALUES ($1, $2, $3, 'tea', 'Çay', 5000, 5000, 1000, 'BAR', 1, '')`,
           [c.tenantId, id, i],
         );
+      for (const forgedSelection of selections) await insertSelection(runtime, id, forgedSelection);
       await runtime.query('COMMIT');
       return { id };
     } catch (error) {
@@ -970,6 +1114,30 @@ describe('rounds at the database', () => {
     } finally {
       await runtime.end();
     }
+  }
+
+  /** One line_selections row on line 0 of `roundId`, as qr_runtime. */
+  async function insertSelection(runtime: pg.Client, roundId: string, forged: Forged = {}) {
+    const row: Forged = {
+      tenant_id: c.tenantId,
+      round_id: roundId,
+      line_position: 0,
+      position: 0,
+      group_id: 'c-seker',
+      choice_id: 'az',
+      group_name: 'Şeker',
+      choice_name: 'Az şekerli',
+      price_delta_minor: 0,
+      product_id: 'tea',
+      station: 'BAR',
+      ...forged,
+    };
+    const columns = Object.keys(row);
+    await runtime.query(
+      `INSERT INTO line_selections (${columns.join(', ')})
+       VALUES (${columns.map((_, i) => '$' + (i + 1)).join(', ')})`,
+      Object.values(row),
+    );
   }
 
   const stored = (id: string) =>
@@ -1101,6 +1269,8 @@ describe('rounds at the database', () => {
         'DELETE FROM rounds WHERE id = $1',
         'UPDATE lines SET quantity = quantity WHERE round_id = $1',
         'DELETE FROM lines WHERE round_id = $1',
+        'UPDATE line_selections SET choice_name = choice_name WHERE round_id = $1',
+        'DELETE FROM line_selections WHERE round_id = $1',
         'INSERT INTO outbox (tenant_id, id, event_type, payload) SELECT tenant_id, id, $1, $2 FROM rounds LIMIT 0',
       ]) {
         await runtime.query('BEGIN');
@@ -1109,6 +1279,91 @@ describe('rounds at the database', () => {
         await expect(runtime.query(sql, params)).rejects.toMatchObject({ code: '42501' });
         await runtime.query('ROLLBACK');
       }
+    } finally {
+      await runtime.end();
+    }
+  });
+
+  it('stores line selections in the round transaction, within bounds and the tenant', async () => {
+    const menu = { menu_id: c.menus.other };
+    expect(await submit(menu, 1, [{}, { position: 1, choice_id: 'az' }])).toEqual({
+      code: '23505',
+      constraint: 'line_selections_choice_once',
+    });
+    expect(await submit(menu, 1, [{ position: 20 }])).toMatchObject({ code: '23514' });
+    expect(await submit(menu, 1, [{ price_delta_minor: -1 }])).toMatchObject({ code: '23514' });
+    expect(await submit(menu, 1, [{ group_name: ' ' }])).toMatchObject({ code: '23514' });
+    expect(await submit(menu, 1, [{ station: null }])).toEqual({
+      code: '23514',
+      constraint: 'line_selections_component',
+    });
+    expect(await submit(menu, 1, [{ station: 'bar' }])).toMatchObject({ code: '23514' });
+    // A line that does not exist is refused by admission (the foreign key backs it up).
+    expect(await submit(menu, 1, [{ line_position: 1 }])).toEqual({
+      code: '23514',
+      constraint: 'line_selections_with_round',
+    });
+    expect(await submit(menu, 1, [{ group_id: 'a-seker' }])).toMatchObject({ code: '23503' });
+    // Another tenant's round is invisible, so the admission trigger refuses before RLS would.
+    expect(await submit(menu, 1, [{ tenant_id: a.tenantId }])).toEqual({
+      code: '23514',
+      constraint: 'line_selections_with_round',
+    });
+    const { id } = await submit(menu, 1, [{}]);
+    expect(id).toEqual(expect.any(String));
+    // Nothing is added to a recorded line later, not even a free choice.
+    const runtime = await connect(db.runtime);
+    try {
+      await runtime.query('BEGIN');
+      await runtime.query("SELECT set_config('qr.tenant', $1, true)", [c.tenantId]);
+      await expect(insertSelection(runtime, id!, { position: 1 })).rejects.toMatchObject({
+        code: '23514',
+        constraint: 'line_selections_with_round',
+      });
+      await runtime.query('ROLLBACK');
+    } finally {
+      await runtime.end();
+    }
+  });
+
+  it('refuses selections for a line recorded earlier, even after its round was updated', async () => {
+    const { id } = await submit({ menu_id: c.menus.other });
+    // The owner rewrites the round in a later transaction (its xmin becomes this transaction),
+    // then tries to attach a selection to the old line in the same transaction.
+    const result = await withTenant(owner, c.tenantId, async () => {
+      await owner.query('UPDATE rounds SET note = note WHERE id = $1', [id]);
+      return insertSelection(owner, id!).then(
+        () => null,
+        (error: { code?: string; constraint?: string }) => ({
+          code: error.code,
+          constraint: error.constraint,
+        }),
+      );
+    }).catch((error: { code?: string; constraint?: string }) => ({
+      code: error.code,
+      constraint: error.constraint,
+    }));
+    expect(result).toEqual({ code: '23514', constraint: 'line_selections_with_round' });
+    // A recorded line cannot be rewritten either (which would also renew its xmin).
+    expect(
+      await attempt(c.tenantId, 'UPDATE lines SET note = note WHERE round_id = $1', [id]),
+    ).toBe('42501');
+  });
+
+  it('refuses a line priced below its base', async () => {
+    const runtime = await connect(db.runtime);
+    try {
+      await runtime.query('BEGIN');
+      await runtime.query("SELECT set_config('qr.tenant', $1, true)", [c.tenantId]);
+      await expect(
+        runtime.query(
+          `INSERT INTO lines (tenant_id, round_id, position, product_id, name, base_minor,
+             unit_minor, tax_rate_bp, station, quantity, note)
+           VALUES ($1, $2, 0, 'tea', 'Çay', 5000, 4999, 1000, 'BAR', 1, '')`,
+          [c.tenantId, randomUUID()],
+        ),
+      ).rejects.toMatchObject({ code: '23514', constraint: 'lines_unit_covers_base' });
+      await runtime.query('ROLLBACK');
     } finally {
       await runtime.end();
     }

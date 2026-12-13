@@ -4,12 +4,24 @@ import { api, at, slot, token } from './points';
 const ordersPath = '**' + api('salon-12', 'orders');
 const isOrder = (url: string) => new URL(url).pathname === api('salon-12', 'orders');
 
+/** Products whose required group has to be chosen before they can be added. */
+const REQUIRED: Record<string, [group: string, choice: string]> = {
+  'klasik-burger': ['pisirme-derecesi', 'orta'],
+};
+
 async function quickAdd(page: Page, ...ids: string[]) {
   for (const id of ids) {
     await page.getByTestId('search').fill('');
     const add = page.getByTestId('quick-add-' + id);
     await add.scrollIntoViewIfNeeded();
     await add.click();
+    const required = REQUIRED[id];
+    if (required) {
+      // Quick add opens the options instead of adding without them.
+      await page.getByTestId('choice-' + required.join('-')).click();
+      await page.getByTestId('add-item').click();
+      await expect(page.getByRole('dialog')).toBeHidden();
+    }
   }
 }
 
@@ -182,7 +194,8 @@ test('Bekleyen sipariş yeni sekmede aynı anahtarla sürer ve ikinci sipariş o
   await rescan.goto(at('salon-12'));
   await expect(rescan.getByTestId('order-problem')).toContainText('aynı siparişi');
   await expect(rescan.getByTestId('line-iced-latte')).toBeVisible();
-  await expect(rescan.getByTestId('line-klasik-burger')).toBeVisible();
+  // The attempt carries the line's options into the new tab.
+  await expect(rescan.getByTestId('line-klasik-burger')).toContainText('Orta pişmiş');
   await expect(rescan.getByTestId('order-note')).toBeDisabled();
   await rescan.getByTestId('submit-order').click();
   await expect(rescan.getByTestId('receipt')).toBeVisible();
@@ -239,7 +252,7 @@ test('POLICY_CHANGED bekleyen denemeyi bırakır ve menü yenilemesi ister', asy
   await expect(page.getByTestId('submit-order')).toContainText('Sipariş ver');
   await expect(page.getByTestId('order-note')).toBeEnabled();
   expect(
-    await page.evaluate((key) => localStorage.getItem(key), 'qr:pending:v3:' + slot('salon-12')),
+    await page.evaluate((key) => localStorage.getItem(key), 'qr:pending:v4:' + slot('salon-12')),
   ).toBeNull();
 });
 
@@ -258,8 +271,8 @@ test('Tarayıcı depolamasında QR anahtarı geçmez; eski anahtarlar temizlenir
       );
     return [...dump(localStorage), ...dump(sessionStorage)];
   });
-  expect(stored.some((entry) => entry.startsWith('qr:pending:v3:' + slot('salon-12')))).toBe(true);
-  expect(stored.some((entry) => entry.startsWith('qr:cart:v3:' + slot('salon-12')))).toBe(true);
+  expect(stored.some((entry) => entry.startsWith('qr:pending:v4:' + slot('salon-12')))).toBe(true);
+  expect(stored.some((entry) => entry.startsWith('qr:cart:v4:' + slot('salon-12')))).toBe(true);
   for (const entry of stored) expect(entry.split('=')[0]).not.toContain(token('salon-12'));
   expect(stored.some((entry) => entry.startsWith(legacy))).toBe(false);
 });
@@ -364,6 +377,7 @@ test('ITEM_UNAVAILABLE ayrıntısız gelirse menü yenilemesi istenir', async ({
 test('Dil değişiminde sepetteki ürünler, notlar ve tutar korunur', async ({ page }) => {
   await page.goto(at('salon-12'));
   await page.getByTestId('product-klasik-burger').click();
+  await page.getByTestId('choice-pisirme-derecesi-orta').click();
   await page.getByTestId('item-note').fill('Soğansız');
   await page.getByRole('button', { name: 'Artır' }).click();
   await page.getByTestId('add-item').click();
@@ -376,6 +390,7 @@ test('Dil değişiminde sepetteki ürünler, notlar ve tutar korunur', async ({ 
     await expect(lines.nth(0)).toHaveAttribute('data-testid', 'line-klasik-burger');
     await expect(lines.nth(0)).toContainText(burger);
     await expect(lines.nth(0)).toContainText('Soğansız');
+    await expect(lines.nth(0)).toContainText(burger === 'Klasik Burger' ? 'Orta pişmiş' : 'Medium');
     await expect(lines.nth(0).getByRole('group')).toContainText('2');
     await expect(lines.nth(1)).toContainText('Iced Latte');
     await expect(lines.nth(1).getByRole('group')).toContainText('1');
@@ -392,7 +407,32 @@ test('Dil değişiminde sepetteki ürünler, notlar ve tutar korunur', async ({ 
 });
 
 test('Tükenen ürün klavyeyle açılır, ayrıntısı okunur ama sipariş edilemez', async ({ page }) => {
+  // No sample product is sold out, so the menu reports what the API sends when every drink of
+  // the set has run out: the set cannot be ordered.
+  await page.route(
+    (url) => url.pathname === api('salon-12', 'menu'),
+    async (route) => {
+      const response = await route.fetch();
+      const menu = (await response.json()) as {
+        sections: {
+          items: {
+            id: string;
+            available: boolean;
+            optionGroups: { choices: { available: boolean }[] }[];
+          }[];
+        }[];
+      };
+      for (const item of menu.sections.flatMap((section) => section.items))
+        if (item.id === 'cajun-tavuk-icecek') {
+          item.available = false;
+          for (const group of item.optionGroups)
+            for (const choice of group.choices) choice.available = false;
+        }
+      await route.fulfill({ response, json: menu });
+    },
+  );
   await page.goto(at('salon-12'));
+  await expect(page.getByTestId('quick-add-cajun-tavuk-icecek')).toHaveCount(0);
   const sold = page.getByTestId('product-cajun-tavuk-icecek');
   await sold.focus();
   await expect(sold).toBeFocused();

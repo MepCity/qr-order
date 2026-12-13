@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { ORDER_LIMITS } from '@qr/domain';
+import { OPTION_LIMITS, ORDER_LIMITS } from '@qr/domain';
 import { basket } from '../../src/requests.js';
 const item = { productId: 'iced-latte', expectedUnitMinor: 18000, quantity: 1 };
 const cart = {
@@ -53,4 +53,40 @@ describe('Input boundary', () => {
     expect(basket.safeParse({ ...cart, items: [{ ...item, expectedUnitMinor: 0 }] }).success).toBe(
       false,
     ));
+
+  it('accepts selections, defaults them to none and checks only their shape and size', () => {
+    expect(basket.parse(cart).items[0]?.selections).toEqual([]);
+    const ok = { groupId: 'sut-secimi', choiceIds: ['yulaf'] };
+    expect(basket.safeParse({ ...cart, items: [{ ...item, selections: [ok] }] }).success).toBe(
+      true,
+    );
+    // Unknown and duplicate ids are the order's business (422), not the schema's.
+    const dup = { groupId: 'x', choiceIds: ['a', 'a'] };
+    expect(
+      basket.safeParse({ ...cart, items: [{ ...item, selections: [dup, dup] }] }).success,
+    ).toBe(true);
+    for (const selections of [
+      [{ groupId: 'Sut', choiceIds: ['yulaf'] }],
+      [{ groupId: 'sut', choiceIds: ['-yulaf'] }],
+      [{ groupId: 'sut' }],
+      [{ groupId: 'sut', choiceIds: 'yulaf' }],
+      [{ ...ok, price: 0 }],
+      ok,
+    ])
+      expect(basket.safeParse({ ...cart, items: [{ ...item, selections }] }).success).toBe(false);
+  });
+
+  it('takes the selection limits from @qr/domain', () => {
+    const { maxGroupsPerProduct, maxSelectionsPerLine } = OPTION_LIMITS;
+    const ids = (n: number) => Array.from({ length: n }, (_, i) => 'c' + i);
+    const groups = (n: number, per: number) =>
+      Array.from({ length: n }, (_, i) => ({ groupId: 'g' + i, choiceIds: ids(per) }));
+    const parse = (selections: unknown) =>
+      basket.safeParse({ ...cart, items: [{ ...item, selections }] }).success;
+    expect(parse(groups(1, maxSelectionsPerLine))).toBe(true);
+    expect(parse(groups(1, maxSelectionsPerLine + 1))).toBe(false);
+    expect(parse(groups(maxGroupsPerProduct, 2))).toBe(true);
+    expect(parse(groups(maxGroupsPerProduct + 1, 0))).toBe(false);
+    expect(parse(groups(maxGroupsPerProduct, 3))).toBe(false);
+  });
 });

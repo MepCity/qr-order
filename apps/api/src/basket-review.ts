@@ -1,40 +1,89 @@
-import type { ItemIssue } from './errors.js';
+import {
+  canonicalSelections,
+  isOrderable,
+  validateSelections,
+  type MenuOptionGroup,
+  type SelectedOption,
+  type SelectionInput,
+} from '@qr/domain';
+import type { ItemIssue, SelectionItemIssue } from './errors.js';
 
 export interface CatalogEntry {
   readonly price_minor: number;
   readonly available: boolean;
+  /** The groups the menu offers for the product (loadCatalog); empty without options. */
+  readonly groups: readonly MenuOptionGroup[];
 }
 
 export interface RequestedLine {
   readonly productId: string;
   readonly expectedUnitMinor: number;
+  readonly selections: readonly SelectionInput[];
 }
 
+export interface ReviewedLine {
+  readonly selected: readonly SelectedOption[];
+  /** Menu price plus the selected deltas: what the guest is charged per unit. */
+  readonly unitMinor: number;
+}
+
+export type BasketReview =
+  | { readonly ok: true; readonly lines: readonly ReviewedLine[] }
+  | {
+      readonly ok: false;
+      readonly code: 'ITEM_UNAVAILABLE' | 'PRICE_CHANGED';
+      readonly issues: readonly ItemIssue[];
+    }
+  | {
+      readonly ok: false;
+      readonly code: 'INVALID_SELECTION';
+      readonly issues: readonly SelectionItemIssue[];
+    };
+
 /**
- * Lists every product the guest must review before the basket can be accepted: one entry per
- * product, in basket order. An unknown or unavailable product is ITEM_UNAVAILABLE; otherwise a
- * line whose expected price differs from the catalogue is PRICE_CHANGED.
+ * Decides whether a basket can be charged as the guest confirmed it, line by line in basket
+ * order, and in this order of precedence:
+ *
+ * 1. ITEM_UNAVAILABLE: a product that is unknown here, off sale, or not orderable because a
+ *    required group has too few choices on sale. Listed once per product. Lines that are
+ *    otherwise valid but stale are listed with it as PRICE_CHANGED, so one refresh fixes both.
+ * 2. INVALID_SELECTION: every selection problem of every line (validateSelections).
+ * 3. PRICE_CHANGED: the expected unit price differs from the menu price plus the selected
+ *    deltas. Listed once per product and selection combination, with the current unit price.
+ *
+ * Each issue names the first line it was found on (`index`).
  */
 export function reviewBasket(
   lines: readonly RequestedLine[],
   catalog: ReadonlyMap<string, CatalogEntry>,
-): ItemIssue[] {
-  const issues = new Map<string, ItemIssue>();
-  for (const { productId, expectedUnitMinor } of lines) {
-    if (issues.has(productId)) continue;
+): BasketReview {
+  const unavailable = new Map<string, ItemIssue>();
+  const stale = new Map<string, ItemIssue>();
+  const invalid: SelectionItemIssue[] = [];
+  const reviewed: ReviewedLine[] = [];
+  lines.forEach(({ productId, expectedUnitMinor, selections }, index) => {
     const product = catalog.get(productId);
-    if (!product?.available) issues.set(productId, { productId, reason: 'ITEM_UNAVAILABLE' });
-    else if (product.price_minor !== expectedUnitMinor)
-      issues.set(productId, {
-        productId,
-        reason: 'PRICE_CHANGED',
-        currentUnitMinor: product.price_minor,
-      });
+    if (!product?.available || !isOrderable(product.groups)) {
+      if (!unavailable.has(productId))
+        unavailable.set(productId, { index, productId, reason: 'ITEM_UNAVAILABLE' });
+      return;
+    }
+    const result = validateSelections(product.groups, selections);
+    if (!result.ok) {
+      for (const issue of result.issues) invalid.push({ index, productId, ...issue });
+      return;
+    }
+    const unitMinor = product.price_minor + result.deltaMinor;
+    reviewed.push({ selected: result.selected, unitMinor });
+    const key = JSON.stringify([productId, canonicalSelections(selections)]);
+    if (unitMinor !== expectedUnitMinor && !stale.has(key))
+      stale.set(key, { index, productId, reason: 'PRICE_CHANGED', currentUnitMinor: unitMinor });
+  });
+  if (unavailable.size) {
+    const issues = [...unavailable.values(), ...stale.values()].sort((a, b) => a.index - b.index);
+    return { ok: false, code: 'ITEM_UNAVAILABLE', issues };
   }
-  return [...issues.values()];
-}
-
-/** The top-level code: unavailability wins because a refreshed price alone cannot fix it. */
-export function issueCode(issues: readonly ItemIssue[]): 'ITEM_UNAVAILABLE' | 'PRICE_CHANGED' {
-  return issues.some((i) => i.reason === 'ITEM_UNAVAILABLE') ? 'ITEM_UNAVAILABLE' : 'PRICE_CHANGED';
+  if (invalid.length) return { ok: false, code: 'INVALID_SELECTION', issues: invalid };
+  if (stale.size) return { ok: false, code: 'PRICE_CHANGED', issues: [...stale.values()] };
+  return { ok: true, lines: reviewed };
 }

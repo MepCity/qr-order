@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  addLine,
   attemptFor,
   addProduct,
   chosenMethod,
@@ -21,6 +22,7 @@ const latte = {
   categoryId: 'iced',
   available: true,
   priceMinor: 18000,
+  optionGroups: [],
 };
 const cart: Cart = {
   token: 'test-token',
@@ -133,24 +135,38 @@ describe('shopping bag', () => {
 
 describe('quick add and undo', () => {
   it('adds exactly one unmodified line and restores the prior bag without merging notes', () => {
-    const next = addProduct(cart, latte);
+    const { cart: next, added } = addLine(cart, latte);
     expect(next.items).toEqual([...cart.items, makeItem(latte, 1, '')]);
     expect(totals(next.items)).toEqual({ count: 4, totalMinor: 72000 });
-    expect(undoAddition(next, next.items.at(-1)!)).toEqual(cart);
+    expect(undoAddition(next, added!)).toEqual(cart);
+  });
+  it('grows an equal line and undoes only the quantity it added', () => {
+    const { cart: next, added } = addLine(cart, latte, 2, 'Buzsuz');
+    expect(next.items).toHaveLength(2);
+    expect(next.items[1]).toMatchObject({ note: 'Buzsuz', quantity: 3 });
+    expect(added).toMatchObject({ quantity: 2, line: next.items[1] });
+    expect(undoAddition(next, added!)).toEqual(cart);
+    // A line never grows past 20: the rest starts a new line.
+    expect(addProduct(cart, latte, 19, 'Buzsuz').items.map((i) => i.quantity)).toEqual([2, 20]);
+    expect(addProduct(cart, latte, 20, 'Buzsuz').items.map((i) => i.quantity)).toEqual([2, 1, 20]);
   });
   it('never undoes a newer item or modifies a pending order', () => {
-    const first = addProduct(cart, latte, 3, 'Farklı not');
+    const { cart: first, added: previous } = addLine(cart, latte, 3, 'Farklı not');
     const second = addProduct(first, latte);
-    const previous = first.items.at(-1)!;
-    expect(undoAddition(second, previous)).toBe(second);
+    expect(undoAddition(second, previous!)).toBe(second);
     const frozen = { ...first, pending: attemptFor(first, 'PAY_LATER', '2'.repeat(32)) };
-    expect(undoAddition(frozen, previous)).toBe(frozen);
+    expect(undoAddition(frozen, previous!)).toBe(frozen);
     expect(addProduct(frozen, latte)).toBe(frozen);
   });
   it('respects the stock and line-count restrictions', () => {
     expect(addProduct(cart, { ...latte, available: false })).toBe(cart);
-    const full = { ...cart, items: Array.from({ length: 40 }, () => makeItem(latte, 1, '')) };
+    const full = {
+      ...cart,
+      items: Array.from({ length: 40 }, (_, i) => makeItem(latte, 1, 'not ' + i)),
+    };
     expect(addProduct(full, latte)).toBe(full);
+    // Growing an equal line adds no line, so it still fits.
+    expect(addProduct(full, latte, 1, 'not 3').items[3]?.quantity).toBe(2);
   });
   it('keeps the previous receipt available while a new order is drafted or undone', () => {
     installSession();
@@ -168,12 +184,12 @@ describe('quick add and undo', () => {
         createdAt: '2026-12-13T12:00:00.000Z',
       },
     };
-    const draft = addProduct(previous, latte);
+    const { cart: draft, added } = addLine(previous, latte);
+    expect(undoAddition(draft, added!)).toEqual(previous);
     saveCart('salon-12', draft);
     const restored = readCart('salon-12');
     expect(restored.receipt).toEqual(previous.receipt);
     expect(restored.items).toEqual([makeItem(latte, 1, '')]);
-    expect(undoAddition(restored, restored.items[0]!)).toEqual(previous);
   });
 });
 

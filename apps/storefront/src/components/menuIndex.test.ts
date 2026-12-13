@@ -21,6 +21,7 @@ const menu: MenuData = {
       nameEn: 'Iced Latte',
       priceMinor: 18000,
       available: true,
+      optionGroups: [],
     },
     {
       id: 'cevizli-brownie',
@@ -29,6 +30,7 @@ const menu: MenuData = {
       nameEn: 'Walnut Brownie',
       priceMinor: 35000,
       available: false,
+      optionGroups: [],
     },
   ],
 };

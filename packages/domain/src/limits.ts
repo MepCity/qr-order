@@ -19,3 +19,14 @@ export const ORDER_LIMITS = Object.freeze({
  * cost 0, and sums of amounts may be 0.
  */
 export const MIN_UNIT_PRICE_MINOR = 1;
+
+/**
+ * Product options (docs/menu-secenekleri.md). The writer (checkTenantDefinition) enforces the
+ * counts, the API schema the selections per line; the database mirrors the per-group selection
+ * bound (option_groups.max_select <= 20, line_selections.position < 20).
+ */
+export const OPTION_LIMITS = Object.freeze({
+  maxGroupsPerProduct: 10,
+  maxChoicesPerGroup: 30,
+  maxSelectionsPerLine: 20,
+} as const);

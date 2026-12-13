@@ -13,7 +13,7 @@ const body = {
 describe('fingerprint', () => {
   it('is versioned and deterministic', () => {
     const a = fingerprint(parsed(body));
-    expect(a).toMatch(/^v2:[a-f0-9]{64}$/);
+    expect(a).toMatch(/^v3:[a-f0-9]{64}$/);
     expect(fingerprint(parsed(structuredClone(body)))).toBe(a);
   });
 
@@ -57,6 +57,10 @@ describe('fingerprint', () => {
     ['product', { items: [{ ...body.items[0], productId: 'latte' }] }],
     ['line note', { items: [{ ...body.items[0], note: 'Buzsuz' }] }],
     ['line count', { items: [body.items[0], body.items[0]] }],
+    [
+      'selection',
+      { items: [{ ...body.items[0], selections: [{ groupId: 'g', choiceIds: ['a'] }] }] },
+    ],
   ])('changes when the %s changes', (_name, change) => {
     expect(fingerprint(parsed({ ...body, ...change }))).not.toBe(fingerprint(parsed(body)));
   });
@@ -66,6 +70,59 @@ describe('fingerprint', () => {
     const b = { productId: 'b-1', expectedUnitMinor: 100, quantity: 1 };
     expect(fingerprint(parsed({ ...body, items: [a, b] }))).not.toBe(
       fingerprint(parsed({ ...body, items: [b, a] })),
+    );
+  });
+
+  it('ignores the order of selections and treats omitted selections like an empty list', () => {
+    const line = body.items[0];
+    const a = {
+      ...body,
+      items: [
+        {
+          ...line,
+          selections: [
+            { groupId: 'sut-secimi', choiceIds: ['yulaf'] },
+            { groupId: 'cikarilacak-malzeme', choiceIds: ['sogan', 'tursu'] },
+          ],
+        },
+      ],
+    };
+    const b = {
+      ...body,
+      items: [
+        {
+          ...line,
+          selections: [
+            { groupId: 'cikarilacak-malzeme', choiceIds: ['tursu', 'sogan'] },
+            { groupId: 'sut-secimi', choiceIds: ['yulaf'] },
+          ],
+        },
+      ],
+    };
+    expect(fingerprint(parsed(a))).toBe(fingerprint(parsed(b)));
+    expect(fingerprint(parsed({ ...body, items: [{ ...line, selections: [] }] }))).toBe(
+      fingerprint(parsed(body)),
+    );
+    // An entry without a choice validates like an absent one, so it fingerprints alike too.
+    expect(
+      fingerprint(
+        parsed({
+          ...body,
+          items: [{ ...line, selections: [{ groupId: 'sut-secimi', choiceIds: [] }] }],
+        }),
+      ),
+    ).toBe(fingerprint(parsed(body)));
+  });
+
+  it('tells different selections of the same product apart', () => {
+    const line = body.items[0];
+    const oat = { ...line, selections: [{ groupId: 'sut-secimi', choiceIds: ['yulaf'] }] };
+    const soy = { ...line, selections: [{ groupId: 'sut-secimi', choiceIds: ['soya'] }] };
+    expect(fingerprint(parsed({ ...body, items: [oat] }))).not.toBe(
+      fingerprint(parsed({ ...body, items: [soy] })),
+    );
+    expect(fingerprint(parsed({ ...body, items: [oat, soy] }))).not.toBe(
+      fingerprint(parsed({ ...body, items: [soy, oat] })),
     );
   });
 });

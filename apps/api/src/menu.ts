@@ -1,6 +1,6 @@
-import { localize, negotiateLocale } from '@qr/domain';
+import { isOrderable, localize, negotiateLocale } from '@qr/domain';
 import type { PoolClient } from 'pg';
-import { loadMenu } from './menu.repository.js';
+import { loadCatalog, type Catalog } from './menu.repository.js';
 import type { Point } from './point.repository.js';
 import { orderingStatus, pointSettings, publicSettings } from './settings.js';
 import { usableVisitId } from './visits.repository.js';
@@ -28,7 +28,9 @@ export async function guestMenu(db: PoolClient, p: Point, choice: LocaleChoice) 
       settings.resolved.visit.mode === 'AUTO' || (await usableVisitId(db, p)) !== null,
     at: new Date(),
   });
-  const menu = menuId ? await loadMenu(db, menuId) : { sections: [], items: [] };
+  const menu: Catalog = menuId
+    ? await loadCatalog(db, menuId, null)
+    : { sections: [], items: [], options: new Map() };
   const text = (value: Readonly<Record<string, string>>) => localize(value, locale, defaultLocale);
   return {
     mode: 'DEMO',
@@ -47,13 +49,29 @@ export async function guestMenu(db: PoolClient, p: Point, choice: LocaleChoice) 
       name: text(section.name),
       items: menu.items
         .filter((item) => item.sectionId === section.id)
-        .map((item) => ({
-          id: item.productId,
-          name: text(item.name),
-          ...(item.description ? { description: text(item.description) } : {}),
-          priceMinor: item.priceMinor,
-          available: item.available,
-        })),
+        .map((item) => {
+          const groups = menu.options.get(item.productId) ?? [];
+          return {
+            id: item.productId,
+            name: text(item.name),
+            ...(item.description ? { description: text(item.description) } : {}),
+            priceMinor: item.priceMinor,
+            // Not orderable now when a required group has too few choices on sale.
+            available: item.available && isOrderable(groups),
+            optionGroups: groups.map((group) => ({
+              id: group.id,
+              name: text(group.name),
+              min: group.min,
+              max: group.max,
+              choices: group.choices.map((choice) => ({
+                id: choice.id,
+                name: text(choice.name),
+                priceDeltaMinor: choice.priceDeltaMinor,
+                available: choice.available,
+              })),
+            })),
+          };
+        }),
     })),
   };
 }

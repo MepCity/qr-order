@@ -61,7 +61,15 @@ for (const [code, payment, state, price] of cases) {
       payment,
       policyVersion: expect.stringMatching(/^[a-f0-9]{32}$/),
       note: orderNote,
-      items: [{ productId: 'iced-latte', expectedUnitMinor: price, quantity: 1, note: itemNote }],
+      items: [
+        {
+          productId: 'iced-latte',
+          expectedUnitMinor: price,
+          quantity: 1,
+          note: itemNote,
+          selections: [],
+        },
+      ],
     });
     expect(await response.json()).toMatchObject({
       state,
@@ -207,7 +215,12 @@ test('Ürün penceresi klavye odağını alır ve Escape ile ürüne geri verir'
   const dialog = page.getByRole('dialog', { name: 'Iced Latte' });
   await expect(dialog.getByRole('heading', { name: 'Iced Latte' })).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(dialog.getByTestId('item-note')).toBeFocused();
+  // The options come first: the milk group's checked "None".
+  await expect(
+    dialog
+      .getByRole('radiogroup', { name: 'Süt seçimi' })
+      .getByRole('radio', { name: 'Yok', exact: true }),
+  ).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   await expect(latte).toBeFocused();
@@ -228,8 +241,8 @@ test('Uzun listenin sonunda kategori seçimi ilk sonucu görünür kılar', asyn
   const heading = page.getByRole('heading', { name: 'Kampanyalar' });
   await expect(heading).toBeInViewport({ ratio: 1 });
   await expect(page.getByTestId('product-cajun-tavuk-icecek')).toBeInViewport();
-  // Sold-out items open read-only details (hardening.spec.ts) but cannot be quick-added.
-  await expect(page.getByTestId('quick-add-cajun-tavuk-icecek')).toHaveCount(0);
+  // The set menu was closed until it had options (options.spec.ts orders it end to end).
+  await expect(page.getByTestId('quick-add-cajun-tavuk-icecek')).toBeVisible();
   await expect
     .poll(async () => {
       const label = await heading.boundingBox();
@@ -262,7 +275,7 @@ test('Kadıköy masası ortak ürünü Kadıköy fiyatıyla gösterir ve o fiyat
   const response = await responsePromise;
   expect(response.ok()).toBe(true);
   expect(response.request().postDataJSON().items).toEqual([
-    { productId: 'espresso', expectedUnitMinor: 12000, quantity: 1, note: '' },
+    { productId: 'espresso', expectedUnitMinor: 12000, quantity: 1, note: '', selections: [] },
   ]);
   expect(await response.json()).toMatchObject({
     totalMinor: 12000,

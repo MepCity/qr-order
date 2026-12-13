@@ -1,5 +1,12 @@
 import { z } from 'zod';
-import { MIN_UNIT_PRICE_MINOR, ORDER_LIMITS, PAYMENT_METHODS, normalizeNote } from '@qr/domain';
+import {
+  MIN_UNIT_PRICE_MINOR,
+  OPTION_ID_PATTERN,
+  OPTION_LIMITS,
+  ORDER_LIMITS,
+  PAYMENT_METHODS,
+  normalizeNote,
+} from '@qr/domain';
 import { badRequest } from './errors.js';
 
 const note = z
@@ -21,6 +28,24 @@ export const localeQuery = z
   .optional();
 export const requestKey = z.uuid();
 
+const optionId = z.string().regex(OPTION_ID_PATTERN);
+const { maxGroupsPerProduct, maxSelectionsPerLine } = OPTION_LIMITS;
+
+/**
+ * What the guest chose for one line. The shape and the overall size are checked here (400);
+ * whether the groups and choices fit the product is a 422 INVALID_SELECTION from the order.
+ */
+const selections = z
+  .array(
+    z.strictObject({
+      groupId: optionId,
+      choiceIds: z.array(optionId).max(maxSelectionsPerLine),
+    }),
+  )
+  .max(maxGroupsPerProduct)
+  .refine((list) => list.reduce((n, s) => n + s.choiceIds.length, 0) <= maxSelectionsPerLine)
+  .default([]);
+
 const line = z.strictObject({
   productId: z
     .string()
@@ -30,6 +55,7 @@ const line = z.strictObject({
   expectedUnitMinor: z.int().min(MIN_UNIT_PRICE_MINOR),
   quantity: z.int().min(ORDER_LIMITS.minQuantity).max(ORDER_LIMITS.maxQuantity),
   note,
+  selections,
 });
 
 // The same product may appear on several lines (e.g. different notes or guests' shares);

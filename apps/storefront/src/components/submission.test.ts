@@ -30,6 +30,7 @@ const latte = {
   categoryId: 'iced',
   available: true,
   priceMinor: 18000,
+  optionGroups: [],
 };
 const token = 'a'.repeat(64);
 const draft: Cart = { token, items: [makeItem(latte, 2, 'Az buz')], note: 'Birlikte' };
@@ -275,9 +276,21 @@ describe('pending attempt across tabs', () => {
       JSON.stringify({ ...valid, body: { ...valid.body, payment: 'CASH' } }),
       JSON.stringify({ ...valid, body: { ...valid.body, items: [{ productId: 'x' }] } }),
       JSON.stringify({ ...valid, body: { ...valid.body, policyVersion: 1 } }),
+      // A line in the shape stored before options existed (no selections).
+      JSON.stringify({
+        ...valid,
+        body: { ...valid.body, items: valid.body.items.map(({ selections: _s, ...old }) => old) },
+      }),
+      JSON.stringify({
+        ...valid,
+        body: {
+          ...valid.body,
+          items: valid.body.items.map((i) => ({ ...i, selections: [{ groupId: 'Süt' }] })),
+        },
+      }),
     ];
     for (const text of broken) {
-      memory.set('qr:pending:v3:salon-12', text);
+      memory.set('qr:pending:v4:salon-12', text);
       expect(readPending('salon-12', now)).toBeUndefined();
       expect(memory.size).toBe(0);
     }
@@ -289,7 +302,7 @@ describe('pending attempt across tabs', () => {
   it('rejects a tab cart whose pending attempt is malformed', () => {
     const memory = installStorage('sessionStorage');
     memory.set(
-      'qr:cart:v3:salon-12',
+      'qr:cart:v4:salon-12',
       JSON.stringify({ ...draft, pending: { key: 'x', body: { items: [] } } }),
     );
     expect(readCart('salon-12')).toEqual({ items: [], note: '' });
@@ -317,7 +330,7 @@ describe('storage slot', () => {
     expect(slot).not.toContain(qr.toLowerCase());
   });
 
-  it('removes entries under the old token-bearing keys and keeps everything else', () => {
+  it('removes entries under old keys (token-bearing or without selections), nothing else', () => {
     const local = installStorage('localStorage');
     const session = installStorage('sessionStorage');
     const asStorage = (memory: Map<string, string>) => () =>
@@ -330,10 +343,12 @@ describe('storage slot', () => {
       }) as unknown as Storage;
     local.set('qr:pending:v2:' + qr, '{}');
     local.set('qr:pending:v3:abc', '{}');
+    local.set('qr:pending:v4:abc', '{}');
     session.set('qr:cart:v2:' + qr, '{}');
+    session.set('qr:cart:v3:abc', '{}');
     session.set('menu-language', 'en');
     forgetLegacyKeys([asStorage(local), asStorage(session)]);
-    expect([...local.keys(), ...session.keys()]).toEqual(['qr:pending:v3:abc', 'menu-language']);
+    expect([...local.keys(), ...session.keys()]).toEqual(['qr:pending:v4:abc', 'menu-language']);
   });
 });
 

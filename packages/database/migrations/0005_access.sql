@@ -1,6 +1,7 @@
 -- Access for the roles created by provisioning (src/provision.ts):
 --   qr_runtime    guest API: reads catalogue and settings, opens AUTO visits and records their
---                 activity, inserts sessions, rounds and lines (the database writes the event)
+--                 activity, inserts sessions, rounds, lines and their selections (the database
+--                 writes the event)
 --   qr_worker     cleanup job (apps/worker): closes idle AUTO visits and deletes expired, unused
 --                 sessions across tenants, nothing else
 --   qr_directory  NOLOGIN; owns the two cross-tenant lookups (resolve_qr_link, guest_has_rounds)
@@ -17,7 +18,7 @@ REVOKE ALL ON FUNCTION current_tenant(), current_actor(), is_locale(text),
   is_localized_text(jsonb), is_locale_list(text[]), touch_updated_at(), reject_change(),
   idle_deadline(timestamptz, integer), settings_next_version(), settings_record_history(),
   visits_activity_forward(), round_admission(), round_total_matches_lines(),
-  round_submitted_event() FROM PUBLIC;
+  line_selection_admission(), round_submitted_event() FROM PUBLIC;
 -- Every tenant_scope policy calls current_tenant(), so each role subject to one needs it.
 GRANT EXECUTE ON FUNCTION current_tenant() TO qr_runtime, qr_worker, qr_directory;
 GRANT EXECUTE ON FUNCTION idle_deadline(timestamptz, integer) TO qr_runtime, qr_worker;
@@ -54,9 +55,10 @@ REVOKE CREATE ON SCHEMA public FROM qr_directory;
 -- their version always come from one snapshot, and the client's version is compared against that
 -- snapshot. The visit row is the only row an order writes to besides its own inserts; that write
 -- serialises the rounds of one visit (spend limit). Hence no UPDATE grant on tenants, branches,
--- areas, points or menu items, and no FOR SHARE/FOR UPDATE on them.
+-- areas, points, menu items or options, and no FOR SHARE/FOR UPDATE on them.
 GRANT SELECT ON tenants, brands, branches, areas, service_points, settings, products, menus,
-  menu_sections, menu_items, menu_bindings, visits, guests, rounds, lines TO qr_runtime;
+  menu_sections, menu_items, menu_bindings, option_groups, option_choices, product_option_groups,
+  menu_choice_overrides, visits, guests, rounds, lines, line_selections TO qr_runtime;
 
 GRANT INSERT (tenant_id, id, point_id, mode, idle_minutes) ON visits TO qr_runtime;
 GRANT UPDATE (last_activity_at, closed_at) ON visits TO qr_runtime;
@@ -85,8 +87,10 @@ GRANT INSERT (tenant_id, id, visit_id, token_hash) ON guests TO qr_runtime;
 -- them and has no right on outbox.
 GRANT INSERT (tenant_id, id, visit_id, guest_id, point_id, menu_id, request_key, fingerprint,
   payment_method, settings_version, settings, state, total_minor, note) ON rounds TO qr_runtime;
-GRANT INSERT (tenant_id, round_id, position, product_id, name, unit_minor, tax_rate_bp, quantity,
-  note) ON lines TO qr_runtime;
+GRANT INSERT (tenant_id, round_id, position, product_id, name, base_minor, unit_minor,
+  tax_rate_bp, station, quantity, note) ON lines TO qr_runtime;
+GRANT INSERT (tenant_id, round_id, line_position, position, group_id, choice_id, group_name,
+  choice_name, price_delta_minor, product_id, station) ON line_selections TO qr_runtime;
 
 -- ---------------------------------------------------------------------------------------------
 -- qr_worker

@@ -2,6 +2,12 @@ import type { PaymentMethod, SettingsDocument } from '@qr/domain';
 import type { ProductDefinition, SectionDefinition, TenantDefinition } from '@qr/database';
 import { atasehirCatalog } from './atasehir-catalog.js';
 import { kadikoyProducts, kadikoySections } from './kadikoy-menu.js';
+import {
+  ATASEHIR_OVERRIDES,
+  KADIKOY_OVERRIDES,
+  LUWI_OPTION_GROUPS,
+  LUWI_PRODUCT_OPTIONS,
+} from './luwi-options.js';
 
 /**
  * VAT rates are placeholders that have not been checked with the venue or an accountant:
@@ -43,16 +49,13 @@ const ATASEHIR_SECTION_ORDER = [
   'mesrubatlar',
 ] as const;
 
-/** Bundles that need a drink or burger choice before a ticket is actionable (no options yet). */
-export const BUNDLES_WITHOUT_OPTIONS: ReadonlySet<string> = new Set([
-  'cajun-tavuk-icecek',
-  'karisik-pizza-icecek',
-  'burger-cesitleri-icecek',
-  'kusbasi-kasarli-pide-icecek',
-  '2-lahmacun-icecek-sutlac',
-]);
-
 const KADIKOY_KITCHEN = new Set(['tatlilar', 'sandvicler']);
+
+/** The option groups of a product (luwi-options.ts), omitted when it has none. */
+const optionsOf = (id: string) => {
+  const groups = LUWI_PRODUCT_OPTIONS.get(id);
+  return groups ? { optionGroups: groups } : {};
+};
 
 function luwiProducts(): ProductDefinition[] {
   const products: ProductDefinition[] = atasehirCatalog.items.map((item) => ({
@@ -60,6 +63,7 @@ function luwiProducts(): ProductDefinition[] {
     name: { tr: item.name, en: item.nameEn },
     taxRateBp: FOOD_TAX_BP,
     station: BAR_SECTIONS.has(item.categoryId) ? 'BAR' : 'KITCHEN',
+    ...optionsOf(item.id),
   }));
   const sectionOf = new Map(
     kadikoySections.flatMap((section) => section.items.map(([id]) => [id, section.id] as const)),
@@ -71,6 +75,7 @@ function luwiProducts(): ProductDefinition[] {
       name: product.name,
       taxRateBp: product.merchandise ? MERCHANDISE_TAX_BP : FOOD_TAX_BP,
       station: product.merchandise ? 'COUNTER' : KADIKOY_KITCHEN.has(section) ? 'KITCHEN' : 'BAR',
+      ...optionsOf(product.id),
     });
   }
   return products;
@@ -85,11 +90,7 @@ function atasehirSections(): SectionDefinition[] {
       name: { tr: category.name, en: category.nameEn },
       items: atasehirCatalog.items
         .filter((item) => item.categoryId === id)
-        .map((item) => ({
-          productId: item.id,
-          priceMinor: item.priceMinor,
-          available: !BUNDLES_WITHOUT_OPTIONS.has(item.id),
-        })),
+        .map((item) => ({ productId: item.id, priceMinor: item.priceMinor })),
     };
   });
 }
@@ -122,9 +123,20 @@ export const luwi: TenantDefinition = {
   capabilities: ['ONLINE', 'PAY_LATER', 'ROOM_CHARGE'],
   settings: { ...methods('ONLINE', 'PAY_LATER', 'ROOM_CHARGE'), visit: AUTO_TABLES },
   products: luwiProducts(),
+  optionGroups: LUWI_OPTION_GROUPS,
   menus: [
-    { key: 'atasehir', name: 'Ataşehir', sections: atasehirSections() },
-    { key: 'kadikoy', name: 'Kadıköy', sections: kadikoyMenuSections() },
+    {
+      key: 'atasehir',
+      name: 'Ataşehir',
+      sections: atasehirSections(),
+      choiceOverrides: ATASEHIR_OVERRIDES,
+    },
+    {
+      key: 'kadikoy',
+      name: 'Kadıköy',
+      sections: kadikoyMenuSections(),
+      choiceOverrides: KADIKOY_OVERRIDES,
+    },
   ],
   brands: [
     {

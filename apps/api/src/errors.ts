@@ -1,3 +1,5 @@
+import type { SelectionIssueReason } from '@qr/domain';
+
 export type ErrorCode =
   | 'INVALID_REQUEST'
   | 'INVALID_JSON'
@@ -16,6 +18,7 @@ export type ErrorCode =
   | 'METHOD_UNAVAILABLE'
   | 'ITEM_UNAVAILABLE'
   | 'PRICE_CHANGED'
+  | 'INVALID_SELECTION'
   | 'REQUEST_KEY_REUSED'
   | 'IN_PROGRESS'
   | 'TOTAL_LIMIT'
@@ -27,10 +30,20 @@ export type ErrorCode =
 export type ItemIssueReason = 'PRICE_CHANGED' | 'ITEM_UNAVAILABLE';
 
 export interface ItemIssue {
+  /** The first basket line (0-based) the issue was found on. */
+  readonly index: number;
   readonly productId: string;
   readonly reason: ItemIssueReason;
-  /** Present for PRICE_CHANGED: the server price the guest should confirm. */
+  /** Present for PRICE_CHANGED: the server price, with the line's selections, to confirm. */
   readonly currentUnitMinor?: number;
+}
+
+/** One problem with the selections of one basket line (INVALID_SELECTION). */
+export interface SelectionItemIssue {
+  readonly index: number;
+  readonly productId: string;
+  readonly groupId?: string;
+  readonly reason: SelectionIssueReason;
 }
 
 /** Why a point does not take orders right now; see orderingStatus in settings.ts. */
@@ -44,7 +57,9 @@ export type ClosedReason =
   | 'POINT_CLOSED';
 
 export type ErrorDetails =
-  { readonly items: readonly ItemIssue[] } | { readonly reason: ClosedReason };
+  | { readonly items: readonly ItemIssue[] }
+  | { readonly items: readonly SelectionItemIssue[] }
+  | { readonly reason: ClosedReason };
 
 export interface ErrorBody {
   readonly statusCode: number;
@@ -70,4 +85,5 @@ export const unauthorized = (code: ErrorCode) => new ApiError(401, code);
 export const notFound = (code: ErrorCode) => new ApiError(404, code);
 export const conflict = (code: ErrorCode, details?: ErrorDetails) =>
   new ApiError(409, code, details);
-export const unprocessable = (code: ErrorCode) => new ApiError(422, code);
+export const unprocessable = (code: ErrorCode, details?: ErrorDetails) =>
+  new ApiError(422, code, details);

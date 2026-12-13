@@ -1,6 +1,6 @@
 # Veri modeli tasarımı (B aşaması)
 
-Durum: B1 (şema, roller, geçişler, ayarlar, menü, QR anahtarları, örnek veri) ve B2 (R1–R8 düzeltmeleri, ziyaret yaşam döngüsü, oturum hız sınırı, temizlik işi) uygulandı. Uygulamadaki sapmalar en altta.
+Durum: B1 (şema, roller, geçişler, ayarlar, menü, QR anahtarları, örnek veri) ve B2 (R1–R8 düzeltmeleri, ziyaret yaşam döngüsü, oturum hız sınırı, temizlik işi) uygulandı. C1 ürün seçeneklerini ve set menüleri ekledi ([menu-secenekleri.md](menu-secenekleri.md)). Uygulamadaki sapmalar en altta.
 
 ## Hedefler
 
@@ -81,7 +81,7 @@ Turun değişmezlerini veritabanı zorlar, yazan kod değil (`0004_ordering.sql`
 - `rounds_state_follows_method` (`CHECK`): başlangıç durumu ödeme yönteminden çıkar. Doğruluk kaynağı `@qr/domain` içindeki `initialRoundState`’tir; şema testi ikisini karşılaştırır.
 - `total_matches_lines` (`DEFERRABLE INITIALLY DEFERRED` kısıt tetikleyicisi, `rounds` ve `lines` üzerinde): işlem sonunda her turun en az bir satırı olmalı ve toplamı satırların toplamına eşit olmalı.
 - `submitted` (`AFTER INSERT`, `SECURITY DEFINER`): `ROUND_SUBMITTED` olayını tur satırından üretir. `qr_runtime`’ın `outbox` üzerinde hiçbir yazma yetkisi yoktur.
-- `qr_runtime` `rounds` ve `lines` üzerinde `UPDATE` ve `DELETE` yetkisi taşımaz; kaydedilmiş tur değişmez.
+- `qr_runtime` `rounds` ve `lines` üzerinde `UPDATE` ve `DELETE` yetkisi taşımaz; kaydedilmiş tur değişmez. `lines_immutable` tetikleyicisi satır güncellemesini sahip dahil herkes için reddeder (silme tur toplamını ve seçimlerin yabancı anahtarını bozar).
 
 İlk ayar anahtarları: sipariş açık/kapalı, ödeme yöntemleri, ziyaret açılış biçimi ve boşta kalma süresi, personel onayı, garson çağırma, sipariş notu, servis saatleri, harcama limiti.
 
@@ -95,9 +95,25 @@ Turun değişmezlerini veritabanı zorlar, yazan kod değil (`0004_ordering.sql`
 | `menu_items`    | Ürünün bir menüdeki yeri: kategori, sıra, fiyat (kuruş), satış durumu                   |
 | `menu_bindings` | Hangi şube, alan veya servis noktasının hangi menüyü kullandığı (en alttaki geçerli)    |
 
+Seçenekler ve set menüler (C1):
+
+| Tablo                   | İçerik                                                                                                                                   |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `option_groups`         | İşletme düzeyinde seçenek grubu: çok dilli ad, `min_select` (0–20), `max_select` (`greatest(min_select, 1)`–20), zaman ve arşiv alanları |
+| `option_choices`        | Grubun seçeneği: çok dilli ad, sıra, `price_delta_minor >= 0`, isteğe bağlı bileşen ürün (`product_id`), satış durumu, zaman ve arşiv    |
+| `product_option_groups` | Ürünün hangi grupları hangi sırayla sunduğu                                                                                              |
+| `menu_choice_overrides` | Bir menüde seçeneğin farkı ve/veya satış durumu; `NULL` alan ezilmez, hiçbir şeyi ezmeyen satır reddedilir                               |
+| `line_selections`       | Satırla satılan seçimlerin kopyası: grup ve seçenek kimliği ve adı (şube dili), fark, bileşen ürün ve istasyonu                          |
+
+`lines` ayrıca `base_minor` (seçeneksiz menü fiyatı) ve `station` (ürünün istasyonu) taşır; `unit_minor >= base_minor` denetlenir. `unit_minor = base_minor + seçilen farklar` kuralını sipariş kaydı tek işlemde yazar ve testleri sınar; veritabanı bu toplamı denetlemez. Satırın tamamı ana ürünün vergi oranıyla kaydedilir; farklı oranlı bileşenlerin paylaştırılması H aşamasına bırakıldı.
+
+Sayısal sınırlar `@qr/domain` içindeki `OPTION_LIMITS`’tedir: ürün başına en çok 10 grup, grup başına en çok 30 seçenek, satır başına en çok 20 seçim. Grup ve seçenek sayısını yazma katmanı (`checkTenantDefinition`) denetler; ayrıca bir ürünün gruplarının `max` toplamı 20’yi geçemez, zorunlu grubun seçenek sayısı `min`’den az olamaz, her zorunlu grupta satışta ve farksız (`price_delta_minor = 0`) en az bir seçenek bulunmalıdır. Böylece menüdeki taban fiyat tanımda sipariş edilebilir bir fiyattır; menüye özel ezme, kapatma veya arşivleme bunu sonradan bozabilir ve yazıcı bunu engellemez. Fark ve `available` alanları tür ve aralık (int4) bakımından da yazarken denetlenir. Veritabanı seçim sayısının üst sınırını (`max_select <= 20`, `line_selections.position < 20`) yansıtır. Satıra eklenen seçimi API ayrıca 400 ile sınırlar.
+
+Tüm yabancı anahtarlar işletmeyi içerir (`(tenant_id, …)`), bu yüzden başka işletmenin grubu, seçeneği, menüsü veya ürünü hiçbir tabloda kullanılamaz. Her yabancı anahtarın dizini vardır.
+
 Çok dilli metinler `{ "tr": "…", "en": "…" }` biçiminde `jsonb` tutulur; şubenin varsayılan dili zorunludur. `name` / `name_en` sütun çifti kalkar, üçüncü dil şema değişikliği gerektirmez.
 
-Vergi oranı baz puan olarak tamsayıdır (ör. `1000` = %10). Seçenekler ve set menüler C aşamasında bu modele eklenir.
+Vergi oranı baz puan olarak tamsayıdır (ör. `1000` = %10).
 
 ## Roller ve geçişler
 
@@ -107,6 +123,8 @@ Vergi oranı baz puan olarak tamsayıdır (ör. `1000` = %10). Seçenekler ve se
 | `qr_runtime` | Misafir API'si                               | Bugünkü dar yetkiler. `BYPASSRLS` yoktur.                  |
 | `qr_staff`   | Personel ve yönetim API'si (D aşaması)       | Yazma yetkileri; yine satır düzeyinde güvenlik altındadır. |
 | `qr_worker`  | Temizlik işi (`apps/worker`), ileride outbox | Yalnız işin dokunduğu sütunlar ve satırlar; bkz. aşağıda.  |
+
+`qr_runtime` seçenek tanım tablolarını (`option_groups`, `option_choices`, `product_option_groups`, `menu_choice_overrides`) yalnız okur; `line_selections` üzerinde okuma ve sütun düzeyinde ekleme yetkisi vardır, güncelleme ve silme yoktur.
 
 `qr_runtime`’ın her `INSERT` yetkisi sütun düzeyindedir: sunucunun belirlediği sütunlar (`created_at`, `opened_at`, `last_activity_at`, `expires_at`, `attempts`, `processed_at`) varsayılanla dolar ve seçilemez. `UPDATE` yalnız `visits(last_activity_at, closed_at)` üzerindedir: hareket zamanı veritabanı saatine sınırlanır ve geri gitmez, `AUTO` ziyaret ancak kapanış süresi dolduktan sonra ve o ana kapatılabilir, `STAFF`/`STAY` ziyaret açılamaz. `rounds` için şube, alan, etiket ve para birimi sütunlarına, `outbox`’a ise hiç yazamaz. Hiyerarşide (`tenants` dahil) `UPDATE` yetkisi ve satır kilidi yoktur.
 
@@ -158,3 +176,11 @@ Luwi örnek verisi `@qr/catalog` içinden ayrı bir örnek veri paketine taşın
 - **Tarayıcı depolaması.** Sepet ve bekleyen sipariş anahtarları ham QR anahtarını değil, `SHA-256("qr-storage:" + anahtar)` değerinin ilk 128 bitini içerir. Eski biçimli kayıtlar ilk açılışta silinir. Web Crypto olmayan (güvensiz kökenli, ör. LAN adresinden `http`) sayfada aynı özet saf JavaScript SHA-256 ile hesaplanır (`apps/storefront/src/components/sha256.ts`); anahtar her bağlamda aynıdır.
 - **İşletme bağlamı denetimi** depo genelindedir: `packages/database/test/unit/tenant-context.test.ts` her `apps/*` ve `packages/*` uygulama dosyasında `set_config` (satırlara bölünmüş dahil), `SET qr.tenant`, `PGOPTIONS`, bağlantı adresinde `options=` ve `pg` `Pool`/`Client` yapılandırmasında `options` alanını arar; ESLint aynı kalıpları düzenleme sırasında işaretler. Bağlamın veritabanında zorlanması personel API’siyle (D) ele alınacak.
 - **Hız sınırı** API sürecinin belleğindedir (`apps/api/src/rate-limit`). Birden çok API sürecine geçildiğinde `RateLimiter` arayüzünün paylaşımlı bir uygulaması gerekir; o zamana kadar sınırlar süreç başınadır.
+
+## Uygulama notları ve sapmalar (C1)
+
+- **Tablolar taban geçişlerine eklendi** (karar 11): tanım tabloları `0003_menu.sql`, `line_selections` ile `lines.base_minor`/`lines.station` `0004_ordering.sql`, yetkiler `0005_access.sql` içinde.
+- **Seçimler satırla birlikte yazılır.** `line_selections` üzerindeki `admission` tetikleyicisi (`line_selection_admission`) iki koşul ister: seçimin satırı bu işlemde eklenmiş olmalı (`lines.xmin = pg_current_xact_id()::xid`; satırlar güncellenemediği için satırı son yazan, onu ekleyendir) ve satırın turunun `created_at` değeri bu işlemin zamanı olmalı (`transaction_timestamp()`; 32 bitlik `xmin` dört milyar işlem sonra tekrarlanabildiği için ikinci koşul). Böylece kayıtlı bir satıra, turu sonradan güncellense bile, seçim eklenemez (`line_selections_with_round`). `qr_runtime` `rounds.created_at` yazamaz (varsayılan `now()`). Satırlar için ayrı kural gerekmez, çünkü sonradan eklenen satır tur toplamını bozar. Satır bir kayıt noktası (savepoint) içinde eklenirse alt işlem kimliği taşır ve seçim reddedilir; hiçbir yazar kayıt noktası kullanmaz.
+- **Tek anlık görüntü.** Sipariş ve menü, ürünleri, fiyatları ve seçenek gruplarını tek SQL ifadesinde okur (`loadCatalog`, `apps/api/src/menu.repository.ts`); READ COMMITTED altında iki ayrı ifade, arada onaylanan bir değişikliğin yarısını görebilirdi.
+- **Menüde görünürlük.** Arşivlenmiş grup ve seçenek, hiç seçeneği kalmayan isteğe bağlı grup misafire gösterilmez. Bileşen ürünü arşivlenmiş seçenek satışta değil sayılır. Ürünün `menu_items` satış durumu bileşenlerin durumuna bakmaz.
+- **Örnek veri** (`packages/sample-data/src/luwi-options.ts`) varsayımdır ve kodda böyle işaretlidir. Süt seçimi isteğe bağlıdır (seçim yoksa standart süt), böylece seçeneksiz kahve siparişi geçerli kalır. Set menülerde içecek seçimi zorunludur; ana ürün seçimi yalnız ana ürünü gerçekten seçilen "Burger Çeşitleri + İçecek" setinde vardır, tek ana ürünlü setlerde ürünün kendisi ana üründür. Ataşehir’de badem sütü kapalı, Kadıköy’de bitki sütleri ve shot Kadıköy’ün ayrı ürün olarak yayımladığı fiyatlarla ezilir. İkinci işletmenin (`ornek`) kendi grubu (`surup-secimi`) vardır.

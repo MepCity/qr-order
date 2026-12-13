@@ -67,7 +67,8 @@ describe('menu', () => {
     expect(kampanyalar.items.map((i: { id: string }) => i.id)).toEqual(
       atasehirCatalog.items.filter((i) => i.categoryId === 'kampanyalar').map((i) => i.id),
     );
-    expect(items.filter((i) => !i.available)).toHaveLength(5);
+    // The set menus take their drink as an option now: every item is orderable.
+    expect(items.filter((i) => !i.available)).toEqual([]);
   });
 
   it('keeps branch payment settings and the second tenant apart', async () => {
@@ -76,7 +77,24 @@ describe('menu', () => {
     const b = await menu(other);
     expect(b.brand).toEqual({ name: 'Örnek Kahve', theme: 'default' });
     expect(itemsOf(b)).toEqual([
-      { id: 'iced-latte', name: 'Iced Latte', priceMinor: 9000, available: true },
+      {
+        id: 'iced-latte',
+        name: 'Iced Latte',
+        priceMinor: 9000,
+        available: true,
+        optionGroups: [
+          {
+            id: 'surup-secimi',
+            name: 'Şurup',
+            min: 0,
+            max: 1,
+            choices: [
+              { id: 'vanilya', name: 'Vanilya', priceDeltaMinor: 1000, available: true },
+              { id: 'karamel', name: 'Karamel', priceDeltaMinor: 1000, available: true },
+            ],
+          },
+        ],
+      },
     ]);
     expect(b.settings.version).not.toBe((await menu(cafe)).settings.version);
   });
@@ -97,7 +115,14 @@ describe('menu', () => {
     expect(order.status).toBe(201);
     expect(order.data.totalMinor).toBe(12000);
     expect(order.data.items).toEqual([
-      { productId: 'espresso', name: 'Espresso', quantity: 1, unitMinor: 12000, note: '' },
+      {
+        productId: 'espresso',
+        name: 'Espresso',
+        quantity: 1,
+        unitMinor: 12000,
+        note: '',
+        selections: [],
+      },
     ]);
     const { rows } = await owned(
       api,
@@ -114,7 +139,9 @@ describe('menu', () => {
       items: [{ productId: 'espresso', expectedUnitMinor: 10000, quantity: 1 }],
     });
     expect(stale.data.details).toEqual({
-      items: [{ productId: 'espresso', reason: 'PRICE_CHANGED', currentUnitMinor: 12000 }],
+      items: [
+        { index: 0, productId: 'espresso', reason: 'PRICE_CHANGED', currentUnitMinor: 12000 },
+      ],
     });
     // A product only on the other branch's menu is not orderable here.
     const elsewhere = await submit(kadikoy, await guest(kadikoy), {
@@ -221,7 +248,7 @@ describe('archived rows', () => {
       });
       expect(r.data).toMatchObject({
         message: 'ITEM_UNAVAILABLE',
-        details: { items: [{ productId, reason: 'ITEM_UNAVAILABLE' }] },
+        details: { items: [{ index: 0, productId, reason: 'ITEM_UNAVAILABLE' }] },
       });
     }
     await archive('UPDATE menu_sections SET archived_at = now() WHERE menu_id = $1', [v.menuId]);

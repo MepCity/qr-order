@@ -197,24 +197,99 @@ END
 $$;
 CREATE TRIGGER admission BEFORE INSERT ON rounds FOR EACH ROW EXECUTE FUNCTION round_admission();
 
--- Each line keeps what was sold: the name in the branch default locale, unit price and tax rate.
+-- Each line keeps what was sold: the name in the branch default locale, the menu price without
+-- options (base_minor), the unit price with the selected options' deltas (unit_minor), the tax
+-- rate and station of the product. The whole line is taxed at the product's rate; apportioning a
+-- set menu across components of different rates is left to the fiscal stage (H).
+-- unit_minor = base_minor + the deltas of its line_selections is not checked here: the order
+-- writer writes both in one transaction and its tests check it.
 CREATE TABLE lines (
   tenant_id uuid NOT NULL,
   round_id uuid NOT NULL,
   position integer NOT NULL CHECK (position >= 0),
   product_id text NOT NULL,
   name text NOT NULL CHECK (btrim(name) <> ''),
+  base_minor integer NOT NULL CHECK (base_minor > 0),
   unit_minor integer NOT NULL CHECK (unit_minor > 0),
   tax_rate_bp integer NOT NULL CHECK (tax_rate_bp BETWEEN 0 AND 10000),
+  station text NOT NULL CHECK (station ~ '^[A-Z][A-Z0-9_]{0,31}$'),
   quantity integer NOT NULL CHECK (quantity BETWEEN 1 AND 20),
   note text NOT NULL CHECK (char_length(note) <= 300),
   PRIMARY KEY (tenant_id, round_id, position),
+  -- Deltas are never negative, so options can only add to the menu price.
+  CONSTRAINT lines_unit_covers_base CHECK (unit_minor >= base_minor),
   FOREIGN KEY (tenant_id, round_id) REFERENCES rounds (tenant_id, id),
   FOREIGN KEY (tenant_id, product_id) REFERENCES products (tenant_id, id)
 );
 CREATE INDEX lines_product ON lines (tenant_id, product_id);
 ALTER TABLE lines ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON lines USING (tenant_id = current_tenant());
+-- A recorded line never changes, the owner's writes included (removing one breaks the round
+-- total and its selections' foreign key). It also makes xmin the line's inserter, which
+-- line_selection_admission relies on.
+CREATE TRIGGER lines_immutable BEFORE UPDATE ON lines
+  FOR EACH ROW EXECUTE FUNCTION reject_change();
+
+-- The options sold with a line, copied at order time: names in the branch default locale, the
+-- delta the menu charged and, for a set menu component, its product and station (kitchen and bar
+-- routing, stage E). Renaming, repricing or archiving a choice later leaves these rows alone.
+-- Positions follow the product's group order, then the group's choice order. The foreign keys
+-- keep every id inside the line's tenant.
+CREATE TABLE line_selections (
+  tenant_id uuid NOT NULL,
+  round_id uuid NOT NULL,
+  line_position integer NOT NULL,
+  -- Mirrors OPTION_LIMITS.maxSelectionsPerLine in @qr/domain.
+  position integer NOT NULL CHECK (position BETWEEN 0 AND 19),
+  group_id text NOT NULL,
+  choice_id text NOT NULL,
+  group_name text NOT NULL CHECK (btrim(group_name) <> ''),
+  choice_name text NOT NULL CHECK (btrim(choice_name) <> ''),
+  price_delta_minor integer NOT NULL CHECK (price_delta_minor >= 0),
+  product_id text,
+  station text CHECK (station ~ '^[A-Z][A-Z0-9_]{0,31}$'),
+  PRIMARY KEY (tenant_id, round_id, line_position, position),
+  -- A choice is selected at most once per line.
+  CONSTRAINT line_selections_choice_once
+    UNIQUE (tenant_id, round_id, line_position, group_id, choice_id),
+  -- The station is the component product's, so both are present or both absent.
+  CONSTRAINT line_selections_component CHECK ((product_id IS NULL) = (station IS NULL)),
+  FOREIGN KEY (tenant_id, round_id, line_position) REFERENCES lines (tenant_id, round_id, position),
+  FOREIGN KEY (tenant_id, group_id, choice_id) REFERENCES option_choices (tenant_id, group_id, id),
+  FOREIGN KEY (tenant_id, product_id) REFERENCES products (tenant_id, id)
+);
+CREATE INDEX line_selections_choice ON line_selections (tenant_id, group_id, choice_id);
+CREATE INDEX line_selections_product ON line_selections (tenant_id, product_id)
+  WHERE product_id IS NOT NULL;
+ALTER TABLE line_selections ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_scope ON line_selections USING (tenant_id = current_tenant());
+
+-- Selections are written with their line, never added to a recorded line later. A new
+-- selection's line must have been inserted by the current transaction: its row's xmin (the
+-- transaction that last wrote it) is this transaction's id, and since lines cannot be updated
+-- (lines_immutable above) the last writer is the inserter. xmin is 32 bits and repeats after
+-- about four billion transactions, so the line's round must also carry this transaction's
+-- timestamp (rounds.created_at defaults to now(), which qr_runtime cannot choose). A line
+-- inserted inside a savepoint carries a subtransaction id and is refused; no writer uses
+-- savepoints.
+CREATE FUNCTION line_selection_admission() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog
+AS $$
+BEGIN
+  PERFORM 1 FROM public.lines AS l
+  JOIN public.rounds AS r ON (r.tenant_id, r.id) = (l.tenant_id, l.round_id)
+  WHERE (l.tenant_id, l.round_id, l.position) = (NEW.tenant_id, NEW.round_id, NEW.line_position)
+    AND l.xmin = pg_current_xact_id()::xid
+    AND r.created_at = transaction_timestamp();
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'selections are written in the transaction of their line'
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'line_selections_with_round';
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE TRIGGER admission BEFORE INSERT ON line_selections
+  FOR EACH ROW EXECUTE FUNCTION line_selection_admission();
 
 -- At commit, every round touched by the transaction has at least one line and its total equals
 -- the sum of its lines. Deferred, because a round is inserted before its lines; firing on lines

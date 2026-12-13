@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import type { Lang, MenuData, Product } from '../types';
 import { indexMenu, normalize } from './menuIndex';
+import { requiresChoice } from './options';
 import type { GuestTheme } from '@qr/guest-theme';
 import CategoryIndex from './CategoryIndex';
 import styles from '@qr/guest-theme/Menu.module.css';
@@ -160,6 +161,8 @@ export default function Menu({
               tr ? nameOf(product) + ' sepete ekle' : 'Add ' + nameOf(product) + ' to bag'
             }
             onClick={() => onQuickAdd(product)}
+            // A required option opens the product dialog instead of adding at once.
+            aria-haspopup={requiresChoice(product) ? 'dialog' : undefined}
             data-active={quantity || undefined}
             aria-description={
               quantity ? (tr ? 'Sepette ' + quantity + ' adet' : quantity + ' in bag') : undefined

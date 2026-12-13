@@ -20,7 +20,7 @@ test('orders without Web Crypto and keeps the cart under the same storage slot',
   await page.getByTestId('add-item').click();
   await expect(page.getByTestId('view-cart')).toBeVisible();
   await expect
-    .poll(() => page.evaluate((key) => sessionStorage.getItem(key), 'qr:cart:v3:' + slot(code)))
+    .poll(() => page.evaluate((key) => sessionStorage.getItem(key), 'qr:cart:v4:' + slot(code)))
     .not.toBeNull();
   await page.getByTestId('open-cart').click();
   await page.getByTestId('payment-PAY_LATER').click();

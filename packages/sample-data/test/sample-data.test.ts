@@ -1,7 +1,14 @@
 import { checkTenantDefinition, type MenuDefinition } from '@qr/database';
 import { resolveSettings } from '@qr/domain';
 import { describe, expect, it } from 'vitest';
-import { BUNDLES_WITHOUT_OPTIONS, atasehirCatalog, luwi, ornek } from '../src/index.js';
+import {
+  ATASEHIR_OVERRIDES,
+  KADIKOY_OVERRIDES,
+  LUWI_PRODUCT_OPTIONS,
+  atasehirCatalog,
+  luwi,
+  ornek,
+} from '../src/index.js';
 
 const menu = (key: string): MenuDefinition => {
   const found = luwi.menus.find((m) => m.key === key);
@@ -70,11 +77,8 @@ describe('Luwi House Coffee tenant', () => {
     expect(kampanyalar?.items.map((i) => i.productId)).toEqual(
       atasehirCatalog.items.filter((i) => i.categoryId === 'kampanyalar').map((i) => i.id),
     );
-    expect(
-      items(atasehir)
-        .filter((i) => i.available === false)
-        .map((i) => i.productId),
-    ).toEqual([...BUNDLES_WITHOUT_OPTIONS]);
+    // Set menus take their drink (and burger) as options now, so nothing is held back.
+    expect(items(atasehir).filter((i) => i.available === false)).toEqual([]);
   });
 
   it('builds the Kadıköy menu with 117 items in 11 sections, every name in tr and en', () => {
@@ -131,5 +135,78 @@ describe('Luwi House Coffee tenant', () => {
     expect(resolveSettings(layers('Salon'), []).visit).toEqual({ mode: 'AUTO', idleMinutes: 45 });
     expect(resolveSettings(layers('Bahçe'), []).visit).toEqual({ mode: 'AUTO', idleMinutes: 45 });
     expect(resolveSettings(layers('Otel'), []).visit.mode).toBe('STAFF');
+  });
+});
+
+describe('Luwi options (assumed sample data)', () => {
+  const groupsOf = (id: string) => luwi.products.find((p) => p.id === id)?.optionGroups ?? [];
+  const group = (id: string) => luwi.optionGroups?.find((g) => g.id === id);
+
+  it('offers milk and an extra shot on coffees, doneness and removals on burgers', () => {
+    expect(groupsOf('latte')).toEqual(['sut-secimi', 'ek-shot']);
+    expect(groupsOf('iced-latte')).toEqual(['sut-secimi', 'ek-shot']);
+    expect(groupsOf('matcha-latte')).toEqual(['sut-secimi']);
+    expect(groupsOf('americano')).toEqual(['ek-shot']);
+    expect(groupsOf('espresso')).toEqual([]);
+    expect(groupsOf('klasik-burger')).toEqual(['pisirme-derecesi', 'cikarilacak-malzeme']);
+    expect(groupsOf('tavuk-burger')).toEqual(['cikarilacak-malzeme']);
+    // A plain coffee stays orderable without a choice; doneness is required.
+    expect(group('sut-secimi')).toMatchObject({ min: 0, max: 1 });
+    expect(group('pisirme-derecesi')).toMatchObject({ min: 1, max: 1 });
+  });
+
+  it('builds every set menu from a required drink choice of real drink cards', () => {
+    const sets = atasehirCatalog.items.filter((i) => i.name.includes('+ İçecek'));
+    expect(sets.map((s) => s.id).sort()).toEqual([
+      '2-lahmacun-icecek-sutlac',
+      'burger-cesitleri-icecek',
+      'cajun-tavuk-icecek',
+      'karisik-pizza-icecek',
+      'kusbasi-kasarli-pide-icecek',
+    ]);
+    for (const set of sets) expect(groupsOf(set.id)).toContain('set-icecek');
+    expect(groupsOf('burger-cesitleri-icecek')).toEqual(['set-burger', 'set-icecek']);
+    const products = new Map(luwi.products.map((p) => [p.id, p]));
+    for (const id of ['set-icecek', 'set-burger']) {
+      const g = group(id);
+      expect(g?.min).toBe(1);
+      for (const choice of g?.choices ?? [])
+        expect(products.has(choice.productId ?? '')).toBe(true);
+    }
+    expect(
+      group('set-icecek')?.choices.every((c) => products.get(c.productId ?? '')?.station === 'BAR'),
+    ).toBe(true);
+    expect(
+      group('set-burger')?.choices.every(
+        (c) => products.get(c.productId ?? '')?.station === 'KITCHEN',
+      ),
+    ).toBe(true);
+  });
+
+  it('links only products that exist', () => {
+    const ids = new Set(luwi.products.map((p) => p.id));
+    for (const id of LUWI_PRODUCT_OPTIONS.keys()) expect(ids.has(id)).toBe(true);
+  });
+
+  it('overrides at least one choice differently in Ataşehir and Kadıköy', () => {
+    expect(menu('atasehir').choiceOverrides).toBe(ATASEHIR_OVERRIDES);
+    expect(menu('kadikoy').choiceOverrides).toBe(KADIKOY_OVERRIDES);
+    expect(ATASEHIR_OVERRIDES).toContainEqual({
+      groupId: 'sut-secimi',
+      choiceId: 'badem',
+      available: false,
+    });
+    expect(KADIKOY_OVERRIDES).toContainEqual({
+      groupId: 'sut-secimi',
+      choiceId: 'yulaf',
+      priceDeltaMinor: 6000,
+    });
+    const oat = group('sut-secimi')?.choices.find((c) => c.id === 'yulaf');
+    expect(oat?.priceDeltaMinor).toBe(5000);
+  });
+
+  it('gives the second tenant a group of its own for isolation tests', () => {
+    expect(ornek.optionGroups?.map((g) => g.id)).toEqual(['surup-secimi']);
+    expect(luwi.optionGroups?.some((g) => g.id === 'surup-secimi')).toBe(false);
   });
 });

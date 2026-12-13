@@ -15,8 +15,11 @@ const TOKEN = /^[a-f0-9]{64}$/;
 
 export type StoredPending = Attempt & { token: string; expiresAt: number };
 
-/** `point` is the storage slot of the point (storageSlot.ts), never the QR token. */
-const slot = (point: string) => 'qr:pending:v3:' + point;
+/**
+ * `point` is the storage slot of the point (storageSlot.ts), never the QR token. v4: lines carry
+ * selections; an entry in an older shape is discarded (validAttempt, forgetLegacyKeys).
+ */
+const slot = (point: string) => 'qr:pending:v4:' + point;
 
 function storage(point: string | null): Storage | undefined {
   if (point === null) return undefined;

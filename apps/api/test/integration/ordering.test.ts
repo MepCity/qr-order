@@ -53,6 +53,7 @@ describe('ordering', () => {
         quantity: 2,
         unitMinor: 18000,
         note: 'Az buzlu',
+        selections: [],
       },
       {
         productId: 'iced-latte',
@@ -60,6 +61,7 @@ describe('ordering', () => {
         quantity: 1,
         unitMinor: 18000,
         note: 'Şekersiz',
+        selections: [],
       },
     ]);
   });
@@ -170,8 +172,8 @@ describe('stale baskets', () => {
       message: 'PRICE_CHANGED',
       details: {
         items: [
-          { productId: 'mocha', reason: 'PRICE_CHANGED', currentUnitMinor: 20000 },
-          { productId: 'tea', reason: 'PRICE_CHANGED', currentUnitMinor: 6000 },
+          { index: 1, productId: 'mocha', reason: 'PRICE_CHANGED', currentUnitMinor: 20000 },
+          { index: 2, productId: 'tea', reason: 'PRICE_CHANGED', currentUnitMinor: 6000 },
         ],
       },
     });
@@ -185,9 +187,9 @@ describe('stale baskets', () => {
       message: 'ITEM_UNAVAILABLE',
       details: {
         items: [
-          { productId: 'mocha', reason: 'PRICE_CHANGED', currentUnitMinor: 20000 },
-          { productId: 'cake', reason: 'ITEM_UNAVAILABLE' },
-          { productId: 'gone', reason: 'ITEM_UNAVAILABLE' },
+          { index: 0, productId: 'mocha', reason: 'PRICE_CHANGED', currentUnitMinor: 20000 },
+          { index: 1, productId: 'cake', reason: 'ITEM_UNAVAILABLE' },
+          { index: 2, productId: 'gone', reason: 'ITEM_UNAVAILABLE' },
         ],
       },
     });
@@ -254,7 +256,7 @@ describe('stale baskets', () => {
     const stale = await submit(v.token, a, body);
     expect(stale.data.message).toBe('PRICE_CHANGED');
     expect(stale.data.details.items).toEqual([
-      { productId: 'iced-latte', reason: 'PRICE_CHANGED', currentUnitMinor: 19500 },
+      { index: 0, productId: 'iced-latte', reason: 'PRICE_CHANGED', currentUnitMinor: 19500 },
     ]);
     const fresh = await submit(v.token, a, {
       ...body,
@@ -273,16 +275,31 @@ describe('stale baskets', () => {
     expect(r.data).toEqual({
       statusCode: 409,
       message: 'ITEM_UNAVAILABLE',
-      details: { items: [{ productId: 'iced-latte', reason: 'ITEM_UNAVAILABLE' }] },
+      details: { items: [{ index: 0, productId: 'iced-latte', reason: 'ITEM_UNAVAILABLE' }] },
     });
   });
 
-  it('keeps unconfigured drink bundles visible but rejects orders for them', async () => {
+  it('takes a drink bundle only with its required drink choice', async () => {
     const productId = 'burger-cesitleri-icecek';
     const body = await cartFor(cafe, 'PAY_LATER', productId);
     expect(body.items[0]?.expectedUnitMinor).toBe(44000);
-    const result = await submit(cafe, await guest(cafe), body);
-    expect(result.status).toBe(409);
-    expect(result.data.message).toBe('ITEM_UNAVAILABLE');
+    const a = await guest(cafe);
+    const bare = await submit(cafe, a, body);
+    expect(bare.status).toBe(422);
+    expect(bare.data.message).toBe('INVALID_SELECTION');
+    const chosen = await submit(cafe, a, {
+      ...body,
+      items: [
+        {
+          ...body.items[0],
+          selections: [
+            { groupId: 'set-burger', choiceIds: ['cheese'] },
+            { groupId: 'set-icecek', choiceIds: ['kola'] },
+          ],
+        },
+      ],
+    });
+    expect(chosen.status).toBe(201);
+    expect(chosen.data.totalMinor).toBe(44000);
   });
 });

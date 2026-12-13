@@ -1,4 +1,5 @@
-import type { MenuData, Method, Product } from '../types';
+import type { MenuData, Method, OptionGroup, Product } from '../types';
+import { MAX_GROUPS_PER_LINE, OPTION_ID, orderable } from './options';
 
 /** QR token as printed: 128 random bits, base64url, 22 characters. */
 export const TOKEN_PATTERN = /^[A-Za-z0-9_-]{22}$/;
@@ -18,8 +19,23 @@ export interface ApiMenu {
   sections: {
     id: string;
     name: string;
-    items: { id: string; name: string; priceMinor: number; available: boolean }[];
+    items: {
+      id: string;
+      name: string;
+      priceMinor: number;
+      available: boolean;
+      optionGroups?: unknown;
+    }[];
   }[];
+}
+
+/** One option group as the menu sends it (docs/api.md). */
+interface ApiOptionGroup {
+  id: string;
+  name: string;
+  min: number;
+  max: number;
+  choices: { id: string; name: string; priceDeltaMinor: number; available: boolean }[];
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -59,6 +75,41 @@ export function isApiMenu(value: unknown): value is ApiMenu {
   );
 }
 
+const count = (value: unknown, least: number): value is number =>
+  Number.isSafeInteger(value) && (value as number) >= least;
+
+function isOptionGroup(value: unknown): value is ApiOptionGroup {
+  if (!isObject(value)) return false;
+  const { id, name, min, max, choices } = value;
+  return (
+    typeof id === 'string' &&
+    OPTION_ID.test(id) &&
+    typeof name === 'string' &&
+    count(min, 0) &&
+    count(max, Math.max(min, 1)) &&
+    Array.isArray(choices) &&
+    choices.every(
+      (choice) =>
+        isObject(choice) &&
+        typeof choice.id === 'string' &&
+        OPTION_ID.test(choice.id) &&
+        typeof choice.name === 'string' &&
+        count(choice.priceDeltaMinor, 0) &&
+        typeof choice.available === 'boolean',
+    )
+  );
+}
+
+/**
+ * The option groups of one item. Missing means none (an older API); a malformed list returns
+ * undefined, and the item is then shown as not orderable rather than sold without its options.
+ */
+function optionGroups(value: unknown): ApiOptionGroup[] | undefined {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > MAX_GROUPS_PER_LINE) return undefined;
+  return value.every(isOptionGroup) ? value : undefined;
+}
+
 /**
  * Builds the storefront's menu from the branch-default response and, when the branch offers
  * English, the English one. Prices, availability and settings always come from `primary`.
@@ -68,17 +119,44 @@ export function toMenuData(primary: ApiMenu, english?: ApiMenu): MenuData {
   if (english?.locale === 'en')
     for (const section of english.sections) {
       englishNames.set('section:' + section.id, section.name);
-      for (const item of section.items) englishNames.set(item.id, item.name);
+      for (const item of section.items) {
+        englishNames.set(item.id, item.name);
+        // Groups and choices are tenant-wide, so their ids name them across products.
+        for (const group of optionGroups(item.optionGroups) ?? []) {
+          englishNames.set('group:' + group.id, group.name);
+          for (const choice of group.choices)
+            englishNames.set('choice:' + group.id + ':' + choice.id, choice.name);
+        }
+      }
     }
   const items: Product[] = primary.sections.flatMap((section) =>
-    section.items.map((item) => ({
-      id: item.id,
-      categoryId: section.id,
-      name: item.name,
-      nameEn: englishNames.get(item.id) ?? item.name,
-      priceMinor: item.priceMinor,
-      available: item.available,
-    })),
+    section.items.map((item) => {
+      const groups = optionGroups(item.optionGroups);
+      const offered: OptionGroup[] = (groups ?? []).map((group) => ({
+        id: group.id,
+        name: group.name,
+        nameEn: englishNames.get('group:' + group.id) ?? group.name,
+        min: group.min,
+        max: group.max,
+        choices: group.choices.map((choice) => ({
+          id: choice.id,
+          name: choice.name,
+          nameEn: englishNames.get('choice:' + group.id + ':' + choice.id) ?? choice.name,
+          priceDeltaMinor: choice.priceDeltaMinor,
+          available: choice.available,
+        })),
+      }));
+      return {
+        id: item.id,
+        categoryId: section.id,
+        name: item.name,
+        nameEn: englishNames.get(item.id) ?? item.name,
+        priceMinor: item.priceMinor,
+        // The API already does this; checked again so a required group can never be skipped.
+        available: item.available && groups !== undefined && orderable(offered),
+        optionGroups: offered,
+      };
+    }),
   );
   return {
     ...(primary.mode === undefined ? {} : { mode: primary.mode }),

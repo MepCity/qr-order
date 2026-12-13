@@ -7,7 +7,8 @@ import { sha256 } from './sha256';
  * finds the same cart and pending order, and not reversible to the token.
  */
 
-const LEGACY = /^qr:(cart|pending):v2:/;
+/** v2 keys held the QR token; v3 entries hold lines without selections (cart.ts, pending.ts). */
+const LEGACY = /^qr:(cart|pending):v[23]:/;
 
 async function digest(data: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
   // Web Crypto exists only in secure contexts; plain http to a LAN address (a phone trying the
@@ -26,7 +27,7 @@ export async function storageSlot(code: string): Promise<string> {
   return Array.from(hash.slice(0, 16), (n) => n.toString(16).padStart(2, '0')).join('');
 }
 
-/** Removes entries written under the old, token-bearing keys, for every point. */
+/** Removes entries written under old keys (token-bearing or an old shape), for every point. */
 export function forgetLegacyKeys(
   stores: readonly (() => Storage)[] = [() => localStorage, () => sessionStorage],
 ): void {

@@ -24,10 +24,10 @@ import {
 import type { MenuData, Product, Lang } from '../types';
 import { guestTheme } from '@qr/guest-theme';
 import {
-  addProduct,
+  addLine,
   chosenMethod,
   undoAddition,
-  type CartItem,
+  type Addition,
   attemptFor,
   emptyCart,
   lineKey,
@@ -40,10 +40,23 @@ import {
   totals,
   type Cart,
 } from './cart';
+import { lineState } from './lineState';
+import OptionPicker from './OptionPicker';
+import {
+  chosenLabels,
+  missingGroups,
+  picksFrom,
+  prunePicks,
+  requiresChoice,
+  toSelections,
+  unitPrice,
+  type Picks,
+} from './options';
 import { adoptPending, clearPending, pendingExpiry, readPending, savePending } from './pending';
 import {
   UNVERIFIED,
   classifyFailure,
+  issuesByLine,
   releasePending,
   withoutPending,
   withoutToken,
@@ -58,6 +71,8 @@ interface Props {
   /** Storage key of the point (storageSlot.ts). */
   slot: string;
   lang: Lang;
+  /** Fetches the menu again in place (Storefront); false when it could not be fetched. */
+  refreshMenu: () => Promise<boolean>;
   children: (props: {
     onSelect: (p: Product) => void;
     onQuickAdd: (p: Product) => void;
@@ -81,30 +96,38 @@ export default function Shopping(props: Props) {
   return <ShoppingAtPoint key={props.code} {...props} />;
 }
 
-function ShoppingAtPoint({ data, code, slot, lang, children }: Props) {
+function ShoppingAtPoint({ data, code, slot, lang, refreshMenu, children }: Props) {
   const t = (tr: string, en: string) => (lang === 'tr' ? tr : en);
   const price = (minor: number) => formatPrice(minor, lang);
-  const name = (product: Product) => localName(product, lang);
+  const name = (entry: { name: string; nameEn: string }) => localName(entry, lang);
   const products = useMemo(() => new Map(data.items.map((p) => [p.id, p])), [data.items]);
   const [cart, setCart] = useState<Cart>(emptyCart);
   // Async handlers read the latest persisted cart here, not the render they started in.
   const latest = useRef<Cart>(cart);
   const [panel, setPanel] = useState<Panel>(null);
-  const [item, setItem] = useState<Product>();
+  const [selected, setItem] = useState<Product>();
+  // A refreshed menu replaces the products: an open product dialog follows it, so it never
+  // offers choices or prices the menu no longer has.
+  const item = selected && (products.get(selected.id) ?? { ...selected, available: false });
   const [editing, setEditing] = useState<number>();
   const [qty, setQty] = useState(1);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const [problem, setProblem] = useState<Problem>();
+  // What the server last reported, per basket line (lineKey).
   const [flags, setFlags] = useState<ReadonlyMap<string, LineIssue>>(new Map());
+  const [chosenPicks, setPicks] = useState<Picks>({});
+  const picks = item ? prunePicks(item.optionGroups, chosenPicks) : chosenPicks;
+  const [showMissing, setShowMissing] = useState(false);
+  const [refused, setRefused] = useState<readonly string[]>([]);
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const [added, setAdded] = useState<CartItem>();
+  const [added, setAdded] = useState<Addition>();
   const [keepUndo, setKeepUndo] = useState(false);
   const [undone, setUndone] = useState(false);
   const paymentGroup = useRef<HTMLFieldSetElement>(null);
-  const addedProduct = added && products.get(added.productId);
+  const addedProduct = added && products.get(added.line.productId);
   const { totalMinor, count } = totals(cart.items);
   const pending = cart.pending;
   const frozen = !!pending || busy;
@@ -115,16 +138,15 @@ function ShoppingAtPoint({ data, code, slot, lang, children }: Props) {
   const quantities = new Map<string, number>();
   for (const line of lines)
     quantities.set(line.productId, (quantities.get(line.productId) ?? 0) + line.quantity);
-  const currentPrice = (productId: string) => {
-    const flag = flags.get(productId);
-    return flag?.kind === 'price' && flag.currentUnitMinor
-      ? flag.currentUnitMinor
-      : products.get(productId)?.priceMinor;
-  };
-  const unavailable = (productId: string) =>
-    !products.get(productId)?.available || flags.get(productId)?.kind === 'unavailable';
-  const soldOut = lines.some((line) => unavailable(line.productId));
-  const changed = lines.some((line) => currentPrice(line.productId) !== line.expectedUnitMinor);
+  const states = lines.map((line) =>
+    lineState(line, products.get(line.productId), flags.get(lineKey(line))),
+  );
+  const soldOut = states.some((state) => state.kind === 'unavailable');
+  const reselect = states.some((state) => state.kind === 'selection');
+  const changed = states.some((state) => state.kind === 'price');
+  const selections = item ? toSelections(item.optionGroups, picks) : [];
+  const missing = item ? missingGroups(item.optionGroups, picks) : [];
+  const unitMinor = item ? unitPrice(item, selections) : 0;
   const unverified = !!problem && UNVERIFIED.has(problem);
   const demo = data.mode === 'DEMO';
   const { photoFor } = guestTheme(data.brand);
@@ -138,6 +160,10 @@ function ShoppingAtPoint({ data, code, slot, lang, children }: Props) {
     review: t(
       'Bazı ürünlerin fiyatı veya durumu değişti. İşaretli satırları kontrol edin.',
       'Some items changed price or availability. Review the marked lines.',
+    ),
+    options: t(
+      'Bazı seçenekler artık geçerli değil. İşaretli satırları düzenleyip yeniden seçin.',
+      'Some options are no longer available. Edit the marked lines and choose again.',
     ),
     limit: t(
       'Sipariş tutarı üst sınırı aşıyor. Bazı ürünleri çıkarın.',
@@ -242,24 +268,40 @@ function ShoppingAtPoint({ data, code, slot, lang, children }: Props) {
       return;
     }
     const line = index === undefined ? undefined : lines[index];
+    const state = index === undefined ? undefined : states[index];
+    const reset = state?.kind === 'selection' ? state.groupIds : [];
     clearFeedback();
     setItem(p);
     setQty(line?.quantity ?? 1);
     setNote(line?.note ?? '');
+    setPicks(picksFrom(p.optionGroups, line?.selections ?? [], reset));
+    // "No longer available" only where the line had chosen something; a group that is new or
+    // newly required is simply missing.
+    setRefused(reset.filter((id) => line?.selections.some((entry) => entry.groupId === id)));
+    setShowMissing(false);
     setEditing(index);
     setPanel('product');
   }
-  function add(product: Product, quantity = 1, itemNote = '') {
-    if (frozen || lines.length >= 40) {
+  function add(product: Product, quantity = 1, itemNote = '', chosen = selections) {
+    if (frozen) {
       openCart();
       return;
     }
-    const next = addProduct(cart, product, quantity, itemNote);
-    if (next === cart) return;
+    const { cart: next, added: addition } = addLine(cart, product, quantity, itemNote, chosen);
+    if (!addition) {
+      // A full bag still takes more of an equal line; anything else shows the limit.
+      if (lines.length >= 40) openCart();
+      return;
+    }
     persist(next);
     setUndone(false);
-    setAdded(next.items.at(-1));
+    setAdded(addition);
     close();
+  }
+  function quickAdd(product: Product) {
+    // A required group is never skipped: the dialog opens on the options instead.
+    if (requiresChoice(product)) select(product);
+    else add(product, 1, '', []);
   }
   function undo() {
     if (!added || frozen) return;
@@ -270,15 +312,33 @@ function ShoppingAtPoint({ data, code, slot, lang, children }: Props) {
   }
   function saveItem() {
     if (!item?.available || frozen) return;
+    if (missing.length) {
+      setShowMissing(true);
+      // Focus moves into the first group still missing; its error is part of its description.
+      const group = missing[0]?.id;
+      requestAnimationFrame(() =>
+        dialog.current
+          ?.querySelector<HTMLInputElement>(
+            '[data-testid="group-' + group + '"] input:not(:disabled)',
+          )
+          ?.focus(),
+      );
+      return;
+    }
     if (editing === undefined) {
       add(item, qty, note);
     } else {
+      const edited = lines[editing];
       persist({
         ...cart,
         items: lines.map((line, i) =>
-          i === editing ? sameLine(line, makeItem(item, qty, note)) : line,
+          i === editing ? sameLine(line, makeItem(item, qty, note, selections)) : line,
         ),
       });
+      // The line was chosen and priced again against the (refreshed) menu: what the server said
+      // about it is settled, and so is the banner about it.
+      if (edited) setFlags(new Map([...flags].filter(([key]) => key !== lineKey(edited))));
+      setProblem(undefined);
       setPanel('cart');
     }
   }
@@ -303,7 +363,8 @@ function ShoppingAtPoint({ data, code, slot, lang, children }: Props) {
     setProblem(undefined);
   }
   async function submit() {
-    if (lock.current || !payment || !lines.length || (!pending && (soldOut || changed))) return;
+    if (lock.current || !payment || !lines.length || (!pending && (soldOut || reselect || changed)))
+      return;
     let current = latest.current;
     if (!current.pending) {
       // Another tab may have sent an order from this point without an answer yet. Retry that
@@ -361,8 +422,24 @@ function ShoppingAtPoint({ data, code, slot, lang, children }: Props) {
       }
       if (failure.dropToken) next = withoutToken(next);
       persist(next);
-      setFlags(new Map(failure.issues?.map((issue) => [issue.productId, issue])));
+      if (failure.issues) {
+        // The lines are still in the order they were sent, so the server's indexes apply. Only
+        // refusals are kept; prices come from the menu fetched again below. A failure without
+        // issues (429, 401, closed…) leaves earlier flags alone.
+        const byLine = issuesByLine(next.items, failure.issues);
+        setFlags(
+          new Map(
+            next.items.flatMap((line, i) => {
+              const issue = byLine[i];
+              return issue && issue.kind !== 'price' ? [[lineKey(line), issue] as const] : [];
+            }),
+          ),
+        );
+      }
       setProblem(failure.problem);
+      // The menu loaded with the page is older than what the server just refused: the bag is
+      // checked against a fresh one. If that fails, the guest reloads (the bag is kept).
+      if (failure.issues && !(await refreshMenu())) setProblem('recheck');
     } finally {
       lock.current = false;
       setBusy(false);
@@ -379,12 +456,13 @@ function ShoppingAtPoint({ data, code, slot, lang, children }: Props) {
   function acceptPrices() {
     persist({
       ...cart,
-      items: lines.map((line) => {
-        const price = currentPrice(line.productId);
-        return price ? sameLine(line, { ...line, expectedUnitMinor: price }) : line;
+      items: lines.map((line, i) => {
+        const state = states[i];
+        return state?.kind === 'price'
+          ? sameLine(line, { ...line, expectedUnitMinor: state.currentUnitMinor })
+          : line;
       }),
     });
-    setFlags(new Map([...flags].filter(([, flag]) => flag.kind !== 'price')));
   }
 
   function stepper(value: number, update: (v: number) => void, label: string, canRemove = false) {
@@ -452,7 +530,7 @@ function ShoppingAtPoint({ data, code, slot, lang, children }: Props) {
     <>
       {children({
         onSelect: (p) => select(p),
-        onQuickAdd: (p) => add(p),
+        onQuickAdd: quickAdd,
         quantities,
         onCart: openCart,
         count,
@@ -551,6 +629,23 @@ function ShoppingAtPoint({ data, code, slot, lang, children }: Props) {
               {panel === 'product' && item && (
                 <>
                   <div className={s.meta}>{price(item.priceMinor)}</div>
+                  {item.optionGroups.length > 0 && (
+                    <p className={s.unitPrice} aria-live="polite" data-testid="item-price">
+                      {t('Seçimlerinizle birim fiyat: ', 'Unit price with your choices: ') +
+                        price(unitMinor)}
+                    </p>
+                  )}
+                  {item.optionGroups.length > 0 && (
+                    <OptionPicker
+                      groups={item.optionGroups}
+                      picks={picks}
+                      onChange={(next) => setPicks(next)}
+                      lang={lang}
+                      disabled={frozen || !item.available}
+                      refused={refused}
+                      showMissing={showMissing}
+                    />
+                  )}
                   {noteField(true)}
                   {!item.available && (
                     <p className={s.warning}>{t('Şu anda tükendi.', 'Sold out.')}</p>
@@ -583,14 +678,14 @@ function ShoppingAtPoint({ data, code, slot, lang, children }: Props) {
                       const p = products.get(line.productId);
                       const label = p ? name(p) : line.productId;
                       const img = p && photoFor(p.id);
-                      const newPrice = currentPrice(line.productId);
-                      const flag = flags.get(line.productId);
+                      const state = states[i] ?? { kind: 'ok' };
+                      const chosen = chosenLabels(p, line.selections, name);
                       return (
                         <div
                           key={lineKey(line)}
                           className={s.line}
                           data-testid={'line-' + line.productId}
-                          data-issue={flag?.kind}
+                          data-issue={pending || state.kind === 'ok' ? undefined : state.kind}
                         >
                           {img ? (
                             <img className={s.thumb} src={img} alt="" />
@@ -604,25 +699,47 @@ function ShoppingAtPoint({ data, code, slot, lang, children }: Props) {
                               <strong>{label}</strong>
                               <b>{price(line.expectedUnitMinor * line.quantity)}</b>
                             </div>
+                            {chosen.length > 0 && (
+                              <ul
+                                className={s.chosen}
+                                aria-label={t('Seçenekler', 'Options')}
+                                data-testid="chosen-options"
+                              >
+                                {chosen.map((option) => (
+                                  <li key={option.groupId + ':' + option.choiceId}>
+                                    {option.group}: {option.choice}
+                                    {option.deltaMinor > 0 &&
+                                      ' (+' + price(option.deltaMinor) + ')'}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
                             {line.note && <div className={s.lineNote}>{line.note}</div>}
                             {!pending &&
-                              (unavailable(line.productId) ? (
+                              (state.kind === 'unavailable' ? (
                                 <span className={s.warning}>
                                   {t('Tükendi. Sepetten kaldırın.', 'Sold out. Remove this item.')}
                                 </span>
-                              ) : newPrice !== line.expectedUnitMinor ? (
+                              ) : state.kind === 'selection' ? (
                                 <span className={s.warning}>
-                                  {newPrice
-                                    ? t('Yeni birim fiyatı ', 'New unit price ') + price(newPrice)
-                                    : t('Fiyat değişti.', 'Price changed.')}
+                                  {t(
+                                    'Seçenekler artık geçerli değil. Düzenleyip yeniden seçin.',
+                                    'These options are no longer available. Edit to choose again.',
+                                  )}
+                                </span>
+                              ) : state.kind === 'price' ? (
+                                <span className={s.warning}>
+                                  {t('Yeni birim fiyatı ', 'New unit price ') +
+                                    price(state.currentUnitMinor)}
                                 </span>
                               ) : null)}
                             <div className={s.spread}>
                               {p && (
                                 <button
                                   className={s.edit}
-                                  disabled={frozen || unavailable(p.id)}
+                                  disabled={frozen || state.kind === 'unavailable'}
                                   onClick={() => select(p, i)}
+                                  data-testid="edit-line"
                                 >
                                   <Pencil size={14} />
                                   {t('Düzenle', 'Edit')}
@@ -694,6 +811,17 @@ function ShoppingAtPoint({ data, code, slot, lang, children }: Props) {
                         </strong>
                         <b>{price(line.quantity * line.unitMinor)}</b>
                       </div>
+                      {Array.isArray(line.selections) && line.selections.length > 0 && (
+                        <ul className={s.chosen} aria-label={t('Seçenekler', 'Options')}>
+                          {line.selections.map((option, j) => (
+                            <li key={j}>
+                              {option.groupName}: {option.choiceName}
+                              {option.priceDeltaMinor > 0 &&
+                                ' (+' + price(option.priceDeltaMinor) + ')'}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
                       {line.note && <div className={s.lineNote}>{line.note}</div>}
                     </div>
                   ))}
@@ -715,20 +843,40 @@ function ShoppingAtPoint({ data, code, slot, lang, children }: Props) {
             </div>
             <div className={s.footer}>
               {panel === 'product' && item ? (
-                <div className={s.actions}>
-                  {stepper(qty, setQty, t('Adet', 'Quantity'))}
-                  <button
-                    className={s.primary}
-                    data-testid="add-item"
-                    disabled={!item.available || frozen}
-                    onClick={saveItem}
-                  >
-                    {editing !== undefined
-                      ? t('Güncelle', 'Update')
-                      : t('Sepete ekle', 'Add to bag')}
-                    <b>{price(item.priceMinor * qty)}</b>
-                  </button>
-                </div>
+                <>
+                  {item.available && missing.length > 0 && (
+                    <p
+                      className={s.missing}
+                      id="missing-options"
+                      role="status"
+                      data-testid="missing-options"
+                    >
+                      {(showMissing
+                        ? t('Sepete eklemeden önce seçin: ', 'Choose before adding: ')
+                        : t('Seçim gerekli: ', 'Choose: ')) +
+                        missing.map((group) => name(group)).join(', ')}
+                    </p>
+                  )}
+                  <div className={s.actions}>
+                    {stepper(qty, setQty, t('Adet', 'Quantity'))}
+                    <button
+                      className={s.primary}
+                      data-testid="add-item"
+                      disabled={!item.available || frozen}
+                      // Stays focusable while options are missing, so pressing it says what is.
+                      aria-disabled={(item.available && missing.length > 0) || undefined}
+                      aria-describedby={
+                        item.available && missing.length ? 'missing-options' : undefined
+                      }
+                      onClick={saveItem}
+                    >
+                      {editing !== undefined
+                        ? t('Güncelle', 'Update')
+                        : t('Sepete ekle', 'Add to bag')}
+                      <b>{price(unitMinor * qty)}</b>
+                    </button>
+                  </div>
+                </>
               ) : panel === 'cart' && lines.length > 0 ? (
                 <>
                   {demo && (
@@ -758,7 +906,7 @@ function ShoppingAtPoint({ data, code, slot, lang, children }: Props) {
                     <button className={s.primary} onClick={() => location.reload()}>
                       {t('Menüyü yenile', 'Refresh menu')}
                     </button>
-                  ) : changed && !soldOut && !pending ? (
+                  ) : changed && !soldOut && !reselect && !pending ? (
                     <button
                       className={s.primary}
                       data-testid="accept-prices"
@@ -771,7 +919,9 @@ function ShoppingAtPoint({ data, code, slot, lang, children }: Props) {
                       type="button"
                       className={s.primary}
                       data-testid="submit-order"
-                      disabled={busy || (!payment && !needsChoice) || (!pending && soldOut)}
+                      disabled={
+                        busy || (!payment && !needsChoice) || (!pending && (soldOut || reselect))
+                      }
                       onClick={needsChoice ? showPaymentOptions : submit}
                     >
                       {busy

@@ -1,10 +1,21 @@
 import type { MenuData, Method, Product } from '../types';
+import {
+  normalizeSelections,
+  selectionKey,
+  selectionProblem,
+  unitPrice,
+  validSelections,
+  type Selection,
+} from './options';
 
 export type CartItem = {
   productId: string;
+  /** Menu price plus the deltas of `selections`, as the guest confirmed it. */
   expectedUnitMinor: number;
   quantity: number;
   note: string;
+  /** Always in normalizeSelections form; empty for a product without options. */
+  selections: Selection[];
 };
 
 export type Basket = {
@@ -13,6 +24,12 @@ export type Basket = {
   payment: Method;
   policyVersion: MenuData['policy']['version'];
 };
+
+export interface ReceiptSelection {
+  groupName: string;
+  choiceName: string;
+  priceDeltaMinor: number;
+}
 
 export interface Receipt {
   id: string;
@@ -24,7 +41,10 @@ export interface Receipt {
   createdAt: string;
   items: (Pick<CartItem, 'productId' | 'note' | 'quantity'> & {
     name: string;
+    /** Including the selected options. */
     unitMinor: number;
+    /** Copies taken at order time, in the branch language. */
+    selections: ReceiptSelection[];
   })[];
 }
 
@@ -59,14 +79,28 @@ export function sameLine(previous: CartItem, next: CartItem): CartItem {
   return next;
 }
 
-export function makeItem(product: Product, quantity: number, note: string): CartItem {
+export function makeItem(
+  product: Product,
+  quantity: number,
+  note: string,
+  selections: readonly Selection[] = [],
+): CartItem {
+  const chosen = normalizeSelections(selections);
   return {
     productId: product.id,
-    expectedUnitMinor: product.priceMinor,
+    expectedUnitMinor: unitPrice(product, chosen),
     quantity,
     note: note.normalize().trim(),
+    selections: chosen,
   };
 }
+
+/** Lines that are the same order: same product, options, note and confirmed price. */
+const sameOrder = (a: CartItem, b: CartItem) =>
+  a.productId === b.productId &&
+  a.note === b.note &&
+  a.expectedUnitMinor === b.expectedUnitMinor &&
+  selectionKey(a.selections) === selectionKey(b.selections);
 
 export function chosenMethod(cart: Cart, methods: readonly Method[]): Method | undefined {
   if (cart.pending) return cart.pending.body.payment;
@@ -74,23 +108,70 @@ export function chosenMethod(cart: Cart, methods: readonly Method[]): Method | u
   return methods.length === 1 ? methods[0] : undefined;
 }
 
-export function addProduct(cart: Cart, product: Product, quantity = 1, note = ''): Cart {
+/** What one addition did, so that exactly it can be undone. */
+export type Addition = {
+  /** The line that now holds the addition (new, or an equal line whose quantity grew). */
+  line: CartItem;
+  quantity: number;
+  before: CartItem[];
+  after: CartItem[];
+};
+
+/**
+ * Adds a product with its options. An equal line (sameOrder) grows instead of a second line
+ * appearing, while it stays within 20; selections the menu would refuse add nothing.
+ */
+export function addLine(
+  cart: Cart,
+  product: Product,
+  quantity = 1,
+  note = '',
+  selections: readonly Selection[] = [],
+): { cart: Cart; added?: Addition } {
   if (
     cart.pending ||
     !product.available ||
-    cart.items.length >= 40 ||
     !Number.isInteger(quantity) ||
     quantity < 1 ||
-    quantity > 20
+    quantity > 20 ||
+    selectionProblem(product.optionGroups, normalizeSelections(selections))
   )
-    return cart;
-  return { ...cart, items: [...cart.items, makeItem(product, quantity, note)] };
+    return { cart };
+  const item = makeItem(product, quantity, note, selections);
+  const index = cart.items.findIndex(
+    (line) => sameOrder(line, item) && line.quantity + quantity <= 20,
+  );
+  const previous = cart.items[index];
+  if (previous) {
+    const line = sameLine(previous, { ...previous, quantity: previous.quantity + quantity });
+    const after = cart.items.map((l, i) => (i === index ? line : l));
+    return {
+      cart: { ...cart, items: after },
+      added: { line, quantity, before: cart.items, after },
+    };
+  }
+  if (cart.items.length >= 40) return { cart };
+  const after = [...cart.items, item];
+  return {
+    cart: { ...cart, items: after },
+    added: { line: item, quantity, before: cart.items, after },
+  };
 }
 
-/** Only reverse the exact addition still at the end of this draft. */
-export function undoAddition(cart: Cart, added: CartItem): Cart {
-  if (cart.pending || cart.items.at(-1) !== added) return cart;
-  return { ...cart, items: cart.items.slice(0, -1) };
+export function addProduct(
+  cart: Cart,
+  product: Product,
+  quantity = 1,
+  note = '',
+  selections: readonly Selection[] = [],
+): Cart {
+  return addLine(cart, product, quantity, note, selections).cart;
+}
+
+/** Only reverse the addition while the lines are still exactly what it left. */
+export function undoAddition(cart: Cart, added: Addition): Cart {
+  if (cart.pending || cart.items !== added.after) return cart;
+  return { ...cart, items: added.before };
 }
 
 export function totals(items: CartItem[]) {
@@ -129,7 +210,10 @@ export const METHODS: readonly Method[] = ['ONLINE', 'PAY_LATER', 'ROOM_CHARGE',
 
 function isCartItem(item: unknown): item is CartItem {
   if (!item || typeof item !== 'object') return false;
-  const { productId, expectedUnitMinor, quantity, note } = item as Record<string, unknown>;
+  const { productId, expectedUnitMinor, quantity, note, selections } = item as Record<
+    string,
+    unknown
+  >;
   return (
     typeof productId === 'string' &&
     typeof expectedUnitMinor === 'number' &&
@@ -139,7 +223,9 @@ function isCartItem(item: unknown): item is CartItem {
     Number.isInteger(quantity) &&
     quantity >= 1 &&
     quantity <= 20 &&
-    typeof note === 'string'
+    typeof note === 'string' &&
+    // A line stored before options existed has none: the whole record is discarded.
+    validSelections(selections)
   );
 }
 
@@ -167,8 +253,50 @@ export function validAttempt(value: unknown): value is Attempt {
   );
 }
 
-/** `point` is the storage slot of the point (storageSlot.ts); null means no usable storage. */
-const slot = (point: string) => 'qr:cart:v3:' + point;
+const isInt = (value: unknown) => Number.isSafeInteger(value);
+
+function isReceiptLine(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const { productId, name, quantity, unitMinor, note, selections } = value as Record<
+    string,
+    unknown
+  >;
+  return (
+    typeof productId === 'string' &&
+    typeof name === 'string' &&
+    isInt(quantity) &&
+    isInt(unitMinor) &&
+    typeof note === 'string' &&
+    Array.isArray(selections) &&
+    selections.every((entry: unknown) => {
+      if (!entry || typeof entry !== 'object') return false;
+      const { groupName, choiceName, priceDeltaMinor } = entry as Record<string, unknown>;
+      return (
+        typeof groupName === 'string' && typeof choiceName === 'string' && isInt(priceDeltaMinor)
+      );
+    })
+  );
+}
+
+/** Shape check for the last receipt read back from tab storage; rendering trusts it after. */
+export function validReceipt(value: unknown): value is Receipt {
+  if (!value || typeof value !== 'object') return false;
+  const { id, method, totalMinor, note, items } = value as Record<string, unknown>;
+  return (
+    typeof id === 'string' &&
+    METHODS.includes(method as Method) &&
+    isInt(totalMinor) &&
+    typeof note === 'string' &&
+    Array.isArray(items) &&
+    items.every(isReceiptLine)
+  );
+}
+
+/**
+ * `point` is the storage slot of the point (storageSlot.ts); null means no usable storage.
+ * v4: lines carry selections. Older versions are removed by forgetLegacyKeys.
+ */
+const slot = (point: string) => 'qr:cart:v4:' + point;
 
 export function saveCart(point: string | null, cart: Cart): boolean {
   if (point === null) return false;
@@ -193,10 +321,7 @@ export function readCart(point: string | null): Cart {
       !validItems(c.items) ||
       (c.tokenExpiresAt !== undefined && !Number.isSafeInteger(c.tokenExpiresAt)) ||
       (c.pending && (!c.token || !validAttempt(c.pending))) ||
-      (c.receipt &&
-        (!Array.isArray(c.receipt.items) ||
-          typeof c.receipt.id !== 'string' ||
-          !METHODS.includes(c.receipt.method)))
+      (c.receipt !== undefined && !validReceipt(c.receipt))
     )
       return emptyCart();
     return c;

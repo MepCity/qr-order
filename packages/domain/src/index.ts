@@ -7,3 +7,4 @@ export * from './catalog.js';
 export * from './service-hours.js';
 export * from './settings.js';
 export * from './canonical.js';
+export * from './options.js';

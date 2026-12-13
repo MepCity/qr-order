@@ -131,9 +131,9 @@ async function round(t: Tenant, point: number, visitId: string, guestId: string)
       [t.id, id, visitId, guestId, t.points[point]?.id, t.menuId, randomUUID(), '0'.repeat(32)],
     );
     await owner.query(
-      `INSERT INTO lines (tenant_id, round_id, position, product_id, name, unit_minor, tax_rate_bp,
-         quantity, note)
-       VALUES ($1, $2, 0, 'tea', 'Çay', 5000, 1000, 1, '')`,
+      `INSERT INTO lines (tenant_id, round_id, position, product_id, name, base_minor, unit_minor,
+         tax_rate_bp, station, quantity, note)
+       VALUES ($1, $2, 0, 'tea', 'Çay', 5000, 5000, 1000, 'BAR', 1, '')`,
       [t.id, id],
     );
   });
@@ -336,6 +336,9 @@ describe('qr_worker role', () => {
       'menu_items',
       'rounds',
       'lines',
+      'line_selections',
+      'option_groups',
+      'option_choices',
       'outbox',
     ])
       await denied(`SELECT 1 FROM ${table}`);

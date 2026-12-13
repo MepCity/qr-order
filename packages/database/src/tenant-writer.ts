@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import {
   CURRENCIES,
+  OPTION_ID_PATTERN,
+  OPTION_LIMITS,
   PRODUCT_ID_PATTERN,
   SECTION_ID_PATTERN,
   SERVICE_POINT_KINDS,
@@ -36,6 +38,8 @@ export interface TenantDefinition {
   readonly capabilities: readonly PaymentMethod[];
   readonly settings?: SettingsDocument;
   readonly products: readonly ProductDefinition[];
+  /** Tenant-wide option groups; products link to them by id (ProductDefinition.optionGroups). */
+  readonly optionGroups?: readonly OptionGroupDefinition[];
   readonly menus: readonly MenuDefinition[];
   readonly brands: readonly BrandDefinition[];
 }
@@ -46,6 +50,36 @@ export interface ProductDefinition {
   readonly description?: LocalizedText;
   readonly taxRateBp: number;
   readonly station: string;
+  /** Ids of the option groups this product offers, in display order. */
+  readonly optionGroups?: readonly string[];
+}
+
+export interface OptionGroupDefinition {
+  readonly id: string;
+  readonly name: LocalizedText;
+  /** Fewest choices per line; 1 or more makes the group required. */
+  readonly min: number;
+  /** Most choices per line, at least 1. */
+  readonly max: number;
+  readonly choices: readonly OptionChoiceDefinition[];
+}
+
+export interface OptionChoiceDefinition {
+  readonly id: string;
+  readonly name: LocalizedText;
+  /** Added to the menu price; defaults to 0. */
+  readonly priceDeltaMinor?: number;
+  /** Component product of a set menu choice; its station goes onto the order line. */
+  readonly productId?: string;
+  readonly available?: boolean;
+}
+
+/** One menu's override of one choice; an omitted field keeps the choice's own value. */
+export interface ChoiceOverrideDefinition {
+  readonly groupId: string;
+  readonly choiceId: string;
+  readonly priceDeltaMinor?: number;
+  readonly available?: boolean;
 }
 
 export interface MenuDefinition {
@@ -53,6 +87,7 @@ export interface MenuDefinition {
   readonly key: string;
   readonly name: string;
   readonly sections: readonly SectionDefinition[];
+  readonly choiceOverrides?: readonly ChoiceOverrideDefinition[];
 }
 
 export interface SectionDefinition {
@@ -127,6 +162,108 @@ export interface WrittenTenant {
 
 const ALIAS = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
+/** Price deltas are stored as integer (int4) minor units. */
+const MAX_DELTA_MINOR = 2_147_483_647;
+const isDelta = (value: unknown) =>
+  Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_DELTA_MINOR;
+const isOptionalBoolean = (value: unknown) => value === undefined || typeof value === 'boolean';
+
+/** Option groups: ids, bounds, choice counts, deltas and component products. */
+function checkOptionGroups(
+  groups: readonly OptionGroupDefinition[],
+  products: ReadonlyMap<string, ProductDefinition>,
+  issues: string[],
+): Map<string, OptionGroupDefinition> {
+  const byId = new Map<string, OptionGroupDefinition>();
+  const { maxChoicesPerGroup, maxSelectionsPerLine } = OPTION_LIMITS;
+  for (const group of groups) {
+    const at = 'option group ' + group.id;
+    if (!OPTION_ID_PATTERN.test(group.id)) issues.push(at + ': invalid id');
+    if (byId.has(group.id)) issues.push(at + ': duplicate id');
+    byId.set(group.id, group);
+    if (!isLocalizedText(group.name)) issues.push(at + ': invalid name');
+    const { min, max } = group;
+    if (
+      !Number.isInteger(min) ||
+      !Number.isInteger(max) ||
+      min < 0 ||
+      max < Math.max(min, 1) ||
+      max > maxSelectionsPerLine
+    )
+      issues.push(`${at}: needs 0 <= min <= max, 1 <= max <= ${maxSelectionsPerLine}`);
+    if (group.choices.length < 1 || group.choices.length > maxChoicesPerGroup)
+      issues.push(`${at}: needs 1 to ${maxChoicesPerGroup} choices`);
+    if (Number.isInteger(min) && min > group.choices.length)
+      issues.push(`${at}: min exceeds the number of choices`);
+    // The menu shows a product's base price: a required group must offer a free choice, so the
+    // base price is a price the guest can actually order at (until an override says otherwise).
+    if (
+      min > 0 &&
+      !group.choices.some((c) => (c.priceDeltaMinor ?? 0) === 0 && c.available !== false)
+    )
+      issues.push(`${at}: a required group needs an available choice without a price delta`);
+    const seen = new Set<string>();
+    for (const choice of group.choices) {
+      const where = `${at} choice ${choice.id}`;
+      if (!OPTION_ID_PATTERN.test(choice.id)) issues.push(where + ': invalid id');
+      if (seen.has(choice.id)) issues.push(where + ': duplicate id');
+      seen.add(choice.id);
+      if (!isLocalizedText(choice.name)) issues.push(where + ': invalid name');
+      if (choice.priceDeltaMinor !== undefined && !isDelta(choice.priceDeltaMinor))
+        issues.push(where + ': price delta must be nonnegative minor units (int4)');
+      if (!isOptionalBoolean(choice.available)) issues.push(where + ': available must be boolean');
+      if (choice.productId !== undefined && !products.has(choice.productId))
+        issues.push(`${where}: unknown product ${choice.productId}`);
+    }
+  }
+  return byId;
+}
+
+/** A product's groups: known, listed once, at most the limit, selections fitting one line. */
+function checkProductGroups(
+  product: ProductDefinition,
+  groups: ReadonlyMap<string, OptionGroupDefinition>,
+  issues: string[],
+) {
+  const ids = product.optionGroups ?? [];
+  const at = 'product ' + product.id;
+  const { maxGroupsPerProduct, maxSelectionsPerLine } = OPTION_LIMITS;
+  if (ids.length > maxGroupsPerProduct)
+    issues.push(`${at}: more than ${maxGroupsPerProduct} option groups`);
+  if (new Set(ids).size !== ids.length) issues.push(at + ': option group listed twice');
+  let most = 0;
+  for (const id of ids) {
+    const group = groups.get(id);
+    if (!group) issues.push(`${at}: unknown option group ${id}`);
+    else most += group.max;
+  }
+  if (most > maxSelectionsPerLine)
+    issues.push(`${at}: its groups allow more than ${maxSelectionsPerLine} selections per line`);
+}
+
+/** A menu's overrides: known choices, each once, overriding something valid. */
+function checkOverrides(
+  menu: MenuDefinition,
+  groups: ReadonlyMap<string, OptionGroupDefinition>,
+  issues: string[],
+) {
+  const seen = new Set<string>();
+  for (const override of menu.choiceOverrides ?? []) {
+    const at = `menu ${menu.key} override ${override.groupId}/${override.choiceId}`;
+    const group = groups.get(override.groupId);
+    if (!group?.choices.some((c) => c.id === override.choiceId))
+      issues.push(at + ': unknown choice');
+    const key = override.groupId + '/' + override.choiceId;
+    if (seen.has(key)) issues.push(at + ': listed twice');
+    seen.add(key);
+    if (override.priceDeltaMinor === undefined && override.available === undefined)
+      issues.push(at + ': overrides nothing');
+    if (override.priceDeltaMinor !== undefined && !isDelta(override.priceDeltaMinor))
+      issues.push(at + ': price delta must be nonnegative minor units (int4)');
+    if (!isOptionalBoolean(override.available)) issues.push(at + ': available must be boolean');
+  }
+}
+
 function* allPoints(branch: BranchDefinition) {
   for (const area of branch.areas) for (const point of area.points) yield { area, point };
   for (const point of branch.points ?? []) yield { area: undefined, point };
@@ -162,9 +299,12 @@ export function checkTenantDefinition(definition: TenantDefinition): string[] {
     if (!isTaxRateBp(product.taxRateBp)) issues.push(at + ': tax rate out of range');
     if (!STATION_PATTERN.test(product.station)) issues.push(at + ': invalid station');
   }
+  const groups = checkOptionGroups(definition.optionGroups ?? [], products, issues);
+  for (const product of definition.products) checkProductGroups(product, groups, issues);
   const menus = new Map(definition.menus.map((menu) => [menu.key, menu]));
   if (menus.size !== definition.menus.length) issues.push('menus: duplicate key');
   for (const menu of definition.menus) {
+    checkOverrides(menu, groups, issues);
     const seen = new Set<string>();
     for (const section of menu.sections) {
       const at = `menu ${menu.key} section ${section.id}`;
@@ -202,18 +342,30 @@ export function checkTenantDefinition(definition: TenantDefinition): string[] {
           continue;
         }
         const required = [branch.defaultLocale];
+        const lacks = (text: LocalizedText) =>
+          isLocalizedText(text) && missingLocales(text, required).length > 0;
+        const shownGroups = new Set<string>();
         for (const section of menu.sections) {
-          if (isLocalizedText(section.name) && missingLocales(section.name, required).length)
+          if (lacks(section.name))
             issues.push(`${at}: section ${section.id} has no ${branch.defaultLocale} name`);
           for (const item of section.items) {
             const product = products.get(item.productId);
-            if (
-              product &&
-              isLocalizedText(product.name) &&
-              missingLocales(product.name, required).length
-            )
+            if (product && lacks(product.name))
               issues.push(`${at}: product ${item.productId} has no ${branch.defaultLocale} name`);
+            for (const id of product?.optionGroups ?? []) shownGroups.add(id);
           }
+        }
+        // Order lines copy group and choice names in the branch default locale.
+        for (const id of shownGroups) {
+          const group = groups.get(id);
+          if (!group) continue;
+          if (lacks(group.name))
+            issues.push(`${at}: option group ${id} has no ${branch.defaultLocale} name`);
+          for (const choice of group.choices)
+            if (lacks(choice.name))
+              issues.push(
+                `${at}: option choice ${id}/${choice.id} has no ${branch.defaultLocale} name`,
+              );
         }
       }
     }
@@ -266,6 +418,53 @@ function visitModeOf(documents: readonly (SettingsDocument | undefined)[]): Visi
   return resolveSettings(layers, []).visit.mode;
 }
 
+/** Option groups, their choices and the product links, inside the tenant's transaction. */
+async function writeOptions(client: ClientBase, tenantId: string, definition: TenantDefinition) {
+  const groups = definition.optionGroups ?? [];
+  await client.query(
+    `INSERT INTO option_groups (tenant_id, id, name, min_select, max_select)
+     SELECT $1, g.id, g.name, g.min_select, g.max_select
+     FROM jsonb_to_recordset($2::jsonb) AS g(id text, name jsonb, min_select int, max_select int)`,
+    [
+      tenantId,
+      JSON.stringify(
+        groups.map((g) => ({ id: g.id, name: g.name, min_select: g.min, max_select: g.max })),
+      ),
+    ],
+  );
+  const choices = groups.flatMap((group) =>
+    group.choices.map((choice, position) => ({
+      group_id: group.id,
+      id: choice.id,
+      name: choice.name,
+      position,
+      price_delta_minor: choice.priceDeltaMinor ?? 0,
+      product_id: choice.productId ?? null,
+      available: choice.available ?? true,
+    })),
+  );
+  await client.query(
+    `INSERT INTO option_choices (tenant_id, group_id, id, name, position, price_delta_minor, product_id, available)
+     SELECT $1, c.group_id, c.id, c.name, c.position, c.price_delta_minor, c.product_id, c.available
+     FROM jsonb_to_recordset($2::jsonb) AS c(group_id text, id text, name jsonb, position int,
+       price_delta_minor int, product_id text, available boolean)`,
+    [tenantId, JSON.stringify(choices)],
+  );
+  const links = definition.products.flatMap((product) =>
+    (product.optionGroups ?? []).map((group_id, position) => ({
+      product_id: product.id,
+      group_id,
+      position,
+    })),
+  );
+  await client.query(
+    `INSERT INTO product_option_groups (tenant_id, product_id, group_id, position)
+     SELECT $1, l.product_id, l.group_id, l.position
+     FROM jsonb_to_recordset($2::jsonb) AS l(product_id text, group_id text, position int)`,
+    [tenantId, JSON.stringify(links)],
+  );
+}
+
 /**
  * Writes a whole tenant in one transaction under its own tenant context and returns the ids and
  * the freshly generated QR tokens (one link per point). Nothing is written if any check fails.
@@ -307,6 +506,7 @@ export async function writeTenant(
         ),
       ],
     );
+    await writeOptions(client, tenantId, definition);
     const menus: Record<string, string> = {};
     for (const menu of definition.menus) {
       const menuId = randomUUID();
@@ -342,6 +542,19 @@ export async function writeTenant(
          FROM jsonb_to_recordset($3::jsonb)
            AS i(product_id text, section_id text, position int, price_minor int, available boolean)`,
         [tenantId, menuId, JSON.stringify(items)],
+      );
+      const overrides = (menu.choiceOverrides ?? []).map((o) => ({
+        group_id: o.groupId,
+        choice_id: o.choiceId,
+        price_delta_minor: o.priceDeltaMinor ?? null,
+        available: o.available ?? null,
+      }));
+      await client.query(
+        `INSERT INTO menu_choice_overrides (tenant_id, menu_id, group_id, choice_id, price_delta_minor, available)
+         SELECT $1, $2, o.group_id, o.choice_id, o.price_delta_minor, o.available
+         FROM jsonb_to_recordset($3::jsonb)
+           AS o(group_id text, choice_id text, price_delta_minor int, available boolean)`,
+        [tenantId, menuId, JSON.stringify(overrides)],
       );
     }
     const points: Record<string, WrittenPoint> = {};

@@ -86,7 +86,7 @@ Luwi örnek verisinde gruplar ve fiyat farkları **varsayımdır**; işletmeden 
 ## Kabul ölçütleri
 
 1. Zorunlu grubu olan ürün seçimsiz sipariş edilemez; seçimli sipariş doğru toplamla kaydedilir ve fiş seçimleri gösterir.
-2. Aynı istek anahtarıyla aynı seçimler aynı turu döndürür; farklı seçimler `IDEMPOTENCY_KEY_REUSED` üretir.
+2. Aynı istek anahtarıyla aynı seçimler aynı turu döndürür; farklı seçimler `REQUEST_KEY_REUSED` üretir.
 3. Seçenek fiyat farkı sipariş öncesinde değişirse `PRICE_CHANGED`, seçenek satıştan kalkarsa `INVALID_SELECTION` döner.
 4. Bir menüde ezilen fiyat farkı diğer menüyü etkilemez.
 5. Seçenek adı veya fiyatı sonradan değişse de geçmiş siparişin satırları değişmez.
