@@ -10,3 +10,7 @@ coverage/
 .env.*
 !.env.example
 .local/
+
+next-env.d.ts
+test-results/
+playwright-report/

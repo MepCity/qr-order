@@ -2,7 +2,7 @@
 -- connects with qr_runtime, a separate non-owner role without BYPASSRLS.
 BEGIN;
 CREATE TABLE venues (
- id uuid PRIMARY KEY, name text NOT NULL, currency text NOT NULL CHECK (currency = 'TRY')
+ id uuid PRIMARY KEY, name text NOT NULL, brand text NOT NULL DEFAULT 'default', currency text NOT NULL CHECK (currency = 'TRY')
 );
 -- Routing directory: no guest data or business rules. Only exact lookups via function.
 CREATE TABLE points (

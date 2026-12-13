@@ -32,6 +32,7 @@ class GuestController {
       return {
         mode: 'DEMO',
         venue: p.venue,
+        brand: p.brand,
         point: p.label,
         currency: p.currency,
         policy: resolvePaymentPolicy(p),

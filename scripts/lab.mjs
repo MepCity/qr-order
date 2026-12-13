@@ -28,11 +28,13 @@ export async function run(mode) {
     'POSTGRES_PASSWORD=' + root,
     'postgres:16-alpine',
   );
-  let child,
+  let web,
+    child,
     stopping = false;
   const stop = () => {
     stopping = true;
     child?.kill('SIGTERM');
+    web?.kill('SIGTERM');
   };
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
@@ -65,18 +67,39 @@ export async function run(mode) {
     });
     if (stopping) return;
     if (mode === 'test') env.QR_TEST_OWNER = owner;
+    else env.PORT = '3180';
     child =
       mode === 'demo'
         ? spawn(process.execPath, ['apps/api/dist/main.js'], { stdio: 'inherit', env })
         : spawn('pnpm', ['--filter', '@qr/api', 'integration'], { stdio: 'inherit', env });
-    await new Promise((resolve, reject) => {
-      child.on('error', reject);
-      child.on('exit', (code) => {
-        if (code !== 0 && !stopping) process.exitCode = 1;
-        resolve();
+
+    const watch = (proc) =>
+      new Promise((resolve, reject) => {
+        proc.once('error', reject);
+        proc.once('exit', (code) => {
+          if (!stopping && (mode === 'demo' || code !== 0)) process.exitCode = 1;
+          resolve();
+        });
       });
-    });
+    const apiExit = watch(child);
+    if (mode === 'test') await apiExit;
+    else {
+      web = spawn(
+        process.execPath,
+        ['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', '3181'],
+        {
+          cwd: 'apps/storefront',
+          stdio: 'inherit',
+          env: { ...process.env, NEXT_TELEMETRY_DISABLED: '1' },
+        },
+      );
+      const webExit = watch(web);
+      await Promise.race([apiExit, webExit]);
+      stop();
+      await Promise.all([apiExit, webExit]);
+    }
   } finally {
+    stop();
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
     docker('rm', '-f', id);

@@ -2,6 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { catalog } from '@qr/catalog';
 import pg from 'pg';
+// These bundles need a drink or burger variant before a ticket is actionable.
+const pendingOptions = new Set([
+  'cajun-tavuk-icecek',
+  'karisik-pizza-icecek',
+  'burger-cesitleri-icecek',
+  'kusbasi-kasarli-pide-icecek',
+  '2-lahmacun-icecek-sutlac',
+]);
 const owner = new URL(process.env.QR_TEST_OWNER);
 const runtime = new URL(process.env.QR_DEMO_DATABASE);
 if (
@@ -22,9 +30,10 @@ try {
   await db.query('BEGIN');
   for (const alt of [false, true]) {
     const tenant = randomUUID();
-    await db.query("INSERT INTO venues VALUES ($1,$2,'TRY')", [
+    await db.query("INSERT INTO venues(id,name,brand,currency) VALUES ($1,$2,$3,'TRY')", [
       tenant,
       alt ? 'Örnek Kahve' : 'Luwi Ataşehir',
+      alt ? 'default' : 'luwi',
     ]);
     const items = alt
       ? [{ ...catalog.items.find((x) => x.id === 'iced-latte'), priceMinor: 9000 }]
@@ -40,8 +49,16 @@ try {
       ]);
     for (const item of items)
       await db.query(
-        'INSERT INTO products (tenant_id,id,category_id,name,name_en,price_minor) VALUES($1,$2,$3,$4,$5,$6)',
-        [tenant, item.id, item.categoryId, item.name, item.nameEn, item.priceMinor],
+        'INSERT INTO products (tenant_id,id,category_id,name,name_en,price_minor,available) VALUES($1,$2,$3,$4,$5,$6,$7)',
+        [
+          tenant,
+          item.id,
+          item.categoryId,
+          item.name,
+          item.nameEn,
+          item.priceMinor,
+          !pendingOptions.has(item.id),
+        ],
       );
     const points = alt
       ? [['diger-1', 'Masa 1', 'CAFE', ['ONLINE']]]

@@ -9,6 +9,8 @@ Tüm yollar `/v1/points/{code}` altındadır. İstek gövdesi JSON’dur. İşle
 | POST   | /orders      | Geçerli oturum ve istek anahtarıyla tur oluşturur. Tekrarı aynı kaydı döndürür. |
 | GET    | /orders/{id} | Sadece isteği veren oturumun kendi turu                                         |
 
+Web istemcisi aynı kökenden `/api/v1/points/{code}` yoluyla erişir. Menü yanıtındaki `brand` görsel kimliği belirler. Tanınmayan markalarda genel görünüm kullanılır. `available=false` olan ürünler listelenebilir ancak sipariş edilemez.
+
 ## Yerel deneme
 
 `pnpm demo` açıkken ikinci terminalde çalıştırın. Gerçek müşteri, banka veya otel verisi girmeyin.

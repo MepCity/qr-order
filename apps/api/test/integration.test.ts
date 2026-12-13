@@ -58,12 +58,15 @@ const submit = (t: string, body: unknown = cart, key: string = randomUUID(), cod
   request(code + '/orders', 'POST', t, body, key);
 it('serves all Luwi titles and prices and separate branch policies', async () => {
   const a = (await request(cafe + '/menu')).data;
+  expect(a.brand).toBe('luwi');
   expect(a.categories).toEqual(catalog.categories);
   expect(a.items).toHaveLength(147);
   expect(a.items).toEqual(
-    expect.arrayContaining(catalog.items.map((i) => ({ ...i, available: true }))),
+    expect.arrayContaining(catalog.items.map((i) => expect.objectContaining(i))),
   );
   const b = (await request(other + '/menu')).data;
+  expect(a.items.filter((i: { available: boolean }) => !i.available)).toHaveLength(5);
+  expect(b.brand).toBe('default');
   expect(b.items).toHaveLength(1);
   expect(b.items[0].priceMinor).toBe(9000);
   expect(a.policy.methods).toEqual(['PAY_LATER']);
@@ -235,4 +238,17 @@ it('declines a sold-out product and expires demo credentials', async () => {
     "UPDATE guests SET expires_at=now()-interval '1 minute' WHERE tenant_id=tenant_for_code('salon-12')",
   );
   expect((await submit(a)).status).toBe(401);
+});
+
+it('keeps unconfigured drink bundles visible but rejects orders for them', async () => {
+  const productId = 'burger-cesitleri-icecek';
+  const menu = (await request(cafe + '/menu')).data;
+  const product = menu.items.find((p: { id: string }) => p.id === productId);
+  expect(product.available).toBe(false);
+  const result = await submit(await guest(), {
+    ...cart,
+    items: [{ productId, quantity: 1, expectedUnitMinor: product.priceMinor }],
+  });
+  expect(result.status).toBe(409);
+  expect(result.data.message).toBe('ITEM_UNAVAILABLE');
 });

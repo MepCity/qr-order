@@ -7,6 +7,7 @@ export interface Point extends PaymentPolicyInput {
   id: string;
   label: string;
   venue: string;
+  brand: string;
   currency: string;
 }
 export class Database {
@@ -34,7 +35,7 @@ export class Database {
       );
       if (!scope.rows[0]?.tenant) throw new NotFoundException('UNKNOWN_POINT');
       const { rows } = await db.query<Point>(
-        `SELECT p.*,v.name as venue,v.currency FROM points p
+        `SELECT p.*,v.name as venue,v.brand,v.currency FROM points p
      JOIN venues v ON v.id=p.tenant_id WHERE p.code=$1 FOR SHARE OF p`,
         [code],
       );

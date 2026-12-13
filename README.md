@@ -1,6 +1,6 @@
 # QR • Çok işletmeli sipariş
 
-**Aşama 1 — yerel sipariş API’si.** PostgreSQL üzerinde iki örnek işletme, dört servis noktası, fiyat kontrolü, misafir oturumu ve sipariş kaydı çalışır. Arayüz, yönetici hesabı ve canlı ödeme yoktur. Luwi verileri yalnızca geliştirme içindir.
+**Aşama 2 — yerel misafir deneyimi.** Türkçe ve İngilizce menü, ürün seçimi, notlar, sepet ve sipariş kaydı çalışır. Tüm işlemler örnektir. Yönetici hesabı, gerçek tahsilat, oda ve kasa bağlantısı henüz yoktur.
 
 ## Çalıştırma
 
@@ -13,7 +13,8 @@ pnpm demo
 ```
 
 - `pnpm verify` paketleri derler, tip ve birim testlerinden sonra geçici PostgreSQL 16 üzerinde HTTP testlerini çalıştırır.
-- `pnpm demo` yalnızca yerel ağ arayüzünde [Luwi menüsünü JSON olarak](http://127.0.0.1:3180/v1/points/salon-12/menu) sunar. Farklı bir port için `PORT=3181 pnpm demo` kullanın. Ctrl+C demo sürecini bitirir.
+- `pnpm demo` yerel [masa](http://127.0.0.1:3181/salon-12), [oda](http://127.0.0.1:3181/oda-204), [bahçe](http://127.0.0.1:3181/bahce-7) ve [ikinci işletme](http://127.0.0.1:3181/diger-1) ekranlarını açılabilir hale getirir. Web 3181, API 3180 bağlantı noktalarını kullanır. Ctrl+C ikisini de kapatır.
+- Demo çalışırken ikinci terminalde `pnpm --filter @qr/storefront e2e` komutu kurulu Chrome ile tarayıcı testlerini çalıştırır. Demo sıfırlandığında önceki oturumu taşımamak için yeni bir sekme açın.
 - Her koşu bağımsız, rastgele bağlantı noktalı bir konteyner oluşturur. Veriler bellekte tutulur ve kapanışta silinir. Mevcut veritabanlarına bağlanılmaz. Beklenmedik kesintiden sonra `docker ps --filter label=qr.scope=local-demo` ile yalnız bu laboratuvarın konteynerlerini listeleyebilirsiniz.
 - `pnpm test` Docker gerektirmeyen kontrolleri, `pnpm format:check` biçim denetimini çalıştırır.
 
@@ -26,7 +27,9 @@ pnpm demo
 | oda-204     | Luwi, Oda 204       | ONLINE veya ROOM_CHARGE |
 | diger-1     | Örnek Kahve, Masa 1 | ONLINE                  |
 
-Kaynak [Ataşehir QR menüsü](https://luwihouse.com/qr-menu-atasehir), 13 Aralık 2026. 20 kategori, 147 fiyatlı satır. Ürün adları Türkçe ve İngilizce. Oda ve masa dağılımı, harcama kuralları ve ikinci işletme sentetiktir. Menüdeki paketler henüz seçeneklere ayrılmadı. Görsel, alerjen, stok ve fiyatlar işletmece teyit edilmeden yayınlanmamalı.
+Kaynak [Ataşehir QR menüsü](https://luwihouse.com/qr-menu-atasehir), 13 Aralık 2026. 20 kategori, 147 fiyatlı satır. Ürün adları Türkçe ve İngilizce. Oda ve masa dağılımı, harcama kuralları ve ikinci işletme sentetiktir. İçecek veya burger seçimi henüz tanımlanmayan beş kampanya hem arayüzde hem API’de siparişe kapalıdır. Görsel, alerjen, stok ve fiyatlar işletmece teyit edilmeden yayınlanmamalı.
+
+Ürün görselleri yerel tasarım incelemesi için Luwi menüsünden alınmıştır. Kapak görseli [Unsplash](https://images.unsplash.com/photo-1442512595331-e89e73853f31) kaynaklıdır. Kaynak listesi `apps/storefront/photos.json` dosyasındadır. Yayın öncesi izinler doğrulanmalı ve her işletmenin kendi marka varlıkları kullanılmalıdır.
 
 ## Sınırlar
 

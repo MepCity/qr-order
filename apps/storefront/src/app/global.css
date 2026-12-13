@@ -1,0 +1,62 @@
+:root {
+  --paper: #faf8f2;
+  --ink: #143e38;
+  --accent: #99461f;
+  --sans: 'Manrope Variable', sans-serif;
+  --serif: 'Fraunces Variable', Georgia, serif;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 500 1rem/1.5 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: default;
+}
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+.pointState {
+  display: grid;
+  min-height: 100svh;
+  place-content: center;
+  text-align: center;
+  justify-items: center;
+  padding: 24px;
+}
+.pointState h1 {
+  font: 500 2rem/1.15 var(--serif);
+  margin-bottom: 0;
+}
+.pointState button {
+  background: var(--ink);
+  color: white;
+  border: 0;
+  border-radius: 50px;
+  padding: 14px 28px;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0s !important;
+    animation-duration: 0s !important;
+  }
+}
