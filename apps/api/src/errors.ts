@@ -44,6 +44,8 @@ export interface SelectionItemIssue {
   readonly productId: string;
   readonly groupId?: string;
   readonly reason: SelectionIssueReason;
+  /** Present for UNKNOWN_CHOICE and CHOICE_UNAVAILABLE: the distinct offending choice ids. */
+  readonly choiceIds?: readonly string[];
 }
 
 /** Why a point does not take orders right now; see orderingStatus in settings.ts. */

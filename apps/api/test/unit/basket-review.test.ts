@@ -146,4 +146,50 @@ describe('reviewBasket', () => {
       issues: [{ index: 1, productId: 'sold-out', reason: 'ITEM_UNAVAILABLE' }],
     });
   });
+
+  it('passes choiceIds through when present and omits it for MIN_NOT_MET', () => {
+    const partialMilk: MenuOptionGroup = {
+      ...milk,
+      choices: [
+        ...milk.choices,
+        {
+          id: 'badem',
+          name: { tr: 'Badem' },
+          priceDeltaMinor: 2500,
+          available: false,
+          productId: null,
+          station: null,
+        },
+      ],
+    };
+    const menu = new Map<string, CatalogEntry>([['flat', entry(19000, true, [partialMilk])]]);
+    const almond = [{ groupId: 'sut', choiceIds: ['badem'] }] as never[];
+    const unknown = [{ groupId: 'sut', choiceIds: ['keci'] }] as never[];
+    const result = reviewBasket(
+      [line('flat', 21500, almond), line('flat', 19000, unknown), line('flat', 19000)],
+      menu,
+    );
+    expect(result).toEqual({
+      ok: false,
+      code: 'INVALID_SELECTION',
+      issues: [
+        {
+          index: 0,
+          productId: 'flat',
+          groupId: 'sut',
+          reason: 'CHOICE_UNAVAILABLE',
+          choiceIds: ['badem'],
+        },
+        {
+          index: 1,
+          productId: 'flat',
+          groupId: 'sut',
+          reason: 'UNKNOWN_CHOICE',
+          choiceIds: ['keci'],
+        },
+        { index: 2, productId: 'flat', groupId: 'sut', reason: 'MIN_NOT_MET' },
+      ],
+    });
+    if (!result.ok) expect(result.issues[2]).not.toHaveProperty('choiceIds');
+  });
 });

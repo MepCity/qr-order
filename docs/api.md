@@ -241,13 +241,19 @@ Seçim hatası 422 ile döner; her satırın her sorunu (grup ve neden başına 
         "groupId": "pisirme-derecesi",
         "reason": "MIN_NOT_MET"
       },
-      { "index": 1, "productId": "latte", "groupId": "sut-secimi", "reason": "CHOICE_UNAVAILABLE" }
+      {
+        "index": 1,
+        "productId": "latte",
+        "groupId": "sut-secimi",
+        "reason": "CHOICE_UNAVAILABLE",
+        "choiceIds": ["badem"]
+      }
     ]
   }
 }
 ```
 
-Nedenler: `UNKNOWN_GROUP` (grup bu ürünün bu menüdeki grubu değil; başka işletmenin veya arşivlenmiş grup dahil), `UNKNOWN_CHOICE`, `DUPLICATE` (grup veya seçenek iki kez), `MIN_NOT_MET`, `MAX_EXCEEDED`, `CHOICE_UNAVAILABLE` (menüde veya seçenekte satışa kapalı). `groupId` bugün her nedende bulunur; istemci yokluğunu da kaldırabilmelidir.
+Nedenler: `UNKNOWN_GROUP` (grup bu ürünün bu menüdeki grubu değil; başka işletmenin veya arşivlenmiş grup dahil), `UNKNOWN_CHOICE`, `DUPLICATE` (grup veya seçenek iki kez), `MIN_NOT_MET`, `MAX_EXCEEDED`, `CHOICE_UNAVAILABLE` (menüde veya seçenekte satışa kapalı). `groupId` bugün her nedende bulunur; istemci yokluğunu da kaldırabilmelidir. `choiceIds` isteğe bağlıdır; yalnız `UNKNOWN_CHOICE` ve `CHOICE_UNAVAILABLE` nedenlerinde bulunur ve ilgili grupta soruna yol açan benzersiz seçenek kimliklerini istekteki sırayla taşır.
 
 Öncelik: önce `ITEM_UNAVAILABLE` (seçimi geçerli ama fiyatı eskimiş satırlar aynı listede `PRICE_CHANGED` olarak gelir), sonra `INVALID_SELECTION`, sonra `PRICE_CHANGED`. Seçim hatası olan satırın fiyatı karşılaştırılmaz.
 

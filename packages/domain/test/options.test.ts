@@ -141,9 +141,9 @@ describe('validateSelections', () => {
       ok: false,
       issues: [
         { reason: 'DUPLICATE', groupId: 'cikar' },
-        { reason: 'UNKNOWN_CHOICE', groupId: 'cikar' },
+        { reason: 'UNKNOWN_CHOICE', groupId: 'cikar', choiceIds: ['marul'] },
         { reason: 'MAX_EXCEEDED', groupId: 'cikar' },
-        { reason: 'CHOICE_UNAVAILABLE', groupId: 'sut' },
+        { reason: 'CHOICE_UNAVAILABLE', groupId: 'sut', choiceIds: ['badem'] },
       ],
     });
   });
@@ -151,6 +151,63 @@ describe('validateSelections', () => {
   it('treats ids of another product or tenant as unknown', () => {
     const result = validateSelections([shot], [{ groupId: 'sut', choiceIds: ['yulaf'] }]);
     expect(result).toEqual({ ok: false, issues: [{ reason: 'UNKNOWN_GROUP', groupId: 'sut' }] });
+  });
+
+  it('carries distinct choiceIds in input order for unknown and unavailable choices', () => {
+    expect(validateSelections(latte, [{ groupId: 'sut', choiceIds: ['keci'] }])).toEqual({
+      ok: false,
+      issues: [{ reason: 'UNKNOWN_CHOICE', groupId: 'sut', choiceIds: ['keci'] }],
+    });
+    expect(validateSelections(latte, [{ groupId: 'sut', choiceIds: ['badem'] }])).toEqual({
+      ok: false,
+      issues: [{ reason: 'CHOICE_UNAVAILABLE', groupId: 'sut', choiceIds: ['badem'] }],
+    });
+
+    const extras = group('ek', 0, 3, [choice('a'), choice('b', 0, false), choice('c', 0, false)]);
+    const unavailInput = [{ groupId: 'ek', choiceIds: ['c', 'b', 'c'] }];
+    expect(validateSelections([extras], unavailInput)).toEqual({
+      ok: false,
+      issues: [
+        { reason: 'CHOICE_UNAVAILABLE', groupId: 'ek', choiceIds: ['c', 'b'] },
+        { reason: 'DUPLICATE', groupId: 'ek' },
+      ],
+    });
+    const unknownInput = [{ groupId: 'ek', choiceIds: ['z', 'y', 'z'] }];
+    expect(validateSelections([extras], unknownInput)).toEqual({
+      ok: false,
+      issues: [
+        { reason: 'UNKNOWN_CHOICE', groupId: 'ek', choiceIds: ['z', 'y'] },
+        { reason: 'DUPLICATE', groupId: 'ek' },
+      ],
+    });
+  });
+
+  it.each([
+    [
+      'UNKNOWN_GROUP',
+      [
+        { groupId: 'sut', choiceIds: ['tam'] },
+        { groupId: 'yok', choiceIds: ['x'] },
+      ],
+    ],
+    ['DUPLICATE', [{ groupId: 'sut', choiceIds: ['tam', 'tam'] }]],
+    [
+      'DUPLICATE',
+      [
+        { groupId: 'sut', choiceIds: ['tam'] },
+        { groupId: 'sut', choiceIds: ['yulaf'] },
+      ],
+    ],
+    ['MIN_NOT_MET', []],
+    ['MAX_EXCEEDED', [{ groupId: 'sut', choiceIds: ['tam', 'yulaf'] }]],
+  ] as const)('omits choiceIds for %s', (reason, selections) => {
+    const result = validateSelections(latte, selections);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.issues).toHaveLength(1);
+      expect(result.issues[0]?.reason).toBe(reason);
+      expect(result.issues[0]).not.toHaveProperty('choiceIds');
+    }
   });
 });
 

@@ -195,7 +195,13 @@ describe('menu options', () => {
       message: 'INVALID_SELECTION',
       details: {
         items: [
-          { index: 0, productId: 'latte', groupId: 'sut-secimi', reason: 'CHOICE_UNAVAILABLE' },
+          {
+            index: 0,
+            productId: 'latte',
+            groupId: 'sut-secimi',
+            reason: 'CHOICE_UNAVAILABLE',
+            choiceIds: ['badem'],
+          },
         ],
       },
     });
@@ -267,7 +273,15 @@ describe('menu options', () => {
       statusCode: 422,
       message: 'INVALID_SELECTION',
       details: {
-        items: [{ index: 0, productId: 'menu', groupId: 'icecek', reason: 'CHOICE_UNAVAILABLE' }],
+        items: [
+          {
+            index: 0,
+            productId: 'menu',
+            groupId: 'icecek',
+            reason: 'CHOICE_UNAVAILABLE',
+            choiceIds: ['kola'],
+          },
+        ],
       },
     });
     const lemonade = await submit(
@@ -627,7 +641,15 @@ describe('ordering with options', () => {
       statusCode: 422,
       message: 'INVALID_SELECTION',
       details: {
-        items: [{ index: 0, productId: 'latte', groupId: 'sut', reason: 'CHOICE_UNAVAILABLE' }],
+        items: [
+          {
+            index: 0,
+            productId: 'latte',
+            groupId: 'sut',
+            reason: 'CHOICE_UNAVAILABLE',
+            choiceIds: ['yulaf'],
+          },
+        ],
       },
     };
     expect((await submit(v.token, g, body)).data).toEqual(unavailable);
@@ -725,7 +747,13 @@ describe('ordering with options', () => {
       details: {
         items: [
           { index: 0, productId: 'burger', groupId: 'pisirme', reason: 'DUPLICATE' },
-          { index: 1, productId: 'burger', groupId: 'pisirme', reason: 'UNKNOWN_CHOICE' },
+          {
+            index: 1,
+            productId: 'burger',
+            groupId: 'pisirme',
+            reason: 'UNKNOWN_CHOICE',
+            choiceIds: ['yok'],
+          },
           { index: 2, productId: 'burger', groupId: 'cikar', reason: 'MAX_EXCEEDED' },
           { index: 3, productId: 'burger', groupId: 'pisirme', reason: 'DUPLICATE' },
           { index: 4, productId: 'burger', groupId: 'pisirme', reason: 'MIN_NOT_MET' },

@@ -100,6 +100,8 @@ export interface SelectionIssue {
   readonly reason: SelectionIssueReason;
   /** Absent only when no group can be named. Every reason today names one. */
   readonly groupId?: string;
+  /** Present for UNKNOWN_CHOICE and CHOICE_UNAVAILABLE: the distinct offending choice ids. */
+  readonly choiceIds?: readonly string[];
 }
 
 export interface SelectedOption<G extends SelectableGroup = MenuOptionGroup> {
@@ -117,6 +119,12 @@ export type SelectionResult<G extends SelectableGroup = MenuOptionGroup> =
     }
   | { readonly ok: false; readonly issues: readonly SelectionIssue[] };
 
+interface PendingIssue {
+  readonly reason: SelectionIssueReason;
+  readonly groupId: string;
+  readonly choiceIds?: string[];
+}
+
 /**
  * Checks one line's selections against the groups the menu offers for its product. Reports every
  * distinct (reason, group) problem, in input order, then the unmet required groups in group
@@ -128,10 +136,17 @@ export function validateSelections<G extends SelectableGroup>(
   groups: readonly G[],
   selections: readonly SelectionInput[],
 ): SelectionResult<G> {
-  const issues = new Map<string, SelectionIssue>();
-  const report = (reason: SelectionIssueReason, groupId: string) => {
+  const issues = new Map<string, PendingIssue>();
+  const report = (reason: SelectionIssueReason, groupId: string, choiceId?: string) => {
     const key = reason + '\0' + groupId;
-    if (!issues.has(key)) issues.set(key, { reason, groupId });
+    const existing = issues.get(key);
+    if (!existing) {
+      if (choiceId === undefined) issues.set(key, { reason, groupId });
+      else issues.set(key, { reason, groupId, choiceIds: [choiceId] });
+      return;
+    }
+    if (choiceId === undefined || !existing.choiceIds) return;
+    if (!existing.choiceIds.includes(choiceId)) existing.choiceIds.push(choiceId);
   };
   const byId = new Map(groups.map((group) => [group.id, group]));
   const picked = new Map<string, Set<string>>();
@@ -160,8 +175,8 @@ export function validateSelections<G extends SelectableGroup>(
       }
       seen.add(id);
       const choice = choices.get(id);
-      if (!choice) report('UNKNOWN_CHOICE', groupId);
-      else if (!choice.available) report('CHOICE_UNAVAILABLE', groupId);
+      if (!choice) report('UNKNOWN_CHOICE', groupId, id);
+      else if (!choice.available) report('CHOICE_UNAVAILABLE', groupId, id);
       else {
         chosen.add(id);
         continue;
