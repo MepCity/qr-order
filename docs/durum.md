@@ -2,7 +2,7 @@
 
 Bu belge, konuşma geçmişi olmadan projeyi devralacak kişi veya yapay zekâ içindir. Her aşama sonunda güncellenir.
 
-Son güncelleme: 13 Aralık 2026.
+Son güncelleme: 14 Aralık 2026.
 
 ## Ürün
 
@@ -18,17 +18,17 @@ Hedef basit bir ilk sürüm değil, müşteriyle görüşmeden büyük oranda ta
 - Commit mesajı tek satır, kısa ve açıklayıcıdır. Yapay zekâ imzası eklenmez.
 - Müşteriyle henüz teknik görüşme yapılmadı. Müşteriye özgü her şey ayar veya bağlantı olarak kurulur, gerçek sağlayıcı yokken simülatör kullanılır. Simülatörde çalışan bağlantı canlıya hazır diye raporlanmaz.
 
-## Bugünkü durum (commit `6c4b20d`)
+## Bugünkü durum (commit `33a8c09`)
 
 Çalışan: sunucuda çizilen, şubenin dillerinde misafir menüsü (arayüz kataloğu Türkçe ve İngilizce; dil tarayıcıdan algılanır, seçim çerezde saklanır, para birimi veriden gelir) (Luwi Ataşehir, 20 kategori, 147 fiyatlı satır), ürün penceresi, satır ve sipariş notları, nokta kapsamlı sepet, bağlantı kopmasında güvenli tekrar, sunucuda fiyat ve kural doğrulaması, ürün seçenekleri ve seçimli set menü (seçim paneli, menüye özel fiyat farkı ve satış durumu, sipariş anı kopyası), satır düzeyinde güvenlikle işletme ayrımı, PostgreSQL'e sipariş turu kaydı.
 
 Yok: yönetim paneli, personel hesapları, mutfak ve bar ekranı, açık adisyon, tahsilat, oda hesabı, kasa ve yazarkasa bağlantısı.
 
-Doğrulama (13 Aralık 2026, bu oturumda çalıştırıldı):
+Doğrulama (14 Aralık 2026, bu oturumda çalıştırıldı):
 
 | Komut               | Sonuç                                                                     |
 | ------------------- | ------------------------------------------------------------------------- |
-| `pnpm verify`       | 507 birim testi ve gerçek PostgreSQL üzerinde 150 entegrasyon testi geçti |
+| `pnpm verify`       | 514 birim testi ve gerçek PostgreSQL üzerinde 150 entegrasyon testi geçti |
 | `pnpm verify:e2e`   | 153 tarayıcı testi geçti (telefon ve masaüstü), kendi açtığı ortamda      |
 | `pnpm format:check` | Temiz                                                                     |
 
@@ -62,17 +62,20 @@ Değişiklik geçmişi için `git log` esas alınır.
 
 C aşaması sürüyor. C1 (ürün seçenekleri ve set menü), C2 (çeviri katmanı) ve C3 (sunucuda çizim) tamamlandı; üçü de bağımsız incelendi, bulgular düzeltildi.
 
-- **Son doğrulama (`6c4b20d`):** 507 birim, 150 entegrasyon, 153 tarayıcı testi geçti (5 tarayıcı testi mobil kopyası olduğu için atlanır).
+- **Son doğrulama (`33a8c09`):** 514 birim, 150 entegrasyon, 153 tarayıcı testi geçti (5 tarayıcı testi mobil kopyası olduğu için atlanır). Lint ve biçim temiz.
 - **Dikkat:** C1 ve C2 taban geçiş dosyalarını yerinde değiştirdi (karar 11). Başka makinedeki eski yerel veritabanı sağlama toplamı uyuşmazlığı verir; yeniden oluşturulmalıdır.
 - **C1 notları:** Luwi seçenek grupları ve fiyat farkları varsayımdır. Süt seçimi isteğe bağlıdır; tek ana ürünlü setlerde yalnız içecek grubu vardır. `priceMinor` seçeneksiz taban fiyattır. Sunucu reddinden sonra istemci menüyü yerinde yeniden çeker.
 - **C2 notları:** Arayüz metinleri `apps/storefront/src/i18n` kataloglarındadır; bileşenlerde satır içi iki dilli ifade ve para simgesi bir testle yasaklıdır. Servis noktası adı çok dillidir. Türkçe fiyat biçimi `₺230` oldu. Dil seçimi `qr-locale` çerezindedir.
 - **C3 notları:** Menü `app/q/[token]` altında sunucuda çekilir ve ilk HTML'de gelir; güven başlıkları tek işlevden (`src/api-upstream.ts`) üretilir. Tarayıcı testleri `./fixtures` içindeki `test` ile yazılır; sunucunun aldığı menüyü değiştiren testler `stack` düzeneğini kullanır. Mağaza `@qr/domain` kurallarını doğrudan kullanır.
-- **Sırada:** T7 (seçim hatasında `choiceId`, sipariş edilemezlik nedeni), `Shopping.tsx` bölünmesi (U7), Q1 (mutasyon denemesi) ve C aşamasının kapanış incelemesi.
+- **Sırada (sırayla):** (1) mağazada `choiceIds` kullanımı ve `Shopping.tsx` bölünmesi (U7, T7 kalanı); (2) Q1 mutasyon denemesi; (3) C aşamasının Opus kapanış incelemesi ve yol haritasında C'nin kapatılması; (4) D aşaması (kimlik ve yönetim; güvenlik açısından kritik, Opus incelemesi zorunlu). C1 ve C2 için ayrı ayrı, C3 için bir kez Opus incelemesi yapıldı; `33a8c09` yalnız ana oturumca denetlendi, kapanış incelemesine dahil edilmeli.
 - **Açık kalanlar:** [teknik-borc.md](teknik-borc.md) içinde durumu "Açık" olan kalemler.
 
 ## Neon denemeleri
 
 Gemini 4 Neon'a verilen görevlerin sonucu burada tutulur (kural: [AGENTS.md](../AGENTS.md)).
 
-| Görev | Sonuç | Karar |
-| ----- | ----- | ----- |
+| Görev                                                                                         | Sonuç                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Karar                                                                                                                              |
+| --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| T7 arka uç yarısı: `INVALID_SELECTION` kalemine `choiceIds` (`33a8c09`, `gemini-4-neon-high`) | İlk çalıştırma boşa gitti: başsız kipte komut çalıştırmak istedi, izin otomatik reddedildi, hiçbir değişiklik yapmadı. Komut çalıştırmadan yalnız düzenleme yapması söylenen ikinci çalıştırma görevi tam yaptı: altı dosya, hepsi sınır içinde, davranış tarife uygun, mevcut `toEqual` beklentileri gevşetilmeden güncellendi, 7 yeni birim testi. Ana oturum değişikliği okudu; lint, biçim, `verify` ve `verify:e2e` ilk denemede geçti. Opus incelemesi yapılmadı (güvenlik açısından kritik değil; aşama kapanışında bakılacak). | Kalite yeterli; dar tarifli arka uç görevlerinde Neon ile devam. Tek görevlik kanıt; daha geniş görevde yeniden değerlendirilmeli. |
+
+`.agy/settings.json` (yalnız `pnpm` izni) kullanıcı onayıyla eklendi, ancak bu dosyayla henüz hiçbir `agy` çalıştırması yapılmadı: kural sözdizimi `agy` hata iletisindeki örneğe (`command(<hedef>)`) göre yazıldı ve denenmedi. İlk kullanımda Neon'un `pnpm` çalıştırabildiği doğrulanmalı.
