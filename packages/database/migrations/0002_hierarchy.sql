@@ -7,7 +7,7 @@
 --
 -- Hierarchy rows are archived (archived_at), never deleted, once anything refers to them: past
 -- rounds keep pointing at the branch, area and point they were ordered at. updated_at is
--- maintained by touch_updated_at().
+-- maintained by touch_updated_at(), version by next_row_version().
 
 CREATE TABLE tenants (
   id uuid PRIMARY KEY,
@@ -29,12 +29,16 @@ CREATE TABLE brands (
   name text NOT NULL CHECK (btrim(name) <> ''),
   -- Key of the guest theme (@qr/guest-theme). Unknown keys fall back to the neutral theme.
   theme text NOT NULL DEFAULT 'default' CHECK (theme ~ '^[a-z0-9][a-z0-9-]{0,31}$'),
+  -- Set by next_row_version() on every write (If-Match in the admin API).
+  version integer NOT NULL DEFAULT 1 CHECK (version > 0),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   archived_at timestamptz CHECK (archived_at >= created_at),
   PRIMARY KEY (tenant_id, id)
 );
 CREATE TRIGGER touch BEFORE UPDATE ON brands FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+CREATE TRIGGER version BEFORE INSERT OR UPDATE ON brands
+  FOR EACH ROW EXECUTE FUNCTION next_row_version();
 ALTER TABLE brands ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON brands USING (tenant_id = current_tenant());
 
@@ -50,6 +54,8 @@ CREATE TABLE branches (
   time_zone text NOT NULL CHECK (time_zone ~ '^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+)*$'),
   locales text[] NOT NULL CHECK (is_locale_list(locales)),
   default_locale text NOT NULL,
+  -- Set by next_row_version() on every write (If-Match in the admin API).
+  version integer NOT NULL DEFAULT 1 CHECK (version > 0),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   archived_at timestamptz CHECK (archived_at >= created_at),
@@ -59,14 +65,34 @@ CREATE TABLE branches (
 );
 CREATE INDEX branches_brand ON branches (tenant_id, brand_id);
 CREATE TRIGGER touch BEFORE UPDATE ON branches FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+CREATE TRIGGER version BEFORE INSERT OR UPDATE ON branches
+  FOR EACH ROW EXECUTE FUNCTION next_row_version();
 ALTER TABLE branches ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON branches USING (tenant_id = current_tenant());
+
+-- An area or a service point stays in the branch it was created in. Moving one would carry its
+-- open visit into a branch with another currency past branches_currency_guard (0004_ordering.sql)
+-- and change the branch its earlier rounds and settings were made under. A point may change its
+-- area only within its branch: the (tenant_id, branch_id, area_id) foreign key below.
+CREATE FUNCTION keep_branch() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog
+AS $$
+BEGIN
+  IF NEW.branch_id IS DISTINCT FROM OLD.branch_id THEN
+    RAISE EXCEPTION '% cannot move to another branch', TG_TABLE_NAME
+      USING ERRCODE = 'check_violation', CONSTRAINT = TG_TABLE_NAME || '_branch_fixed';
+  END IF;
+  RETURN NEW;
+END
+$$;
 
 CREATE TABLE areas (
   tenant_id uuid NOT NULL,
   id uuid NOT NULL,
   branch_id uuid NOT NULL,
   name text NOT NULL CHECK (btrim(name) <> ''),
+  -- Set by next_row_version() on every write (If-Match in the admin API).
+  version integer NOT NULL DEFAULT 1 CHECK (version > 0),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   archived_at timestamptz CHECK (archived_at >= created_at),
@@ -76,6 +102,10 @@ CREATE TABLE areas (
   FOREIGN KEY (tenant_id, branch_id) REFERENCES branches (tenant_id, id)
 );
 CREATE TRIGGER touch BEFORE UPDATE ON areas FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+CREATE TRIGGER version BEFORE INSERT OR UPDATE ON areas
+  FOR EACH ROW EXECUTE FUNCTION next_row_version();
+CREATE TRIGGER branch_fixed BEFORE UPDATE OF branch_id ON areas
+  FOR EACH ROW EXECUTE FUNCTION keep_branch();
 ALTER TABLE areas ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON areas USING (tenant_id = current_tenant());
 
@@ -91,6 +121,8 @@ CREATE TABLE service_points (
   -- Display only, per language like menu names (`{"tr": "Masa 12", "en": "Table 12"}`). The QR
   -- token, not the label, identifies the point. Rounds copy it in the branch default locale.
   label jsonb NOT NULL CHECK (is_localized_text(label)),
+  -- Set by next_row_version() on every write (If-Match in the admin API).
+  version integer NOT NULL DEFAULT 1 CHECK (version > 0),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   archived_at timestamptz CHECK (archived_at >= created_at),
@@ -103,6 +135,10 @@ CREATE INDEX service_points_area ON service_points (tenant_id, branch_id, area_i
   WHERE area_id IS NOT NULL;
 CREATE TRIGGER touch BEFORE UPDATE ON service_points
   FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+CREATE TRIGGER version BEFORE INSERT OR UPDATE ON service_points
+  FOR EACH ROW EXECUTE FUNCTION next_row_version();
+CREATE TRIGGER branch_fixed BEFORE UPDATE OF branch_id ON service_points
+  FOR EACH ROW EXECUTE FUNCTION keep_branch();
 ALTER TABLE service_points ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON service_points USING (tenant_id = current_tenant());
 
@@ -112,6 +148,8 @@ CREATE TABLE qr_links (
   point_id uuid NOT NULL,
   -- SHA-256 of the 128-bit token printed in the QR code. The token itself is never stored.
   token_hash bytea NOT NULL CHECK (octet_length(token_hash) = 32),
+  -- Set by next_row_version() on every write (If-Match in the admin API).
+  version integer NOT NULL DEFAULT 1 CHECK (version > 0),
   created_at timestamptz NOT NULL DEFAULT now(),
   -- A point may have several active links while a reprint is rolled out.
   revoked_at timestamptz CHECK (revoked_at >= created_at),
@@ -120,6 +158,8 @@ CREATE TABLE qr_links (
 );
 CREATE UNIQUE INDEX qr_links_token ON qr_links (token_hash);
 CREATE INDEX qr_links_point ON qr_links (tenant_id, point_id);
+CREATE TRIGGER version BEFORE INSERT OR UPDATE ON qr_links
+  FOR EACH ROW EXECUTE FUNCTION next_row_version();
 ALTER TABLE qr_links ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON qr_links USING (tenant_id = current_tenant());
 

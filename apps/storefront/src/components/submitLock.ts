@@ -1,12 +1,20 @@
 /*
  * Serialises order submissions of one service point across the tabs of this browser, so that a
  * tab re-reads what another one stored (pending attempt, recorded drafts) before it sends.
- * Web Locks when available; otherwise a lease in localStorage, which is best effort: the API's
- * per-visit Idempotency-Key still turns a duplicate of the same draft into a replay.
+ * Web Locks when available; otherwise a lease in localStorage, which is best effort.
+ *
+ * The wait is bounded (LOCK_WAIT_MS): a tab frozen in the background, or one that never finishes,
+ * must not keep the guest's submit busy forever. After that the work goes ahead without the lock;
+ * the API's per-visit Idempotency-Key is the guarantee (a copy of the same draft is a replay,
+ * docs/kararlar.md 13), the lock only saves a request and shows the outcome earlier.
  */
 
 type LockManagerLike = {
-  request: <T>(name: string, callback: () => Promise<T>) => Promise<T>;
+  request: <T>(
+    name: string,
+    options: { signal: AbortSignal },
+    callback: () => Promise<T>,
+  ) => Promise<T>;
 };
 
 export type LockEnv = {
@@ -15,12 +23,24 @@ export type LockEnv = {
   now: () => number;
   sleep: (ms: number) => Promise<void>;
   owner: string;
+  /** How long to wait for another tab before going ahead without the lock. */
+  waitMs: number;
+  /** A signal that aborts after `ms` (injectable for tests). */
+  timeout: (ms: number) => AbortSignal;
 };
 
-export const LEASE_MS = 30_000;
+export const LOCK_WAIT_MS = 20_000;
+/** Shorter than LOCK_WAIT_MS, so a lease whose holder went away is waited out, not given up on. */
+export const LEASE_MS = 15_000;
 const POLL_MS = 100;
 /** Time for a concurrent writer's lease to land before this tab checks it won. */
 const SETTLE_MS = 40;
+
+function afterTimeout(ms: number): AbortSignal {
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), ms);
+  return controller.signal;
+}
 
 function browserEnv(): LockEnv {
   let storage: Storage | undefined;
@@ -32,12 +52,16 @@ function browserEnv(): LockEnv {
   const locks = typeof navigator === 'object' ? navigator.locks : undefined;
   return {
     locks: locks
-      ? { request: async (name, callback) => await locks.request(name, callback) }
+      ? {
+          request: async (name, options, callback) => await locks.request(name, options, callback),
+        }
       : undefined,
     storage,
     now: () => Date.now(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     owner: Math.random().toString(36).slice(2) + Date.now().toString(36),
+    waitMs: LOCK_WAIT_MS,
+    timeout: afterTimeout,
   };
 }
 
@@ -55,8 +79,8 @@ function readLease(storage: Storage, name: string): Lease | undefined {
 }
 
 async function acquireLease(storage: Storage, name: string, env: LockEnv): Promise<boolean> {
-  // A holder renews its lease while it works; one that went away is waited out once.
-  const giveUp = env.now() + 2 * LEASE_MS;
+  // A holder renews its lease while it works; one that went away is waited out (LEASE_MS).
+  const giveUp = env.now() + env.waitMs;
   for (;;) {
     const held = readLease(storage, name);
     if (!held || held.until <= env.now() || held.owner === env.owner) {
@@ -69,6 +93,26 @@ async function acquireLease(storage: Storage, name: string, env: LockEnv): Promi
   }
 }
 
+async function withWebLock<T>(
+  locks: LockManagerLike,
+  name: string,
+  work: () => Promise<T>,
+  env: LockEnv,
+): Promise<T> {
+  let started = false;
+  try {
+    return await locks.request(name, { signal: env.timeout(env.waitMs) }, () => {
+      started = true;
+      return work();
+    });
+  } catch (error) {
+    // The wait timed out (or the lock could not be requested at all): go ahead without it.
+    // An error of the work itself is the caller's.
+    if (started) throw error;
+    return work();
+  }
+}
+
 export async function withSubmitLock<T>(
   point: string | null,
   work: () => Promise<T>,
@@ -76,7 +120,7 @@ export async function withSubmitLock<T>(
 ): Promise<T> {
   const name = 'qr:submit:v1:' + (point ?? 'none');
   if (point === null) return work();
-  if (env.locks) return env.locks.request(name, work);
+  if (env.locks) return withWebLock(env.locks, name, work, env);
   const storage = env.storage;
   if (!storage) return work();
   let acquired = false;

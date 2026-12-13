@@ -1,3 +1,4 @@
+import { ORDER_BODY_LIMIT_BYTES } from '@qr/domain';
 import { proxyTrust } from './src/proxy-config.mjs';
 
 // /api/v1 is forwarded to QR_API_ORIGIN by src/proxy.ts at request time, not by `rewrites`:
@@ -11,6 +12,11 @@ export default {
   transpilePackages: ['@qr/guest-theme'],
   poweredByHeader: false,
   devIndicators: false,
+  experimental: {
+    // Request bodies Next buffers for src/proxy.ts, which answers 413 for anything over the API's
+    // limit; must stay PROXY_BODY_BUFFER_BYTES there (checked in proxy.test.ts).
+    proxyClientMaxBodySize: 2 * ORDER_BODY_LIMIT_BYTES + 1,
+  },
   async headers() {
     return [
       {

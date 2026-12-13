@@ -910,6 +910,84 @@ describe('outbox and timestamps', () => {
   });
 });
 
+describe('row versions', () => {
+  // Management-editable tables: the stage D admin API compares `version` with If-Match.
+  const VERSIONED = [
+    'areas',
+    'brands',
+    'branches',
+    'menu_bindings',
+    'menu_choice_overrides',
+    'menu_items',
+    'menu_sections',
+    'menus',
+    'option_choices',
+    'option_groups',
+    'product_option_groups',
+    'products',
+    'qr_links',
+    'service_points',
+  ];
+
+  it('exist on every management-editable table, and no role may write them', async () => {
+    const { rows } = await owner.query(
+      `SELECT table_name::text AS name FROM information_schema.columns
+       WHERE table_schema = 'public' AND column_name = 'version' AND data_type = 'integer'
+         AND is_nullable = 'NO' ORDER BY 1`,
+    );
+    // settings keeps its own counter (settings_next_version), settings_history copies it; the
+    // migration runner numbers its files.
+    expect(rows.map((r) => r.name as string).sort()).toEqual(
+      [...VERSIONED, 'schema_migrations', 'settings', 'settings_history'].sort(),
+    );
+    const writable = await owner.query(
+      `SELECT r.role, t.name FROM unnest($1::text[]) AS t(name),
+         unnest(ARRAY['qr_runtime', 'qr_worker', 'qr_directory', 'qr_staff']) AS r(role)
+       WHERE has_column_privilege(r.role, t.name, 'version', 'INSERT')
+          OR has_column_privilege(r.role, t.name, 'version', 'UPDATE')`,
+      [VERSIONED],
+    );
+    expect(writable.rows).toEqual([]);
+  });
+
+  it('start at 1 and grow by one with every update, whatever the writer sends', async () => {
+    const v = await writeTenant(owner, definition('v'));
+    await withTenant(owner, v.tenantId, async () => {
+      for (const table of VERSIONED) {
+        const read = async () =>
+          (
+            await owner.query<{ n: number; total: number; top: number }>(
+              `SELECT count(*)::int AS n, coalesce(sum(version), 0)::int AS total,
+                      coalesce(max(version), 0)::int AS top FROM ${table}`,
+            )
+          ).rows[0]!;
+        const before = await read();
+        expect({ table, rows: before.n > 0, top: before.top }).toEqual({
+          table,
+          rows: true,
+          top: 1,
+        });
+        // A writer that names the column still gets the next version, not its value.
+        await owner.query(`UPDATE ${table} SET version = 1000`);
+        await owner.query(`UPDATE ${table} SET version = version`);
+        const after = await read();
+        expect({ table, total: after.total, top: after.top }).toEqual({
+          table,
+          total: before.total + 2 * before.n,
+          top: 3,
+        });
+      }
+      const brand = randomUUID();
+      const inserted = await owner.query<{ version: number }>(
+        `INSERT INTO brands (tenant_id, id, name, version) VALUES ($1, $2, 'Yeni', 42)
+         RETURNING version`,
+        [v.tenantId, brand],
+      );
+      expect(inserted.rows).toEqual([{ version: 1 }]);
+    });
+  });
+});
+
 describe('visit writers', () => {
   it('open STAFF or STAY visits, one per point, and close them', async () => {
     const point = b.points['b-2']!;
@@ -1114,6 +1192,111 @@ describe('branch currency', () => {
     );
     expect(rows).toEqual([{ currency: 'EUR' }]);
   });
+  it('changes only under READ COMMITTED, where its check sees visits committed meanwhile', async () => {
+    const g = await writeTenant(owner, definition('g'));
+    const branch = g.points['g-1']!.branchId;
+    await closeAll(g.tenantId);
+    const other = await connect(db.owner);
+    const change = async (isolation: string, currency: string) => {
+      try {
+        await other.query('BEGIN ISOLATION LEVEL ' + isolation);
+        await other.query("SELECT set_config('qr.tenant', $1, true)", [g.tenantId]);
+        await other.query('UPDATE branches SET currency = $2 WHERE id = $1', [branch, currency]);
+        await other.query('COMMIT');
+        return null;
+      } catch (error) {
+        await other.query('ROLLBACK');
+        const { code, constraint } = error as { code?: string; constraint?: string };
+        return { code, constraint };
+      }
+    };
+    try {
+      // With no visit open the change is fine, but only where the check can be trusted.
+      const refused = { code: '23514', constraint: 'branches_currency_read_committed' };
+      expect(await change('REPEATABLE READ', 'EUR')).toEqual(refused);
+      expect(await change('SERIALIZABLE', 'EUR')).toEqual(refused);
+      // Writing the same currency is no change, at any level.
+      expect(await change('REPEATABLE READ', 'TRY')).toBeNull();
+      expect(await change('READ COMMITTED', 'EUR')).toBeNull();
+    } finally {
+      await other.end();
+    }
+  });
+});
+
+describe('branch of areas and points', () => {
+  it('cannot change after insert; a point changes its area only within its branch', async () => {
+    const base = definition('h');
+    const [brand] = base.brands;
+    const [branch] = brand!.branches;
+    const h = await writeTenant(owner, {
+      ...base,
+      brands: [
+        {
+          ...brand!,
+          branches: [
+            branch!,
+            {
+              ...branch!,
+              name: 'Şube 2',
+              currency: 'EUR',
+              areas: [
+                { name: 'Salon', points: [{ alias: 'h-x', label: { tr: 'X 1' }, kind: 'TABLE' }] },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const [here, garden, there] = [h.points['h-1']!, h.points['h-2']!, h.points['h-x']!];
+    const refused = (table: string) => ({ code: '23514', constraint: table + '_branch_fixed' });
+    const run = async (sql: string, params: unknown[]) => {
+      try {
+        await withTenant(owner, h.tenantId, () => owner.query(sql, params));
+        return null;
+      } catch (error) {
+        const { code, constraint } = error as { code?: string; constraint?: string };
+        return { code, constraint };
+      }
+    };
+    // Moving a point with its open visit into a EUR branch would bypass the currency guard.
+    expect(
+      await run('UPDATE service_points SET branch_id = $2, area_id = $3 WHERE id = $1', [
+        here.id,
+        there.branchId,
+        there.areaId,
+      ]),
+    ).toEqual(refused('service_points'));
+    expect(
+      await run('UPDATE service_points SET branch_id = $2, area_id = NULL WHERE id = $1', [
+        here.id,
+        there.branchId,
+      ]),
+    ).toEqual(refused('service_points'));
+    // An empty area cannot move either.
+    const empty = randomUUID();
+    await run('INSERT INTO areas (tenant_id, id, branch_id, name) VALUES ($1, $2, $3, $4)', [
+      h.tenantId,
+      empty,
+      here.branchId,
+      'Teras',
+    ]);
+    expect(
+      await run('UPDATE areas SET branch_id = $2 WHERE id = $1', [empty, there.branchId]),
+    ).toEqual(refused('areas'));
+    // Another area of the same branch is fine; one of another branch is not (foreign key).
+    expect(
+      await run('UPDATE service_points SET area_id = $2 WHERE id = $1', [here.id, garden.areaId]),
+    ).toBeNull();
+    expect(
+      await run('UPDATE service_points SET area_id = $2 WHERE id = $1', [here.id, there.areaId]),
+    ).toMatchObject({ code: '23503' });
+    // Writing the same branch again is no move.
+    expect(
+      await run('UPDATE service_points SET branch_id = branch_id WHERE id = $1', [here.id]),
+    ).toBeNull();
+    expect(await run('UPDATE areas SET branch_id = branch_id WHERE id = $1', [empty])).toBeNull();
+  });
 });
 
 describe('rounds at the database', () => {
@@ -1184,6 +1367,8 @@ describe('rounds at the database', () => {
       guest_id: guestId,
       point_id: point().id,
       menu_id: c.menus.main,
+      // The guest API always confirms one (rounds_currency_confirmed).
+      currency: 'TRY',
       request_key: randomUUID(),
       fingerprint: 'f',
       payment_method: 'PAY_LATER',
@@ -1323,6 +1508,100 @@ describe('rounds at the database', () => {
         code: '23514',
         constraint: 'rounds_confirmed_currency',
       });
+  });
+
+  it('needs the confirmed currency from the guest API; other writers may leave it to the branch', async () => {
+    expect(await submit({ currency: null })).toEqual({
+      code: '23514',
+      constraint: 'rounds_currency_confirmed',
+    });
+    const id = randomUUID();
+    await withTenant(owner, c.tenantId, async () => {
+      await owner.query(
+        `INSERT INTO rounds (tenant_id, id, visit_id, guest_id, point_id, menu_id, request_key,
+           fingerprint, payment_method, settings_version, settings, state, total_minor, note)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'f', 'PAY_LATER', $8, '{}', 'AWAITING_STAFF', 5000, '')`,
+        [c.tenantId, id, visitId, guestId, point().id, c.menus.main, randomUUID(), '0'.repeat(32)],
+      );
+      await owner.query(
+        `INSERT INTO lines (tenant_id, round_id, position, product_id, name, base_minor,
+           unit_minor, tax_rate_bp, station, quantity, note)
+         VALUES ($1, $2, 0, 'tea', 'Çay', 5000, 5000, 1000, 'BAR', 1, '')`,
+        [c.tenantId, id],
+      );
+    });
+    expect((await stored(id)).round.currency).toBe('TRY');
+  });
+
+  it('holds the visit row while a round is being admitted, so closing it waits', async () => {
+    // A second connection with a short lock_timeout either waits (and gives up) or, once the
+    // other side committed, is refused: never a round in a visit closed under it.
+    const [inserter, closer] = [await connect(db.runtime), await connect(db.owner)];
+    const begin = async (client: pg.Client) => {
+      await client.query('BEGIN');
+      await client.query("SELECT set_config('qr.tenant', $1, true)", [c.tenantId]);
+      await client.query("SET LOCAL lock_timeout = '300ms'");
+    };
+    const insertRound = () =>
+      inserter.query(
+        `INSERT INTO rounds (tenant_id, id, visit_id, guest_id, point_id, menu_id, currency,
+           request_key, fingerprint, payment_method, settings_version, settings, state,
+           total_minor, note)
+         VALUES ($1, $2, $3, $4, $5, $6, 'TRY', $7, 'f', 'PAY_LATER', $8, '{}', 'AWAITING_STAFF',
+           5000, '')`,
+        [
+          c.tenantId,
+          randomUUID(),
+          visitId,
+          guestId,
+          point().id,
+          c.menus.main,
+          randomUUID(),
+          '0'.repeat(32),
+        ],
+      );
+    const closeVisitNow = () =>
+      closer.query(
+        'UPDATE visits SET closed_at = greatest(now(), last_activity_at) WHERE id = $1',
+        [visitId],
+      );
+    const failure = (error: { code?: string; constraint?: string }) => ({
+      code: error.code,
+      constraint: error.constraint,
+    });
+    try {
+      // A round being admitted first: closing the visit has to wait for it.
+      await begin(inserter);
+      await insertRound();
+      await begin(closer);
+      expect(await closeVisitNow().then(() => null, failure)).toEqual({
+        code: '55P03',
+        constraint: undefined,
+      });
+      await closer.query('ROLLBACK');
+      await inserter.query('ROLLBACK');
+      // A close in flight first: the round waits for it ...
+      await begin(closer);
+      await closeVisitNow();
+      await begin(inserter);
+      expect(await insertRound().then(() => null, failure)).toEqual({
+        code: '55P03',
+        constraint: undefined,
+      });
+      await inserter.query('ROLLBACK');
+      // ... and once it committed, is refused.
+      await closer.query('COMMIT');
+      await begin(inserter);
+      expect(await insertRound().then(() => null, failure)).toEqual({
+        code: '23514',
+        constraint: 'rounds_open_visit',
+      });
+      await inserter.query('ROLLBACK');
+    } finally {
+      await inserter.end();
+      await closer.end();
+    }
+    ({ visitId, guestId } = await session(point().id));
   });
 
   it('keeps a request key unique per visit, whichever of its sessions sends it', async () => {
@@ -1525,5 +1804,117 @@ describe('rounds at the database', () => {
     } finally {
       await runtime.end();
     }
+  });
+});
+
+describe('guest API role across tenants', () => {
+  it('cannot read or write rounds, lines, visits or sessions of another tenant', async () => {
+    // Tenant b has an open visit with a session and a recorded round (written by the owner).
+    const theirs = b.points['b-1']!;
+    const free = b.points['b-2']!;
+    const placed = await withTenant(owner, b.tenantId, async () => {
+      const { rows } = await owner.query<{ id: string }>(
+        'SELECT id FROM visits WHERE point_id = $1 AND closed_at IS NULL',
+        [theirs.id],
+      );
+      const visit = rows[0]!.id;
+      await owner.query(
+        `UPDATE visits SET closed_at = greatest(now(), last_activity_at)
+         WHERE point_id = $1 AND closed_at IS NULL`,
+        [free.id],
+      );
+      const guest = randomUUID();
+      await owner.query(
+        'INSERT INTO guests (tenant_id, id, visit_id, token_hash) VALUES ($1, $2, $3, $4)',
+        [b.tenantId, guest, visit, randomUUID().replaceAll('-', '').padEnd(64, '2')],
+      );
+      const round = randomUUID();
+      await owner.query(
+        `INSERT INTO rounds (tenant_id, id, visit_id, guest_id, point_id, menu_id, request_key,
+           fingerprint, payment_method, settings_version, settings, state, total_minor, note)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'f', 'PAY_LATER', $8, '{}', 'AWAITING_STAFF', 5000, '')`,
+        [b.tenantId, round, visit, guest, theirs.id, b.menus.main, randomUUID(), '0'.repeat(32)],
+      );
+      await owner.query(
+        `INSERT INTO lines (tenant_id, round_id, position, product_id, name, base_minor,
+           unit_minor, tax_rate_bp, station, quantity, note)
+         VALUES ($1, $2, 0, 'tea', 'Çay', 5000, 5000, 1000, 'BAR', 1, '')`,
+        [b.tenantId, round],
+      );
+      return { visit, guest, round };
+    });
+    const count = (table: string) => `SELECT count(*)::int AS n FROM ${table} WHERE tenant_id = $1`;
+    const tables = ['rounds', 'lines', 'visits', 'guests'];
+    for (const table of tables) {
+      const { rows } = await withTenant(owner, b.tenantId, () =>
+        owner.query(count(table), [b.tenantId]),
+      );
+      expect({ table, theirs: rows[0].n > 0 }).toEqual({ table, theirs: true });
+    }
+
+    /** One statement as qr_runtime in tenant a's context: its SQLSTATE or the rows it touched. */
+    const asA = async (sql: string, params: unknown[]) => {
+      const runtime = await connect(db.runtime);
+      try {
+        await runtime.query('BEGIN');
+        await runtime.query("SELECT set_config('qr.tenant', $1, true)", [a.tenantId]);
+        const result = await runtime.query(sql, params);
+        return { rows: result.rows as unknown[], count: result.rowCount };
+      } catch (error) {
+        return { code: (error as { code?: string }).code };
+      } finally {
+        await runtime.end();
+      }
+    };
+    for (const table of tables)
+      expect({ table, seen: await asA(count(table), [b.tenantId]) }).toEqual({
+        table,
+        seen: { rows: [{ n: 0 }], count: 1 },
+      });
+    expect(
+      await asA('UPDATE visits SET last_activity_at = clock_timestamp() WHERE tenant_id = $1', [
+        b.tenantId,
+      ]),
+    ).toEqual({ rows: [], count: 0 });
+    expect(
+      await asA(
+        "INSERT INTO visits (tenant_id, id, point_id, mode, idle_minutes) VALUES ($1, $2, $3, 'AUTO', 30)",
+        [b.tenantId, randomUUID(), free.id],
+      ),
+    ).toEqual({ code: '42501' });
+    expect(
+      await asA(
+        'INSERT INTO guests (tenant_id, id, visit_id, token_hash) VALUES ($1, $2, $3, $4)',
+        [b.tenantId, randomUUID(), placed.visit, randomUUID().replaceAll('-', '').padEnd(64, '3')],
+      ),
+    ).toEqual({ code: '42501' });
+    expect(
+      await asA(
+        `INSERT INTO lines (tenant_id, round_id, position, product_id, name, base_minor,
+           unit_minor, tax_rate_bp, station, quantity, note)
+         VALUES ($1, $2, 1, 'tea', 'Çay', 5000, 5000, 1000, 'BAR', 1, '')`,
+        [b.tenantId, placed.round],
+      ),
+    ).toEqual({ code: '42501' });
+    // Its admission cannot even see the other tenant's visit.
+    expect(
+      await asA(
+        `INSERT INTO rounds (tenant_id, id, visit_id, guest_id, point_id, menu_id, currency,
+           request_key, fingerprint, payment_method, settings_version, settings, state,
+           total_minor, note)
+         VALUES ($1, $2, $3, $4, $5, $6, 'TRY', $7, 'f', 'PAY_LATER', $8, '{}', 'AWAITING_STAFF',
+           5000, '')`,
+        [
+          b.tenantId,
+          randomUUID(),
+          placed.visit,
+          placed.guest,
+          theirs.id,
+          b.menus.main,
+          randomUUID(),
+          '0'.repeat(32),
+        ],
+      ),
+    ).toMatchObject({ code: expect.stringMatching(/^(23514|42501)$/) });
   });
 });

@@ -9,6 +9,7 @@ import {
   validSelections,
   type Selection,
 } from './options';
+import { STORAGE_PREFIX } from './storageSlot';
 
 export type CartItem = {
   productId: string;
@@ -381,10 +382,10 @@ export function validReceipt(value: unknown): value is Receipt {
 }
 
 /**
- * `point` is the storage slot of the point (storageSlot.ts); null means no usable storage.
- * v4: lines carry selections. Older versions are removed by forgetLegacyKeys.
+ * `point` is the storage slot of the point (storageSlot.ts); null means no usable storage. The
+ * version is in STORAGE_PREFIX, with the rule for changing what is stored.
  */
-const slot = (point: string) => 'qr:cart:v4:' + point;
+const slot = (point: string) => STORAGE_PREFIX.cart + point;
 
 export function saveCart(point: string | null, cart: Cart): boolean {
   if (point === null) return false;

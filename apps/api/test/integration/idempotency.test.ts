@@ -248,6 +248,31 @@ describe('idempotency', () => {
     expect(rows).toHaveLength(2);
   });
 
+  it('compares a replay under the version of the stored fingerprint, never guessing an unknown one', async () => {
+    const v = await fixture(api, { settings: AUTO });
+    const a = await guest(v.token);
+    const body = { ...(await cartFor(v.token)), note: 'Sürüm' };
+    const key = randomUUID();
+    const first = await submit(v.token, a, body, key);
+    expect(first.status).toBe(201);
+    const { rows } = await owned(api, v.tenant, 'SELECT fingerprint FROM rounds WHERE id = $1', [
+      first.data.id,
+    ]);
+    expect(rows[0].fingerprint).toMatch(/^v4:[a-f0-9]{64}$/);
+    // A round written by a server that knew another version (rolled back since): neither the
+    // same order (another order's receipt) nor a different one (the client would send again).
+    await owned(
+      api,
+      v.tenant,
+      "UPDATE rounds SET fingerprint = 'v9:' || fingerprint WHERE id = $1",
+      [first.data.id],
+    );
+    const internal = { status: 500, data: { statusCode: 500, message: 'INTERNAL' } };
+    expect(await submit(v.token, a, body, key)).toMatchObject(internal);
+    expect(await submit(v.token, a, { ...body, note: 'Başka' }, key)).toMatchObject(internal);
+    expect(await countFor(v.tenant, key)).toEqual({ rounds: 1, events: 1 });
+  });
+
   it('converges simultaneous first attempts from two sessions of one visit', async () => {
     const v = await fixture(api, { settings: AUTO });
     const [a, b] = await Promise.all([guest(v.token), guest(v.token)]);

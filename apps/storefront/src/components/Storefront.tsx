@@ -11,6 +11,7 @@ import { menuRetryDelay, pause } from './menuRetry';
 import { IDLE, requestRefresh, requestSwitch, settle, type SwitchState } from './menuSwitch';
 import PointNotice, { type PointProblem } from './PointNotice';
 import Shopping from './Shopping';
+import { purgeSent } from './sent';
 import { forgetLegacyKeys, storageSlot } from './storageSlot';
 
 type Loaded = { data: MenuData; slot: string };
@@ -73,6 +74,7 @@ export default function Storefront({
   }, [i18n, venue]);
   useEffect(() => {
     forgetLegacyKeys();
+    purgeSent();
   }, []);
   const retryAfter = initial.kind === 'busy' ? initial.retryAfter : undefined;
   useEffect(() => {

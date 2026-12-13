@@ -1,5 +1,5 @@
 import { CURRENCIES } from './catalog.js';
-import { OPTION_LIMITS, ORDER_LIMITS } from './limits.js';
+import { NOTE_RAW_MAX_LENGTH, OPTION_LIMITS, ORDER_LIMITS } from './limits.js';
 import { PAYMENT_METHODS } from './payment.js';
 
 /** Longest product id PRODUCT_ID_PATTERN admits; the API schema uses it as its bound. */
@@ -21,12 +21,22 @@ const longest = (values: readonly string[]) =>
   values.reduce((best, value) => (value.length > best.length ? value : best), '');
 
 /**
- * The largest order request (POST /orders body) the API schema accepts, written compactly as
- * JSON.stringify writes it: every count and length at its limit, and every note character one
- * that JSON escapes as \u00XX (6 bytes, the most JSON.stringify spends on one code point).
+ * The longest note the schema accepts that is still valid after normalisation: the code point
+ * limit in control characters (JSON escapes each as \u00XX, 6 bytes, the most JSON.stringify
+ * spends on one code point), padded to NOTE_RAW_MAX_LENGTH with ideographic spaces (U+3000), which
+ * normalisation trims and an ASCII-only encoder escapes as 6 bytes each.
+ */
+export function largestNote(): string {
+  const kept = ORDER_LIMITS.maxNoteCodePoints;
+  return '\u0001'.repeat(kept) + '\u3000'.repeat(NOTE_RAW_MAX_LENGTH - kept);
+}
+
+/**
+ * The largest order request (POST /orders body) the API schema accepts: every count and length
+ * at its limit, every note as long as the schema reads (largestNote).
  */
 export function largestOrderBody() {
-  const note = '\u0001'.repeat(ORDER_LIMITS.maxNoteCodePoints);
+  const note = largestNote();
   const id = (prefix: string, index: number, length: number) =>
     (prefix + index).padEnd(length, 'x');
   const { maxGroupsPerProduct, maxSelectionsPerLine } = OPTION_LIMITS;
@@ -53,10 +63,23 @@ export function largestOrderBody() {
 }
 
 /**
- * Body size limit of the guest API in bytes, derived from the schema limits: the largest compact
- * request plus a quarter for other encoders (escaped non-ASCII, whitespace), rounded up to whole
- * KiB. Every proxy in front of the API must allow at least this much; the storefront checks the
- * real UTF-8 size of a request against it before sending.
+ * `value` as JSON written the most expensive way a standard encoder writes it: indented by four
+ * spaces, and every UTF-16 unit outside ASCII escaped as \uXXXX (6 bytes; no encoder spends more
+ * on a string unit: raw UTF-8 takes at most 3 bytes per unit, short escapes 2).
+ */
+export function worstCaseJson(value: unknown): string {
+  return JSON.stringify(value, null, 4).replace(
+    /[\u0080-\uffff]/g,
+    (unit) => '\\u' + unit.charCodeAt(0).toString(16).padStart(4, '0'),
+  );
+}
+
+/**
+ * Body size limit of the guest API in bytes: the largest valid request written the most
+ * expensive way (worstCaseJson of largestOrderBody), rounded up to whole KiB. Every valid order is
+ * read whatever its encoder, and nothing larger is. The API's body parser and the storefront's
+ * proxy both refuse a larger body with 413; the storefront also checks the real UTF-8 size of a
+ * request against it before sending.
  */
 export const ORDER_BODY_LIMIT_BYTES =
-  Math.ceil((utf8Length(JSON.stringify(largestOrderBody())) * 1.25) / 1024) * 1024;
+  Math.ceil(utf8Length(worstCaseJson(largestOrderBody())) / 1024) * 1024;

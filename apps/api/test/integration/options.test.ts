@@ -904,9 +904,12 @@ describe('options across tenants (criterion 6)', () => {
         const { id: guestId, visit_id: visitId } = session.rows[0];
         const roundId = randomUUID();
         await db.query(
-          `INSERT INTO rounds (tenant_id, id, visit_id, guest_id, point_id, menu_id, request_key,
-             fingerprint, payment_method, settings_version, settings, state, total_minor, note)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, 'f', 'ONLINE', $8, '{}', 'AWAITING_PAYMENT', 10000, '')`,
+          // qr_runtime always sends the confirmed currency (rounds_currency_confirmed).
+          `INSERT INTO rounds (tenant_id, id, visit_id, guest_id, point_id, menu_id, currency,
+             request_key, fingerprint, payment_method, settings_version, settings, state,
+             total_minor, note)
+           VALUES ($1, $2, $3, $4, $5, $6, 'TRY', $7, 'f', 'ONLINE', $8, '{}', 'AWAITING_PAYMENT',
+             10000, '')`,
           [
             ornek,
             roundId,

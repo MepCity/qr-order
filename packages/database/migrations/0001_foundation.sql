@@ -53,6 +53,23 @@ BEGIN
 END
 $$;
 
+-- Optimistic concurrency for management edits: every management-editable table carries
+-- `version`, which the stage D admin API compares with If-Match (412 VERSION_MISMATCH). The
+-- database sets it on every write, never the writer: 1 on insert, one more on every update,
+-- whatever the statement itself wrote into the column. settings has its own (settings_next_version).
+CREATE FUNCTION next_row_version() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog
+AS $$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    NEW.version := 1;
+  ELSE
+    NEW.version := OLD.version + 1;
+  END IF;
+  RETURN NEW;
+END
+$$;
+
 -- The actor of a change, for audit trails (settings_history). Set transaction-locally by withTenant
 -- (packages/database/src/tenant-context.ts); unset (NULL) until staff accounts exist (stage D).
 CREATE FUNCTION current_actor() RETURNS uuid

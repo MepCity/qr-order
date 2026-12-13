@@ -128,6 +128,8 @@ export const en: Catalog = {
   'problem.invalid': 'Check the order details and amount.',
   'problem.alreadySent':
     'This bag was sent from another tab and changed afterwards. Check that order there or with staff; to order it as it is now, send it as a new order.',
+  'problem.pendingElsewhere':
+    'Another order from this device is still waiting for confirmation. You can send this bag once it is settled; if its tab was closed, open the menu in a new tab to finish that order.',
   'problem.tooLarge':
     'This order is too large. Shorten the notes or remove some items, then send again.',
   'problem.currency':

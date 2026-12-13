@@ -30,6 +30,10 @@ export async function usableVisitId(db: PoolClient, p: Point): Promise<string | 
  *    for it and inserts nothing (ON CONFLICT DO NOTHING), so both join the same visit.
  * 3. The open visit is touched and returned. STAFF and STAY points only ever get here with a
  *    visit staff opened; without one the point is closed (null).
+ *
+ * Lock order (0004_ordering.sql, visits_hold_branch): step 1 locks the idle visit row, step 2
+ * holds the branch row FOR SHARE. Visit before branch, like every writer; one that locked the
+ * branch first and then a visit could deadlock against this.
  */
 export async function joinVisit(
   db: PoolClient,

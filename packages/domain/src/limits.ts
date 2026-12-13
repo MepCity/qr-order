@@ -11,6 +11,16 @@ export const ORDER_LIMITS = Object.freeze({
 } as const);
 
 /**
+ * Longest note the API reads, in UTF-16 code units, before it normalises it (normalizeNote).
+ * The code point limit applies after normalisation, which can shrink a note: NFC composes up to
+ * three code points into one (Hangul jamo), a code point beyond the BMP takes two units, CRLF
+ * becomes LF and surrounding whitespace goes. Four units per kept code point admit every note a
+ * guest can type; without this bound a note padded with whitespace would be valid at any length,
+ * so no body size limit could cover every valid request (ORDER_BODY_LIMIT_BYTES).
+ */
+export const NOTE_RAW_MAX_LENGTH = 4 * ORDER_LIMITS.maxNoteCodePoints;
+
+/**
  * The smallest unit price a sellable line may carry, in minor units.
  *
  * Decision: a sold item is never free. Complimentary items will be modelled as an explicit,

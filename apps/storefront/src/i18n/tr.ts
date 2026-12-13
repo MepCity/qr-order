@@ -132,6 +132,8 @@ export const tr = {
   'problem.invalid': 'Sipariş bilgilerini ve tutarı kontrol edin.',
   'problem.alreadySent':
     'Bu sepet başka bir sekmede gönderildi ve sonra değişti. Siparişinizi orada veya personelle kontrol edin; bu hâliyle istiyorsanız yeni sipariş olarak gönderin.',
+  'problem.pendingElsewhere':
+    'Bu cihazdan verilen başka bir sipariş hâlâ onay bekliyor. O sipariş sonuçlanınca bu sepeti gönderebilirsiniz; sekmesi kapandıysa menüyü yeni bir sekmede açıp o siparişi tamamlayın.',
   'problem.tooLarge':
     'Sipariş çok büyük. Notları kısaltın veya bazı satırları çıkarıp tekrar gönderin.',
   'problem.currency':

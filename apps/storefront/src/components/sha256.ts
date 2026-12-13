@@ -1,8 +1,8 @@
 /*
  * SHA-256 (FIPS 180-4) in plain JavaScript, for pages without Web Crypto: crypto.subtle exists
  * only in secure contexts, and a phone testing the local demo over http://<LAN address> is not
- * one. Small inputs only (storage keys); correctness is pinned by the NIST vectors and by
- * comparison with Web Crypto in sha256.test.ts.
+ * one. Small inputs only (storage keys, digests of recorded drafts); correctness is pinned by
+ * the NIST vectors and by comparison with Web Crypto in sha256.test.ts.
  */
 
 const K = new Uint32Array([

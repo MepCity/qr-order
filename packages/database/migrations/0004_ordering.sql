@@ -58,6 +58,12 @@ CREATE TRIGGER activity_forward BEFORE UPDATE OF last_activity_at ON visits
 -- currency (spend limit, bill). A visit being opened holds its branch row FOR SHARE until it
 -- commits, and a currency change locks that row before its check runs: whichever comes second
 -- sees the other. SECURITY DEFINER because the guest API may not lock hierarchy rows itself.
+--
+-- Lock order: visit, then branch. A transaction that locks both takes the visit row first (the
+-- guest API closes an idle visit, then opens the next one: joinVisit in
+-- apps/api/src/visits.repository.ts) and never locks a visit after its branch. A writer that
+-- changes a branch and also closes or opens its visits (stage D staff API) does the visits first;
+-- the reverse order can deadlock against a guest opening a visit.
 CREATE FUNCTION visits_hold_branch() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog
 AS $$
@@ -72,11 +78,24 @@ $$;
 CREATE TRIGGER hold_branch BEFORE INSERT ON visits
   FOR EACH ROW EXECUTE FUNCTION visits_hold_branch();
 
+-- The check reads visits committed after the branch row was locked, which only READ COMMITTED
+-- guarantees: each statement there takes a new snapshot. Under REPEATABLE READ or SERIALIZABLE
+-- the snapshot is the transaction's first, and a visit opened and committed meanwhile (the
+-- opener released the branch row as it committed) would go unseen. So a currency change is
+-- refused under any other isolation level. Points and areas cannot move to another branch
+-- (keep_branch, 0002_hierarchy.sql), so an open visit cannot arrive from elsewhere either.
 CREATE FUNCTION branches_currency_guard() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog
 AS $$
 BEGIN
-  IF NEW.currency IS DISTINCT FROM OLD.currency AND EXISTS (
+  IF NEW.currency IS NOT DISTINCT FROM OLD.currency THEN
+    RETURN NEW;
+  END IF;
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'branch currency can only change under READ COMMITTED'
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'branches_currency_read_committed';
+  END IF;
+  IF EXISTS (
     SELECT 1 FROM public.visits AS v
     JOIN public.service_points AS p ON (p.tenant_id, p.id) = (v.tenant_id, v.point_id)
     WHERE (p.tenant_id, p.branch_id) = (OLD.tenant_id, OLD.id) AND v.closed_at IS NULL
@@ -169,10 +188,12 @@ ALTER TABLE rounds ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON rounds USING (tenant_id = current_tenant());
 
 -- Admits a new round only for an open, usable visit at its point and a live session of that visit
--- (the visit row is locked until commit, so nobody closes it meanwhile), and fills in or checks
--- what the hierarchy decides: branch, area, the point label and the branch currency. A currency
--- the writer sent is the one its guest confirmed: when the branch now uses another, the insert
--- fails with rounds_confirmed_currency, which the guest API answers with CURRENCY_CHANGED. The menu
+-- (the visit row is locked FOR NO KEY UPDATE until commit, so nobody closes it meanwhile and a
+-- close in flight makes the insert wait, then fail), and fills in or checks what the hierarchy
+-- decides: branch, area, the point label and the branch currency. A currency the writer sent is
+-- the one its guest confirmed: when the branch now uses another, the insert fails with
+-- rounds_confirmed_currency, which the guest API answers with CURRENCY_CHANGED; qr_runtime must
+-- send one (rounds_currency_confirmed). The menu
 -- must be the one bound to the point now (point, then area, then branch, skipping archived
 -- menus): a binding changed after the order read it makes the insert fail with
 -- rounds_bound_menu, which the guest API answers like a settings change. Runs with the rights of
@@ -222,6 +243,12 @@ BEGIN
      OR (NEW.point_label IS NOT NULL AND NEW.point_label <> place.label) THEN
     RAISE EXCEPTION 'round place differs from its point'
       USING ERRCODE = 'check_violation', CONSTRAINT = 'rounds_point_hierarchy';
+  END IF;
+  -- The guest API always sends the currency its guest confirmed: filling one in would record
+  -- amounts in a currency nobody saw. Other writers may leave it to the branch.
+  IF NEW.currency IS NULL AND current_user = 'qr_runtime' THEN
+    RAISE EXCEPTION 'the guest API must send the currency its guest confirmed'
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'rounds_currency_confirmed';
   END IF;
   IF NEW.currency IS NOT NULL AND NEW.currency <> place.currency THEN
     RAISE EXCEPTION 'round currency % is not the branch currency %', NEW.currency, place.currency

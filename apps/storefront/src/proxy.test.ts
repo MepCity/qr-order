@@ -1,6 +1,9 @@
+import { ORDER_BODY_LIMIT_BYTES } from '@qr/domain';
+import { NextRequest } from 'next/server';
 import { describe, expect, it } from 'vitest';
+import nextConfig from '../next.config.mjs';
 import { proxyTrust } from './proxy-config.mjs';
-import { apiRequestHeaders } from './proxy';
+import { PROXY_BODY_BUFFER_BYTES, apiRequestHeaders, bodyOverLimit, proxy } from './proxy';
 
 const SECRET = 's'.repeat(40);
 const trusted = { QR_PROXY_SECRET: SECRET, QR_CLIENT_ADDRESS_HEADER: 'X-Edge-Client-IP' };
@@ -64,5 +67,48 @@ describe('proxyTrust', () => {
     } catch (error) {
       expect(String(error)).not.toContain(SECRET);
     }
+  });
+});
+
+describe('API request bodies', () => {
+  const orders = 'http://localhost/api/v1/points/abc/orders';
+  const post = (body: BodyInit) => {
+    // A streamed body needs half duplex in Node's fetch; RequestInit does not name it.
+    const init: RequestInit & { duplex: 'half' } = { method: 'POST', body, duplex: 'half' };
+    return new NextRequest(new Request(orders, init));
+  };
+  /** A body sent in pieces, with no declared length. */
+  const chunked = (size: number) =>
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let sent = 0; sent < size; sent += 65536)
+          controller.enqueue(new Uint8Array(Math.min(65536, size - sent)));
+        controller.close();
+      },
+    });
+
+  it('answers 413 itself for a body over the API limit, declared or counted', async () => {
+    const over = 'x'.repeat(ORDER_BODY_LIMIT_BYTES + 1);
+    for (const request of [post(over), post(chunked(ORDER_BODY_LIMIT_BYTES + 1))]) {
+      const response = await proxy(request);
+      expect(response.status).toBe(413);
+      expect(await response.json()).toEqual({ statusCode: 413, message: 'PAYLOAD_TOO_LARGE' });
+    }
+  });
+
+  it('forwards a body at the limit untouched', async () => {
+    const at = 'x'.repeat(ORDER_BODY_LIMIT_BYTES);
+    expect(await bodyOverLimit(post(at))).toBe(false);
+    expect(await bodyOverLimit(post(chunked(ORDER_BODY_LIMIT_BYTES)))).toBe(false);
+    const forwarded = await proxy(post(at));
+    expect(forwarded.status).toBe(200);
+    expect(forwarded.headers.get('x-middleware-rewrite')).toMatch(/\/v1\/points\/abc\/orders$/);
+    expect(await bodyOverLimit(new NextRequest(orders))).toBe(false);
+  });
+
+  it('is buffered by Next far enough for a cut-short body to stay over the limit', () => {
+    expect(nextConfig.experimental.proxyClientMaxBodySize).toBe(PROXY_BODY_BUFFER_BYTES);
+    // Next drops the whole read that crosses its buffer: what is left is still over the limit.
+    expect(PROXY_BODY_BUFFER_BYTES - 65536).toBeGreaterThan(ORDER_BODY_LIMIT_BYTES);
   });
 });

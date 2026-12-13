@@ -1,5 +1,6 @@
+import { request } from 'node:http';
 import type { BrowserContext, Page } from '@playwright/test';
-import { largestOrderBody, ORDER_BODY_LIMIT_BYTES } from '@qr/domain';
+import { largestOrderBody, ORDER_BODY_LIMIT_BYTES, worstCaseJson } from '@qr/domain';
 import { expect, test } from './fixtures';
 import { switchLanguage } from './language';
 import { api, at, slot } from './points';
@@ -11,7 +12,7 @@ import { api, at, slot } from './points';
 
 const ordersPath = '**' + api('salon-12', 'orders');
 const isOrder = (url: string) => new URL(url).pathname === api('salon-12', 'orders');
-const pendingKey = 'qr:pending:v4:' + slot('salon-12');
+const pendingKey = 'qr:pending:v5:' + slot('salon-12');
 
 async function openBag(page: Page, note = '') {
   await page.goto(at('salon-12'));
@@ -157,22 +158,51 @@ test('Sonucu belirsiz denemenin tekrarı 413 alırsa bekleyen sipariş korunur',
   expect(calls).toBe(2);
 });
 
-test('En büyük geçerli gövde vekilden geçer, sınırı aşan gövde 413 alır', async ({ page }) => {
+test('En büyük geçerli gövde vekilden geçer, sınırı aşan gövde 413 alır', async ({
+  page,
+  baseURL,
+}) => {
   const path = api('salon-12', 'orders');
   const post = (data: string) =>
     page.request.post(path, {
       data,
       headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
     });
-  const largest = JSON.stringify(largestOrderBody());
   // Schema-valid, so the API reaches the session check: the body was not cut off on the way.
-  const accepted = await post(largest);
-  expect(await accepted.json()).toEqual({ statusCode: 401, message: 'SESSION_REQUIRED' });
-  const over = await post(
-    JSON.stringify({ ...largestOrderBody(), note: 'x'.repeat(ORDER_BODY_LIMIT_BYTES) }),
-  );
-  expect(over.status()).toBe(413);
-  expect(await over.json()).toEqual({ statusCode: 413, message: 'PAYLOAD_TOO_LARGE' });
+  for (const largest of [JSON.stringify(largestOrderBody()), worstCaseJson(largestOrderBody())]) {
+    const accepted = await post(largest);
+    expect(await accepted.json()).toEqual({ statusCode: 401, message: 'SESSION_REQUIRED' });
+  }
+  const tooLarge = { statusCode: 413, message: 'PAYLOAD_TOO_LARGE' };
+  // Just over the limit, and far over what the web server buffers (which it would cut short).
+  for (const size of [ORDER_BODY_LIMIT_BYTES, 4 * ORDER_BODY_LIMIT_BYTES]) {
+    const over = await post(JSON.stringify({ ...largestOrderBody(), note: 'x'.repeat(size) }));
+    expect(over.status()).toBe(413);
+    expect(await over.json()).toEqual(tooLarge);
+  }
+  // Sent in chunks, without a declared length.
+  const chunked = await new Promise<{ status: number; body: string }>((resolve, reject) => {
+    const sending = request(
+      new URL(path, baseURL),
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
+      },
+      (response) => {
+        let body = '';
+        response.setEncoding('utf8');
+        response.on('data', (chunk: string) => (body += chunk));
+        response.on('end', () => resolve({ status: response.statusCode ?? 0, body }));
+      },
+    );
+    sending.on('error', reject);
+    const piece = 'x'.repeat(64 * 1024);
+    for (let sent = 0; sent <= 4 * ORDER_BODY_LIMIT_BYTES; sent += piece.length)
+      sending.write(piece);
+    sending.end();
+  });
+  expect(chunked.status).toBe(413);
+  expect(JSON.parse(chunked.body)).toEqual(tooLarge);
 });
 
 test('Para birimi değişirse sipariş durur, menü yenilenir ve sepet yeniden onaylanır', async ({

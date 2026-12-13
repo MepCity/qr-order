@@ -61,7 +61,8 @@ export type ShoppingAction =
     }
   | { type: 'SET_PROBLEM'; problem: Problem }
   | { type: 'SUBMIT_END' }
-  | { type: 'KEEP_AS_DRAFT' };
+  | { type: 'KEEP_AS_DRAFT' }
+  | { type: 'MENU_REFRESHED'; products: ReadonlyMap<string, Product> };
 
 export const initialShoppingState: ShoppingState = {
   panel: null,
@@ -280,6 +281,84 @@ export function shoppingReducer(state: ShoppingState, action: ShoppingAction): S
       return state.busy ? { ...state, busy: false } : state;
 
     case 'KEEP_AS_DRAFT':
-      return state.busy ? state : { ...state, flags: new Map(), problem: 'released' };
+      // Whether to keep the attempt as a draft is decided once, before the cart is written
+      // (submitFlow keepAsDraft); the state follows that cart unconditionally.
+      return { ...state, flags: new Map(), problem: 'released' };
+
+    case 'MENU_REFRESHED':
+      return withoutOfferedRefusals(state, action.products);
   }
+}
+
+/** Whether the menu offers `choiceId` in group `groupId` of `product` (and can be chosen). */
+function offered(product: Product | undefined, groupId: string, choiceId: string): boolean {
+  const group = product?.optionGroups.find((g) => g.id === groupId);
+  return !!group?.choices.some((c) => c.id === choiceId && c.available);
+}
+
+/**
+ * Forgets the choices the server refused that the refreshed menu offers again (in the line flags
+ * and in an open product panel), so they are neither kept unselectable nor block the line. A
+ * refusal of a whole group (no choice named) stays until the guest edits the line.
+ */
+export function withoutOfferedRefusals(
+  state: ShoppingState,
+  products: ReadonlyMap<string, Product>,
+): ShoppingState {
+  let flagsChanged = false;
+  const flags = new Map<string, LineIssue>();
+  for (const [key, issue] of state.flags) {
+    if (issue.kind !== 'selection' || !issue.choiceIdsByGroup) {
+      flags.set(key, issue);
+      continue;
+    }
+    const product = products.get(issue.productId);
+    const choiceIdsByGroup: Record<string, string[]> = {};
+    const groupIds: string[] = [];
+    let changed = false;
+    for (const groupId of issue.groupIds ?? []) {
+      const named = issue.choiceIdsByGroup[groupId];
+      if (!named) {
+        groupIds.push(groupId);
+        continue;
+      }
+      const still = named.filter((id) => !offered(product, groupId, id));
+      if (still.length !== named.length) changed = true;
+      if (still.length) {
+        groupIds.push(groupId);
+        choiceIdsByGroup[groupId] = still;
+      }
+    }
+    if (!changed) {
+      flags.set(key, issue);
+      continue;
+    }
+    flagsChanged = true;
+    if (!groupIds.length) continue;
+    const { choiceIdsByGroup: _old, groupIds: _groups, ...rest } = issue;
+    flags.set(key, {
+      ...rest,
+      groupIds,
+      ...(Object.keys(choiceIdsByGroup).length ? { choiceIdsByGroup } : {}),
+    });
+  }
+
+  const selected = state.selected && products.get(state.selected.id);
+  const refusedChoices: Record<string, readonly string[]> = {};
+  let panelChanged = false;
+  for (const [groupId, ids] of Object.entries(state.refusedChoices)) {
+    const still = ids.filter((id) => !offered(selected, groupId, id));
+    if (still.length !== ids.length) panelChanged = true;
+    if (still.length) refusedChoices[groupId] = still;
+  }
+  // A group marked refused for specific choices is no longer refused once they are offered.
+  const refused = state.refused.filter(
+    (groupId) => !state.refusedChoices[groupId] || !!refusedChoices[groupId],
+  );
+  if (!flagsChanged && !panelChanged) return state;
+  return {
+    ...state,
+    flags: flagsChanged ? flags : state.flags,
+    ...(panelChanged ? { refusedChoices, refused } : {}),
+  };
 }

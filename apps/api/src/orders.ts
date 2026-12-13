@@ -3,7 +3,7 @@ import { initialRoundState, localize, priceLine, snapshotPayment, sumCents } fro
 import type { PoolClient } from 'pg';
 import { reviewBasket, type CatalogEntry } from './basket-review.js';
 import { ApiError, conflict, notFound, unauthorized, unprocessable } from './errors.js';
-import { fingerprint } from './fingerprint.js';
+import { fingerprint, sameRequest } from './fingerprint.js';
 import { sha256Hex } from './hash.js';
 import { loadCatalog } from './menu.repository.js';
 import type { Point } from './point.repository.js';
@@ -186,7 +186,6 @@ export async function place(db: PoolClient, p: Point, g: Session, key: string, i
     [roundLockKey(g.visit_id, key)],
   );
   if (!lock.rows[0]?.acquired) throw new ApiError(409, 'IN_PROGRESS', undefined, 1);
-  const hash = fingerprint(input);
   const prior = (
     await db.query<{ id: string; fingerprint: string }>(
       'SELECT id, fingerprint FROM rounds WHERE visit_id = $1 AND request_key = $2',
@@ -194,7 +193,8 @@ export async function place(db: PoolClient, p: Point, g: Session, key: string, i
     )
   ).rows[0];
   if (prior) {
-    if (hash !== prior.fingerprint) throw conflict('REQUEST_KEY_REUSED');
+    // Compared under the version the round was written with (fingerprint.ts).
+    if (!sameRequest(prior.fingerprint, input)) throw conflict('REQUEST_KEY_REUSED');
     return readReceipt(db, 'visit_id', g.visit_id, prior.id);
   }
   if (!g.usable) throw unauthorized('SESSION_INVALID');
@@ -323,7 +323,7 @@ export async function place(db: PoolClient, p: Point, g: Session, key: string, i
         menuId,
         input.currency,
         key,
-        hash,
+        fingerprint(input),
         snapshot.method,
         settings.version,
         resolved,

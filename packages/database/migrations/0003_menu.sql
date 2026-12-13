@@ -14,12 +14,16 @@ CREATE TABLE products (
   description jsonb CHECK (description IS NULL OR is_localized_text(description)),
   tax_rate_bp integer NOT NULL CHECK (tax_rate_bp BETWEEN 0 AND 10000),
   station text NOT NULL CHECK (station ~ '^[A-Z][A-Z0-9_]{0,31}$'),
+  -- Set by next_row_version() on every write (If-Match in the admin API).
+  version integer NOT NULL DEFAULT 1 CHECK (version > 0),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   archived_at timestamptz CHECK (archived_at >= created_at),
   PRIMARY KEY (tenant_id, id)
 );
 CREATE TRIGGER touch BEFORE UPDATE ON products FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+CREATE TRIGGER version BEFORE INSERT OR UPDATE ON products
+  FOR EACH ROW EXECUTE FUNCTION next_row_version();
 ALTER TABLE products ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON products USING (tenant_id = current_tenant());
 
@@ -28,12 +32,16 @@ CREATE TABLE menus (
   id uuid NOT NULL,
   -- Internal name for staff ("Ataşehir", "Oda servisi"); guests see section and product names.
   name text NOT NULL CHECK (btrim(name) <> ''),
+  -- Set by next_row_version() on every write (If-Match in the admin API).
+  version integer NOT NULL DEFAULT 1 CHECK (version > 0),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   archived_at timestamptz CHECK (archived_at >= created_at),
   PRIMARY KEY (tenant_id, id)
 );
 CREATE TRIGGER touch BEFORE UPDATE ON menus FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+CREATE TRIGGER version BEFORE INSERT OR UPDATE ON menus
+  FOR EACH ROW EXECUTE FUNCTION next_row_version();
 ALTER TABLE menus ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON menus USING (tenant_id = current_tenant());
 
@@ -44,6 +52,8 @@ CREATE TABLE menu_sections (
   -- Ties are broken by id, so the order is always deterministic.
   position integer NOT NULL CHECK (position >= 0),
   name jsonb NOT NULL CHECK (is_localized_text(name)),
+  -- Set by next_row_version() on every write (If-Match in the admin API).
+  version integer NOT NULL DEFAULT 1 CHECK (version > 0),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   archived_at timestamptz CHECK (archived_at >= created_at),
@@ -52,6 +62,8 @@ CREATE TABLE menu_sections (
 );
 CREATE TRIGGER touch BEFORE UPDATE ON menu_sections
   FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+CREATE TRIGGER version BEFORE INSERT OR UPDATE ON menu_sections
+  FOR EACH ROW EXECUTE FUNCTION next_row_version();
 ALTER TABLE menu_sections ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON menu_sections USING (tenant_id = current_tenant());
 
@@ -66,6 +78,8 @@ CREATE TABLE menu_items (
   -- Integer minor units (kuruş). Mirrors MIN_UNIT_PRICE_MINOR in @qr/domain.
   price_minor integer NOT NULL CHECK (price_minor > 0),
   available boolean NOT NULL DEFAULT true,
+  -- Set by next_row_version() on every write (If-Match in the admin API).
+  version integer NOT NULL DEFAULT 1 CHECK (version > 0),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   archived_at timestamptz CHECK (archived_at >= created_at),
@@ -76,6 +90,8 @@ CREATE TABLE menu_items (
 CREATE INDEX menu_items_section ON menu_items (tenant_id, menu_id, section_id, position);
 CREATE INDEX menu_items_product ON menu_items (tenant_id, product_id);
 CREATE TRIGGER touch BEFORE UPDATE ON menu_items FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+CREATE TRIGGER version BEFORE INSERT OR UPDATE ON menu_items
+  FOR EACH ROW EXECUTE FUNCTION next_row_version();
 ALTER TABLE menu_items ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON menu_items USING (tenant_id = current_tenant());
 
@@ -94,6 +110,8 @@ CREATE TABLE option_groups (
   -- A group with min_select >= 1 is required. A line holds at most 20 selections in all.
   min_select integer NOT NULL CHECK (min_select BETWEEN 0 AND 20),
   max_select integer NOT NULL CHECK (max_select <= 20),
+  -- Set by next_row_version() on every write (If-Match in the admin API).
+  version integer NOT NULL DEFAULT 1 CHECK (version > 0),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   archived_at timestamptz CHECK (archived_at >= created_at),
@@ -102,6 +120,8 @@ CREATE TABLE option_groups (
 );
 CREATE TRIGGER touch BEFORE UPDATE ON option_groups
   FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+CREATE TRIGGER version BEFORE INSERT OR UPDATE ON option_groups
+  FOR EACH ROW EXECUTE FUNCTION next_row_version();
 ALTER TABLE option_groups ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON option_groups USING (tenant_id = current_tenant());
 
@@ -116,6 +136,8 @@ CREATE TABLE option_choices (
   -- The component product of a set menu choice; NULL for a plain option.
   product_id text,
   available boolean NOT NULL DEFAULT true,
+  -- Set by next_row_version() on every write (If-Match in the admin API).
+  version integer NOT NULL DEFAULT 1 CHECK (version > 0),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   archived_at timestamptz CHECK (archived_at >= created_at),
@@ -127,6 +149,8 @@ CREATE INDEX option_choices_product ON option_choices (tenant_id, product_id)
   WHERE product_id IS NOT NULL;
 CREATE TRIGGER touch BEFORE UPDATE ON option_choices
   FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+CREATE TRIGGER version BEFORE INSERT OR UPDATE ON option_choices
+  FOR EACH ROW EXECUTE FUNCTION next_row_version();
 ALTER TABLE option_choices ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON option_choices USING (tenant_id = current_tenant());
 
@@ -136,12 +160,16 @@ CREATE TABLE product_option_groups (
   product_id text NOT NULL,
   group_id text NOT NULL,
   position integer NOT NULL CHECK (position >= 0),
+  -- Set by next_row_version() on every write (If-Match in the admin API).
+  version integer NOT NULL DEFAULT 1 CHECK (version > 0),
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (tenant_id, product_id, group_id),
   FOREIGN KEY (tenant_id, product_id) REFERENCES products (tenant_id, id),
   FOREIGN KEY (tenant_id, group_id) REFERENCES option_groups (tenant_id, id)
 );
 CREATE INDEX product_option_groups_group ON product_option_groups (tenant_id, group_id);
+CREATE TRIGGER version BEFORE INSERT OR UPDATE ON product_option_groups
+  FOR EACH ROW EXECUTE FUNCTION next_row_version();
 ALTER TABLE product_option_groups ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON product_option_groups USING (tenant_id = current_tenant());
 
@@ -154,6 +182,8 @@ CREATE TABLE menu_choice_overrides (
   choice_id text NOT NULL,
   price_delta_minor integer CHECK (price_delta_minor >= 0),
   available boolean,
+  -- Set by next_row_version() on every write (If-Match in the admin API).
+  version integer NOT NULL DEFAULT 1 CHECK (version > 0),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (tenant_id, menu_id, group_id, choice_id),
@@ -164,6 +194,8 @@ CREATE TABLE menu_choice_overrides (
 CREATE INDEX menu_choice_overrides_choice ON menu_choice_overrides (tenant_id, group_id, choice_id);
 CREATE TRIGGER touch BEFORE UPDATE ON menu_choice_overrides
   FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+CREATE TRIGGER version BEFORE INSERT OR UPDATE ON menu_choice_overrides
+  FOR EACH ROW EXECUTE FUNCTION next_row_version();
 ALTER TABLE menu_choice_overrides ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON menu_choice_overrides USING (tenant_id = current_tenant());
 
@@ -176,6 +208,8 @@ CREATE TABLE menu_bindings (
   branch_id uuid GENERATED ALWAYS AS (CASE WHEN scope_type = 'BRANCH' THEN scope_id END) STORED,
   area_id uuid GENERATED ALWAYS AS (CASE WHEN scope_type = 'AREA' THEN scope_id END) STORED,
   point_id uuid GENERATED ALWAYS AS (CASE WHEN scope_type = 'POINT' THEN scope_id END) STORED,
+  -- Set by next_row_version() on every write (If-Match in the admin API).
+  version integer NOT NULL DEFAULT 1 CHECK (version > 0),
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (tenant_id, scope_type, scope_id),
   FOREIGN KEY (tenant_id, menu_id) REFERENCES menus (tenant_id, id),
@@ -188,5 +222,7 @@ CREATE INDEX menu_bindings_branch ON menu_bindings (tenant_id, branch_id)
   WHERE branch_id IS NOT NULL;
 CREATE INDEX menu_bindings_area ON menu_bindings (tenant_id, area_id) WHERE area_id IS NOT NULL;
 CREATE INDEX menu_bindings_point ON menu_bindings (tenant_id, point_id) WHERE point_id IS NOT NULL;
+CREATE TRIGGER version BEFORE INSERT OR UPDATE ON menu_bindings
+  FOR EACH ROW EXECUTE FUNCTION next_row_version();
 ALTER TABLE menu_bindings ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON menu_bindings USING (tenant_id = current_tenant());

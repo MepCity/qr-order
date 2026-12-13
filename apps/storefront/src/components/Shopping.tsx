@@ -1,25 +1,17 @@
 'use client';
 import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import type { I18n } from '../i18n';
-import type { MenuData, Method, Product } from '../types';
+import type { MenuData, Product } from '../types';
 import * as cartStore from './cart';
 import CartPanel from './CartPanel';
 import { lineState } from './lineState';
 import { missingGroups, prunePicks, requiresChoice, toSelections } from './options';
-import { adoptPending, clearPending, pendingExpiry, readPending, savePending } from './pending';
+import { adoptPending, readPending } from './pending';
 import ProductPanel from './ProductPanel';
 import ReceiptPanel from './ReceiptPanel';
-import { findSent, recordSent, sameBasket } from './sent';
 import { AddedFeedback } from './ShoppingParts';
 import * as uiState from './shoppingState';
-import {
-  classifyFailure,
-  needsFreshMenu,
-  releasePending,
-  withoutPending,
-  withoutToken,
-} from './submission';
-import { withSubmitLock } from './submitLock';
+import { keepAsDraft, submitCart, type SubmitContext } from './submitFlow';
 import s from '@qr/guest-theme/Shopping.module.css';
 
 export interface Props {
@@ -89,6 +81,9 @@ function ShoppingAtPoint({ data, code, slot, i18n, refreshMenu, children }: Prop
       dispatch({ type: 'RESTORE_PENDING', problem: adopted === own ? 'retry' : 'shared' });
   }, [slot]);
 
+  // Choices the server refused stay refused only while the menu does not offer them again.
+  useEffect(() => dispatch({ type: 'MENU_REFRESHED', products }), [products]);
+
   const open = ui.panel !== null;
   useEffect(() => {
     const modal = dialog.current;
@@ -120,13 +115,17 @@ function ShoppingAtPoint({ data, code, slot, i18n, refreshMenu, children }: Prop
     setCart(keyed);
     return cartStore.saveCart(slot, keyed);
   }
-  /** The cart after `receipt` was recorded: empty, keeping the session for the next order. */
-  function recorded(current: cartStore.Cart, receipt: cartStore.Receipt): cartStore.Cart {
-    const done: cartStore.Cart = { ...cartStore.emptyCart(), receipt };
-    if (current.token) done.token = current.token;
-    if (current.token && current.tokenExpiresAt) done.tokenExpiresAt = current.tokenExpiresAt;
-    return done;
-  }
+  const flow = (): SubmitContext => ({
+    slot,
+    code,
+    policyVersion: data.policy.version,
+    currency: data.currency,
+    products,
+    latest: () => latest.current,
+    persist,
+    dispatch,
+    refreshMenu,
+  });
   const close = () => {
     if (!lock.current) dispatch({ type: 'CLOSE_PANEL' });
   };
@@ -179,108 +178,10 @@ function ShoppingAtPoint({ data, code, slot, i18n, refreshMenu, children }: Prop
     persist(uiState.setCartLineQuantity(cart, index, quantity));
     dispatch({ type: 'CLEAR_PROBLEM' });
   }
-  async function submit() {
+  function submit() {
     const blocked = states.some((state) => state.kind !== 'ok') || orderNoteRefused;
     if (lock.current || !payment || !lines.length || (!cart.pending && blocked)) return;
-    lock.current = true;
-    dispatch({ type: 'SUBMIT_START' });
-    try {
-      // Another tab of this point may be sending a copy of this draft: wait for it, then decide
-      // from what it stored (docs/api.md, Idempotency-Key).
-      await withSubmitLock(slot, () => submitAlone(payment));
-    } finally {
-      lock.current = false;
-      dispatch({ type: 'SUBMIT_END' });
-    }
-  }
-  async function submitAlone(payment: Method) {
-    let current = latest.current;
-    if (!current.pending) {
-      const adopted = adoptPending(current, readPending(slot));
-      if (adopted !== current) {
-        persist(adopted);
-        dispatch({ type: 'ADOPT_SHARED' });
-        return;
-      }
-    }
-    const retrying = !!current.pending;
-    const attempt = cartStore.attemptFor(
-      current,
-      payment,
-      data.policy.version,
-      data.currency,
-      cartStore.deltaSnapshot(current.items, products),
-    );
-    const known = findSent(slot, attempt.key);
-    if (known) {
-      clearPending(slot, attempt.key);
-      if (sameBasket(known.body, attempt.body)) {
-        // Recorded from another tab: this one shows that order instead of sending it again.
-        persist(recorded(current, known.receipt));
-        dispatch({ type: 'SUBMIT_SUCCEEDED' });
-      } else {
-        persist(cartStore.withNewDraftKey(withoutPending(current)));
-        dispatch({ type: 'SUBMIT_REFUSED', problem: 'alreadySent' });
-      }
-      return;
-    }
-    if (!retrying && cartStore.bodyTooLarge(attempt.body)) {
-      dispatch({ type: 'SUBMIT_REFUSED', problem: 'tooLarge' });
-      return;
-    }
-    let sent = false;
-    try {
-      let token = current.token;
-      if (!token) {
-        const guest = await cartStore.openGuest(code);
-        token = guest.token;
-        current = { ...withoutToken(current), token };
-        if (guest.expiresAt) current.tokenExpiresAt = guest.expiresAt;
-        persist(current);
-      }
-      const expiresAt = pendingExpiry(Date.now(), current.tokenExpiresAt);
-      const stored = { ...attempt, token, expiresAt };
-      if (!persist({ ...current, pending: attempt }) || !savePending(slot, stored)) {
-        if (!retrying) {
-          clearPending(slot, attempt.key);
-          persist(current);
-        }
-        dispatch({ type: 'SET_PROBLEM', problem: 'storage' });
-        return;
-      }
-      sent = true;
-      const receipt = await cartStore.sendOrder(code, token, attempt);
-      // Recorded before the pending entry goes, so another tab always finds one of the two.
-      recordSent(slot, { key: attempt.key, body: attempt.body, receipt });
-      clearPending(slot, attempt.key);
-      persist(recorded(current, receipt));
-      dispatch({ type: 'SUBMIT_SUCCEEDED' });
-    } catch (error) {
-      const failure = classifyFailure(error, { retrying, sent });
-      let next = latest.current;
-      if (failure.dropPending) {
-        clearPending(slot, next.pending?.key);
-        next = withoutPending(next);
-      }
-      if (failure.dropToken) next = withoutToken(next);
-      // The key is spent elsewhere; any other definite refusal recorded nothing under it.
-      if (failure.problem === 'alreadySent') next = cartStore.withNewDraftKey(next);
-      persist(next);
-      const flags = failure.issues
-        ? uiState.flagsFromIssues(next.items, failure.issues)
-        : undefined;
-      dispatch({ type: 'SUBMIT_REFUSED', problem: failure.problem, flags });
-      // The menu loaded with the page is older than what the server just refused: recheck in place.
-      if (needsFreshMenu(failure) && !(await refreshMenu()))
-        dispatch({ type: 'SET_PROBLEM', problem: 'recheck' });
-    }
-  }
-  function keepAsDraft() {
-    if (lock.current) return;
-    clearPending(slot, latest.current.pending?.key);
-    // Sending it again is a new order: the old key may have been recorded.
-    persist(cartStore.withNewDraftKey(releasePending(latest.current, ui.problem === 'lost')));
-    dispatch({ type: 'KEEP_AS_DRAFT' });
+    void submitCart(flow(), payment, lock);
   }
 
   return (
@@ -349,10 +250,10 @@ function ShoppingAtPoint({ data, code, slot, i18n, refreshMenu, children }: Prop
                 onChangeQuantity={changeQuantity}
                 onOrderNoteChange={(note) => persist({ ...cart, note })}
                 onPaymentChange={(method) => persist({ ...cart, method })}
-                onKeepAsDraft={keepAsDraft}
+                onKeepAsDraft={() => keepAsDraft(flow(), ui.problem, lock)}
                 onReload={() => location.reload()}
                 onAcceptPrices={() => persist(uiState.acceptCartPrices(cart, states))}
-                onSubmit={() => void submit()}
+                onSubmit={submit}
               />
             )}
             {ui.panel === 'receipt' && cart.receipt && (

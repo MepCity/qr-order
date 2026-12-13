@@ -18,6 +18,7 @@ export type Problem =
   | 'lost'
   | 'released'
   | 'alreadySent'
+  | 'pendingElsewhere'
   | 'tooLarge'
   | 'currency'
   | 'notes';

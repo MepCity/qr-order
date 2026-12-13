@@ -1,4 +1,5 @@
 import { validAttempt, type Attempt, type Cart } from './cart';
+import { STORAGE_PREFIX } from './storageSlot';
 
 /*
  * An order whose response was lost must be replayed with the same Idempotency-Key, or the
@@ -16,10 +17,10 @@ const TOKEN = /^[a-f0-9]{64}$/;
 export type StoredPending = Attempt & { token: string; expiresAt: number };
 
 /**
- * `point` is the storage slot of the point (storageSlot.ts), never the QR token. v4: lines carry
- * selections; an entry in an older shape is discarded (validAttempt, forgetLegacyKeys).
+ * `point` is the storage slot of the point (storageSlot.ts), never the QR token. The version is in
+ * STORAGE_PREFIX, with the rule for changing what is stored.
  */
-const slot = (point: string) => 'qr:pending:v4:' + point;
+const slot = (point: string) => STORAGE_PREFIX.pending + point;
 
 function storage(point: string | null): Storage | undefined {
   if (point === null) return undefined;
@@ -88,12 +89,27 @@ export function clearPending(point: string | null, key: string | undefined) {
 }
 
 /**
- * Combines this tab's cart with an unresolved attempt from another tab. The tab's own pending
- * attempt wins. Otherwise the stored attempt replaces the draft, because it is what the server
- * may already have recorded and the only thing that can safely be retried.
+ * How this tab's cart stands to an unresolved attempt stored by a tab of the point:
+ * - own: the tab has its own pending attempt, which wins.
+ * - adopt: the stored attempt is this draft's (same key: a copy of it was sent from another tab)
+ *   or the tab has no draft (a fresh tab, e.g. the QR code scanned again). The tab takes the
+ *   attempt over, because it may already be recorded and only a replay under its key is safe.
+ * - elsewhere: the tab holds another draft. It keeps it; the guest is told that another order
+ *   from this device is still being confirmed and sends this one once that one is settled.
+ * - none: nothing stored.
  */
+export type PendingMatch = 'own' | 'adopt' | 'elsewhere' | 'none';
+
+export function matchPending(cart: Cart, stored: StoredPending | undefined): PendingMatch {
+  if (cart.pending) return 'own';
+  if (!stored) return 'none';
+  const sameDraft = !!cart.draftKey && cart.draftKey.toLowerCase() === stored.key.toLowerCase();
+  return sameDraft || cart.items.length === 0 ? 'adopt' : 'elsewhere';
+}
+
+/** This tab's cart with the stored attempt taken over, when matchPending says to adopt it. */
 export function adoptPending(cart: Cart, stored: StoredPending | undefined): Cart {
-  if (cart.pending || !stored) return cart;
+  if (!stored || matchPending(cart, stored) !== 'adopt') return cart;
   return {
     ...cart,
     items: [...stored.body.items],
@@ -101,6 +117,7 @@ export function adoptPending(cart: Cart, stored: StoredPending | undefined): Car
     method: stored.body.payment,
     token: stored.token,
     tokenExpiresAt: stored.expiresAt,
+    draftKey: stored.key,
     pending: {
       key: stored.key,
       body: stored.body,

@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { OPTION_LIMITS, ORDER_LIMITS, largestOrderBody } from '@qr/domain';
+import {
+  NOTE_RAW_MAX_LENGTH,
+  OPTION_LIMITS,
+  ORDER_BODY_LIMIT_BYTES,
+  ORDER_LIMITS,
+  largestOrderBody,
+  utf8Length,
+  worstCaseJson,
+} from '@qr/domain';
 import { basket, requestKey } from '../../src/requests.js';
 const item = { productId: 'iced-latte', expectedUnitMinor: 18000, quantity: 1 };
 const cart = {
@@ -31,6 +39,24 @@ describe('Input boundary', () => {
   });
   it('accepts the largest body the size limit is derived from', () =>
     expect(basket.safeParse(largestOrderBody()).success).toBe(true));
+  it('bounds a note as sent, before normalisation can shrink it', () => {
+    // Valid once trimmed, but only up to the raw length the body size limit was derived from.
+    const padded = (spaces: number) => 'Az buz' + ' '.repeat(spaces);
+    const fits = padded(NOTE_RAW_MAX_LENGTH - 6);
+    expect(basket.parse({ ...cart, note: fits }).note).toBe('Az buz');
+    expect(basket.parse({ ...cart, items: [{ ...item, note: fits }] }).items[0]?.note).toBe(
+      'Az buz',
+    );
+    const over = padded(NOTE_RAW_MAX_LENGTH - 5);
+    expect(basket.safeParse({ ...cart, note: over }).success).toBe(false);
+    expect(basket.safeParse({ ...cart, items: [{ ...item, note: over }] }).success).toBe(false);
+    // So no valid body outgrows the limit, written however expensively.
+    const body = largestOrderBody();
+    expect(utf8Length(worstCaseJson(basket.parse(body)))).toBeLessThan(
+      utf8Length(worstCaseJson(body)),
+    );
+    expect(utf8Length(worstCaseJson(body))).toBeLessThanOrEqual(ORDER_BODY_LIMIT_BYTES);
+  });
   it('normalises request keys to lower case and rejects anything but a UUID', () => {
     const key = 'E5CC8981-CE85-4568-AD31-DF7C1CFB69CB';
     expect(requestKey.parse(key)).toBe(key.toLowerCase());

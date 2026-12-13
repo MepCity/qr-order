@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { fingerprint } from '../../src/fingerprint.js';
+import {
+  CURRENT_FINGERPRINT,
+  FINGERPRINT_VERSIONS,
+  UnknownFingerprintVersion,
+  fingerprint,
+  sameRequest,
+} from '../../src/fingerprint.js';
 import { basket, type Basket } from '../../src/requests.js';
 
 const parsed = (raw: unknown) => basket.parse(raw);
@@ -10,6 +16,42 @@ const body = {
   note: 'Birlikte gelsin',
   items: [{ productId: 'iced-latte', expectedUnitMinor: 18000, quantity: 2, note: 'Az buzlu' }],
 };
+
+/**
+ * The output of every fingerprint version for `body`. Rounds keep the fingerprint they were
+ * written with and replays are compared under that version, so a version may never change or
+ * disappear while its rounds can still be replayed: when adding v5, add its line here and keep
+ * v4's (docs/api.md, İstek anahtarı).
+ */
+const PINNED: Record<string, string> = {
+  v4: 'v4:90a4c88e4292bbe5dfbcafa553d50fd6311905d733a41b4c6f8838ba341847d9',
+};
+
+describe('fingerprint versions', () => {
+  it('keeps every version ever written, unchanged', () => {
+    expect([...FINGERPRINT_VERSIONS].sort()).toEqual(Object.keys(PINNED).sort());
+    for (const version of FINGERPRINT_VERSIONS)
+      expect(fingerprint(parsed(body), version)).toBe(PINNED[version]);
+  });
+
+  it('writes new rounds with the current version', () => {
+    expect(CURRENT_FINGERPRINT).toBe('v4');
+    expect(fingerprint(parsed(body))).toBe(fingerprint(parsed(body), CURRENT_FINGERPRINT));
+  });
+
+  it('compares a replay under the version stored with the round', () => {
+    const stored = PINNED.v4!;
+    expect(sameRequest(stored, parsed(body))).toBe(true);
+    expect(sameRequest(stored, parsed({ ...body, note: 'Ayrı gelsin' }))).toBe(false);
+  });
+
+  it.each(['v3:' + 'a'.repeat(64), 'v9:' + 'a'.repeat(64), 'a'.repeat(64), ':abc', '', 'v4'])(
+    'refuses to guess for an unknown stored version %j: neither the same nor another order',
+    (stored) => {
+      expect(() => sameRequest(stored, parsed(body))).toThrow(UnknownFingerprintVersion);
+    },
+  );
+});
 
 describe('fingerprint', () => {
   it('is versioned and deterministic', () => {

@@ -405,7 +405,7 @@ describe('basket lines with options', () => {
     expect(saveCart('salon-12', cart)).toBe(true);
     expect(readCart('salon-12')).toEqual(cart);
     const [key] = [...memory.keys()];
-    expect(key).toBe('qr:cart:v4:salon-12');
+    expect(key).toBe('qr:cart:v5:salon-12');
     const old = {
       ...cart,
       items: cart.items.map(({ selections: _selections, ...line }) => line),

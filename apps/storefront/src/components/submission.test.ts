@@ -431,7 +431,7 @@ describe('pending attempt across tabs', () => {
       }),
     ];
     for (const text of broken) {
-      memory.set('qr:pending:v4:salon-12', text);
+      memory.set('qr:pending:v5:salon-12', text);
       expect(readPending('salon-12', now)).toBeUndefined();
       expect(memory.size).toBe(0);
     }
@@ -443,7 +443,7 @@ describe('pending attempt across tabs', () => {
   it('rejects a tab cart whose pending attempt is malformed', () => {
     const memory = installStorage('sessionStorage');
     memory.set(
-      'qr:cart:v4:salon-12',
+      'qr:cart:v5:salon-12',
       JSON.stringify({ ...draft, pending: { key: 'x', body: { items: [] } } }),
     );
     expect(readCart('salon-12')).toEqual({ items: [], note: '' });
@@ -485,11 +485,21 @@ describe('storage slot', () => {
     local.set('qr:pending:v2:' + qr, '{}');
     local.set('qr:pending:v3:abc', '{}');
     local.set('qr:pending:v4:abc', '{}');
+    local.set('qr:pending:v5:abc', '{}');
+    local.set('qr:sent:v1:abc', '[]');
+    local.set('qr:sent:v2:abc', '[]');
     session.set('qr:cart:v2:' + qr, '{}');
     session.set('qr:cart:v3:abc', '{}');
+    session.set('qr:cart:v4:abc', '{}');
+    session.set('qr:cart:v5:abc', '{}');
     session.set('menu-language', 'en');
     forgetLegacyKeys([asStorage(local), asStorage(session)]);
-    expect([...local.keys(), ...session.keys()]).toEqual(['qr:pending:v4:abc', 'menu-language']);
+    expect([...local.keys(), ...session.keys()]).toEqual([
+      'qr:pending:v5:abc',
+      'qr:sent:v2:abc',
+      'qr:cart:v5:abc',
+      'menu-language',
+    ]);
   });
 });
 

@@ -233,7 +233,8 @@ describe('shoppingReducer', () => {
     expect(shoppingReducer(busy, { type: 'OPEN_RECEIPT' })).toBe(busy);
     expect(shoppingReducer(busy, { type: 'OPEN_PRODUCT', product: latte })).toBe(busy);
     expect(shoppingReducer(busy, { type: 'UNDO_ADDED' })).toBe(busy);
-    expect(shoppingReducer(busy, { type: 'KEEP_AS_DRAFT' })).toBe(busy);
+    // A4: applied whenever dispatched; submitFlow keepAsDraft decides, before the cart changes.
+    expect(shoppingReducer(busy, { type: 'KEEP_AS_DRAFT' })).toMatchObject({ problem: 'released' });
     expect(shoppingReducer(busy, { type: 'ITEM_ADDED', addition: added! }).panel).toBe('cart');
   });
 
@@ -333,5 +334,89 @@ describe('shoppingState helpers', () => {
     expect(lineKey(priced.items[0]!)).toBe(lineKey(a));
     expect(priced.items[0]?.expectedUnitMinor).toBe(21000);
     expect(priced.items[1]).toBe(b);
+  });
+});
+
+describe('refused choices after a menu refresh', () => {
+  const refusedLine = makeItem(burger, 1, '', [
+    { groupId: 'pisirme', choiceIds: ['orta'] },
+    { groupId: 'ekstralar', choiceIds: ['sogan', 'tursu'] },
+  ]);
+  const flag: LineIssue = {
+    productId: 'burger',
+    kind: 'selection',
+    index: 0,
+    groupIds: ['ekstralar', 'pisirme'],
+    choiceIdsByGroup: { ekstralar: ['sogan', 'tursu'] },
+  };
+  const offering = (available: Record<string, boolean>) =>
+    new Map([
+      [
+        'burger',
+        {
+          ...burger,
+          optionGroups: [
+            doneness,
+            {
+              ...toppings,
+              choices: toppings.choices.map((c) => ({ ...c, available: available[c.id] ?? true })),
+            },
+          ],
+        },
+      ],
+    ]);
+  const refusedState = (): ShoppingState => ({
+    ...openBurgerEdit({
+      kind: 'selection',
+      groupIds: ['ekstralar'],
+      choiceIdsByGroup: { ekstralar: ['sogan', 'tursu'] },
+    }),
+    flags: new Map([[lineKey(refusedLine), flag]]),
+  });
+
+  it('are offered again once the refreshed menu has them, in the line and in the open panel', () => {
+    const before = refusedState();
+    expect(before.refusedChoices).toEqual({ ekstralar: ['sogan', 'tursu'] });
+    expect(before.refused).toEqual(['ekstralar']);
+    const after = shoppingReducer(before, { type: 'MENU_REFRESHED', products: offering({}) });
+    expect(after.refusedChoices).toEqual({});
+    expect(after.refused).toEqual([]);
+    // The group refused without naming a choice stays until the guest edits the line.
+    expect(after.flags.get(lineKey(refusedLine))).toEqual({
+      productId: 'burger',
+      kind: 'selection',
+      index: 0,
+      groupIds: ['pisirme'],
+    });
+  });
+
+  it('stay refused while the menu still does not offer them', () => {
+    const before = refusedState();
+    const partly = shoppingReducer(before, {
+      type: 'MENU_REFRESHED',
+      products: offering({ tursu: false }),
+    });
+    expect(partly.refusedChoices).toEqual({ ekstralar: ['tursu'] });
+    expect(partly.refused).toEqual(['ekstralar']);
+    expect(partly.flags.get(lineKey(refusedLine))?.choiceIdsByGroup).toEqual({
+      ekstralar: ['tursu'],
+    });
+    const unchanged = shoppingReducer(before, {
+      type: 'MENU_REFRESHED',
+      products: offering({ sogan: false, tursu: false }),
+    });
+    expect(unchanged).toBe(before);
+    // A product the menu no longer has offers nothing again.
+    expect(shoppingReducer(before, { type: 'MENU_REFRESHED', products: new Map() })).toBe(before);
+  });
+
+  it('drops a line flag whose refusals were all specific choices offered again', () => {
+    const only: LineIssue = { ...flag, groupIds: ['ekstralar'] };
+    const state: ShoppingState = {
+      ...initialShoppingState,
+      flags: new Map([[lineKey(refusedLine), only]]),
+    };
+    const after = shoppingReducer(state, { type: 'MENU_REFRESHED', products: offering({}) });
+    expect(after.flags.size).toBe(0);
   });
 });

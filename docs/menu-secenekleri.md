@@ -66,7 +66,7 @@ Sipariş kalemi `selections` taşır; `expectedUnitMinor` seçenekler dahil biri
 - `selections` verilmezse boş sayılır; zorunlu grubu olan ürün için 422 döner.
 - Geçersiz seçim: 422 `INVALID_SELECTION`, `details.items[{ index, productId, groupId?, reason }]`. Nedenler: `UNKNOWN_GROUP`, `UNKNOWN_CHOICE`, `DUPLICATE`, `MIN_NOT_MET`, `MAX_EXCEEDED`, `CHOICE_UNAVAILABLE`.
 - Fiyat farkı değişmişse mevcut `PRICE_CHANGED` kullanılır; `currentUnitMinor` aynı seçimlerle güncel birim fiyattır.
-- İstek parmak izi `v3` olur ve seçimleri sıradan bağımsız, kurallı biçimde içerir. Aynı ürün farklı seçimlerle ayrı satırdır.
+- İstek parmak izi seçimleri sıradan bağımsız, kurallı biçimde içerir (seçeneklerle `v3`, para birimiyle bugünkü `v4`; sürümler için [api.md](api.md)). Aynı ürün farklı seçimlerle ayrı satırdır.
 - Fiş satırında `selections[{ groupId, choiceId, groupName, choiceName, priceDeltaMinor }]` yer alır.
 
 ## Misafir arayüzü

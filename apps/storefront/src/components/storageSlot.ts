@@ -7,8 +7,24 @@ import { sha256 } from './sha256';
  * finds the same cart and pending order, and not reversible to the token.
  */
 
-/** v2 keys held the QR token; v3 entries hold lines without selections (cart.ts, pending.ts). */
-const LEGACY = /^qr:(cart|pending):v[23]:/;
+/**
+ * Prefixes of what this app keeps in browser storage, each with the version of its stored shape.
+ *
+ * Rule: a change to a stored shape that an older record does not satisfy (a field becomes
+ * required, changes meaning or goes away) bumps that record's version here, and the old prefix
+ * joins LEGACY, so forgetLegacyKeys removes it at the next start instead of a reader dropping it
+ * silently later (readers validate strictly: an invalid cart is replaced by an empty one, pending
+ * attempt included). Readers never read another version than the current one.
+ *
+ * cart/pending v2: keys held the QR token. v3: lines without selections. v4: attempts without the
+ * confirmed currency, carts without a draft key. sent v1: the whole basket instead of a digest.
+ */
+export const STORAGE_PREFIX = {
+  cart: 'qr:cart:v5:',
+  pending: 'qr:pending:v5:',
+  sent: 'qr:sent:v2:',
+} as const;
+const LEGACY = /^qr:(?:(?:cart|pending):v[234]|sent:v1):/;
 
 async function digest(data: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
   // Web Crypto exists only in secure contexts; plain http to a LAN address (a phone trying the

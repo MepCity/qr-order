@@ -10,12 +10,14 @@
 --
 -- Every INSERT and UPDATE grant is column-level: columns the server decides (created_at,
 -- opened_at, expires_at, attempts, processed_at, …) keep their defaults and cannot be chosen.
+-- No role is granted `version` (next_row_version sets it on every write anyway).
 --
 -- No function is executable by PUBLIC (default privileges in 0001_foundation.sql); each one is
 -- granted below to the roles that call it, directly or through a policy they are subject to.
 -- Trigger functions need no grant: PostgreSQL does not check EXECUTE when a trigger fires.
 REVOKE ALL ON FUNCTION current_tenant(), current_actor(), is_locale(text),
-  is_localized_text(jsonb), is_locale_list(text[]), touch_updated_at(), reject_change(),
+  is_localized_text(jsonb), is_locale_list(text[]), touch_updated_at(), next_row_version(),
+  keep_branch(), reject_change(),
   idle_deadline(timestamptz, integer), settings_next_version(), settings_record_history(),
   visits_activity_forward(), visits_hold_branch(), branches_currency_guard(), round_admission(),
   round_total_matches_lines(),

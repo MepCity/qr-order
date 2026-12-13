@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   CURRENCIES,
   MIN_UNIT_PRICE_MINOR,
+  NOTE_RAW_MAX_LENGTH,
   OPTION_ID_PATTERN,
   OPTION_LIMITS,
   ORDER_LIMITS,
@@ -11,8 +12,13 @@ import {
 } from '@qr/domain';
 import { badRequest } from './errors.js';
 
+/**
+ * A note as sent, at most NOTE_RAW_MAX_LENGTH UTF-16 units before normalisation (so that no valid
+ * body exceeds ORDER_BODY_LIMIT_BYTES), then normalised and bounded in code points.
+ */
 const note = z
   .string()
+  .max(NOTE_RAW_MAX_LENGTH)
   .transform((raw, ctx) => {
     try {
       return normalizeNote(raw);

@@ -218,7 +218,7 @@ test('Bekleyen sipariş yeni sekmede aynı anahtarla sürer ve ikinci sipariş o
   await expect(later.getByText('Sepetiniz henüz boş.')).toBeVisible();
 });
 
-test('Bir sekmede sipariş beklerken diğer sekme yeni sipariş yerine onu tekrar dener', async ({
+test('Bir sekmede sipariş beklerken diğer sekme kendi sepetini korur, o sonuçlanınca gönderir', async ({
   context,
   page,
 }) => {
@@ -229,15 +229,24 @@ test('Bir sekmede sipariş beklerken diğer sekme yeni sipariş yerine onu tekra
   await openBag(page, 'salon-12', 'klasik-burger');
   await page.getByTestId('submit-order').click();
   await expect(page.getByTestId('submit-order')).toContainText('Tekrar dene');
+  // The other tab's own bag is a different order: it is kept, not replaced by the waiting one.
   await other.getByTestId('submit-order').click();
-  await expect(other.getByTestId('order-problem')).toContainText('aynı siparişi');
-  await expect(other.getByTestId('line-klasik-burger')).toBeVisible();
-  await expect(other.getByTestId('line-iced-latte')).toHaveCount(0);
+  await expect(other.getByTestId('order-problem')).toContainText('hâlâ onay bekliyor');
+  await expect(other.getByTestId('line-iced-latte')).toBeVisible();
+  await expect(other.getByTestId('line-klasik-burger')).toHaveCount(0);
+  await expect(other.getByTestId('submit-order')).toBeEnabled();
   expect(seen).toHaveLength(1);
-  await other.getByTestId('submit-order').click();
-  await expect(other.getByTestId('receipt')).toBeVisible();
+  // The waiting order is settled in its own tab, under its key ...
+  await page.getByTestId('submit-order').click();
+  await expect(page.getByTestId('receipt')).toBeVisible();
   expect(seen).toHaveLength(2);
   expect(seen[1]).toEqual(seen[0]);
+  // ... and then the other bag goes out as its own order.
+  await other.getByTestId('submit-order').click();
+  await expect(other.getByTestId('receipt')).toBeVisible();
+  expect(seen).toHaveLength(3);
+  expect(seen[2]!.key).not.toBe(seen[0]!.key);
+  expect(seen[2]!.id).not.toBe(seen[0]!.id);
 });
 
 test('POLICY_CHANGED bekleyen denemeyi bırakır ve menü yenilemesi ister', async ({ page }) => {
@@ -255,7 +264,7 @@ test('POLICY_CHANGED bekleyen denemeyi bırakır ve menü yenilemesi ister', asy
   await expect(page.getByTestId('submit-order')).toContainText('Sipariş ver');
   await expect(page.getByTestId('order-note')).toBeEnabled();
   expect(
-    await page.evaluate((key) => localStorage.getItem(key), 'qr:pending:v4:' + slot('salon-12')),
+    await page.evaluate((key) => localStorage.getItem(key), 'qr:pending:v5:' + slot('salon-12')),
   ).toBeNull();
 });
 
@@ -274,8 +283,8 @@ test('Tarayıcı depolamasında QR anahtarı geçmez; eski anahtarlar temizlenir
       );
     return [...dump(localStorage), ...dump(sessionStorage)];
   });
-  expect(stored.some((entry) => entry.startsWith('qr:pending:v4:' + slot('salon-12')))).toBe(true);
-  expect(stored.some((entry) => entry.startsWith('qr:cart:v4:' + slot('salon-12')))).toBe(true);
+  expect(stored.some((entry) => entry.startsWith('qr:pending:v5:' + slot('salon-12')))).toBe(true);
+  expect(stored.some((entry) => entry.startsWith('qr:cart:v5:' + slot('salon-12')))).toBe(true);
   for (const entry of stored) expect(entry.split('=')[0]).not.toContain(token('salon-12'));
   expect(stored.some((entry) => entry.startsWith(legacy))).toBe(false);
 });
