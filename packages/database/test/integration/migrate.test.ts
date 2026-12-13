@@ -107,6 +107,87 @@ describe('migration runner', () => {
     expect(await recorded(db.owner)).toHaveLength(files.length);
   });
 
+  it('gives each file its own lock timeout instead of queueing behind a long lock', async () => {
+    const db = await fresh();
+    const dir = await copyOfMigrations();
+    await migrate({ connectionString: db.owner, directory: dir });
+    await writeFile(join(dir, '9000_wait.sql'), 'ALTER TABLE schema_migrations ADD COLUMN x int;');
+    const holder = await connect(db.owner);
+    try {
+      await holder.query('BEGIN');
+      await holder.query('LOCK TABLE schema_migrations IN ACCESS SHARE MODE');
+      const started = Date.now();
+      await expect(
+        migrate({ connectionString: db.owner, directory: dir, lockTimeoutMs: 200 }),
+      ).rejects.toThrow(/9000_wait\.sql failed: canceling statement due to lock timeout/);
+      expect(Date.now() - started).toBeLessThan(5000);
+    } finally {
+      await holder.query('ROLLBACK');
+      await holder.end();
+    }
+  });
+
+  it('cancels a file that runs past its statement timeout', async () => {
+    const db = await fresh();
+    const dir = await copyOfMigrations();
+    await migrate({ connectionString: db.owner, directory: dir });
+    await writeFile(join(dir, '9000_slow.sql'), 'SELECT pg_sleep(5);');
+    await expect(
+      migrate({ connectionString: db.owner, directory: dir, statementTimeoutMs: 150 }),
+    ).rejects.toThrow(/9000_slow\.sql failed: canceling statement due to statement timeout/);
+    expect((await recorded(db.owner)).map((r) => r.name)).not.toContain('9000_slow.sql');
+  });
+
+  it('resets session settings a file changed before the next file runs', async () => {
+    const db = await fresh();
+    const dir = await copyOfMigrations();
+    // A plain SET outlives its transaction: without RESET ALL the next file would create its
+    // table in pg_catalog (and fail) and inherit work_mem. The runner's own bookkeeping must not
+    // depend on search_path either: 9000's record is written while pg_catalog is first.
+    await writeFile(join(dir, '9000_set.sql'), 'SET search_path = pg_catalog;\nSET work_mem = 64;');
+    await writeFile(
+      join(dir, '9001_create.sql'),
+      `DO $$ BEGIN
+         IF current_setting('work_mem') = '64kB' THEN RAISE EXCEPTION 'work_mem leaked'; END IF;
+       END $$;
+       CREATE TABLE reset_probe (id int);`,
+    );
+    expect((await migrate({ connectionString: db.owner, directory: dir })).applied).toContain(
+      '9001_create.sql',
+    );
+    const client = await connect(db.owner);
+    try {
+      expect((await client.query("SELECT to_regclass('public.reset_probe') AS t")).rows[0].t).toBe(
+        'reset_probe',
+      );
+    } finally {
+      await client.end();
+    }
+  });
+
+  it('refuses transaction control and stray files before touching the database', async () => {
+    const db = await fresh();
+    for (const [name, sql] of [
+      ['9000_end.sql', 'CREATE TABLE should_not_exist (id int);\nEND;'],
+      ['9000_chain.sql', 'CREATE TABLE should_not_exist (id int);\nCOMMIT AND CHAIN;'],
+      ['9000_case.SQL', 'CREATE TABLE should_not_exist (id int);'],
+    ] as const) {
+      const dir = await copyOfMigrations();
+      await writeFile(join(dir, name), sql);
+      await expect(migrate({ connectionString: db.owner, directory: dir })).rejects.toThrow(
+        MigrationError,
+      );
+    }
+    const client = await connect(db.owner);
+    try {
+      expect((await client.query("SELECT to_regclass('schema_migrations') AS t")).rows[0].t).toBe(
+        null,
+      );
+    } finally {
+      await client.end();
+    }
+  });
+
   it('refuses to run as a superuser so every object stays owned by qr_owner', async () => {
     const db = await fresh();
     await expect(migrate({ connectionString: db.superuser })).rejects.toThrow(/not as a superuser/);

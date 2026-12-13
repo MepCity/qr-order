@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { forbiddenStatement } from './sql-scan.js';
 
 /** `NNNN_name.sql`: a four-digit sequence number and a snake_case name. */
 export const MIGRATION_FILE = /^(\d{4})_([a-z0-9]+(?:_[a-z0-9]+)*)\.sql$/;
@@ -23,18 +24,30 @@ export class MigrationError extends Error {
   }
 }
 
-export const checksumOf = (sql: string) => createHash('sha256').update(sql, 'utf8').digest('hex');
+/**
+ * The text that is hashed and executed: without a byte order mark and with LF line endings, so a
+ * checkout with CRLF endings (core.autocrlf, an editor) cannot make an applied file look changed.
+ * Files that already use LF hash exactly as before.
+ */
+export const normalizeSql = (raw: string) => raw.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+
+export const checksumOf = (sql: string) =>
+  createHash('sha256').update(normalizeSql(sql), 'utf8').digest('hex');
 
 /** Builds the file record for one migration, refusing names outside the convention. */
-export function migrationFile(fileName: string, sql: string): MigrationFile {
+export function migrationFile(fileName: string, raw: string): MigrationFile {
   const match = MIGRATION_FILE.exec(fileName);
   if (!match?.[1] || !match[2]) {
     throw new MigrationError(`${fileName}: expected NNNN_snake_case_name.sql`);
   }
-  // Transaction control belongs to the runner, which wraps each file in one transaction. Only a
-  // whole statement counts: a PL/pgSQL block's BEGIN has no semicolon.
-  if (/^\s*(BEGIN|COMMIT|ROLLBACK|START\s+TRANSACTION)\s*;/im.test(sql)) {
-    throw new MigrationError(`${fileName}: must not control transactions itself`);
+  const sql = normalizeSql(raw);
+  // The runner wraps each file in one transaction and owns its settings and role. Comments,
+  // strings and function bodies are skipped, so a PL/pgSQL `END;` is not a transaction command.
+  const forbidden = forbiddenStatement(sql);
+  if (forbidden) {
+    throw new MigrationError(
+      `${fileName}: must not contain ${forbidden.reason} ("${forbidden.statement}")`,
+    );
   }
   return { version: Number(match[1]), name: fileName, checksum: checksumOf(sql), sql };
 }

@@ -45,7 +45,11 @@ export interface OrderingFacts {
   readonly settings: PointSettings;
   readonly timeZone: string;
   readonly hasMenu: boolean;
-  readonly hasOpenVisit: boolean;
+  /**
+   * Whether a guest can join a visit: an open one exists, or the point opens visits itself
+   * (resolved `visit.mode` AUTO).
+   */
+  readonly visitAvailable: boolean;
   readonly at: Date;
 }
 
@@ -55,7 +59,7 @@ export function orderingStatus(facts: OrderingFacts): OrderingStatus {
   const state = orderingState(facts.settings.resolved, facts.at, facts.timeZone);
   if (!state.open) return state;
   if (!facts.hasMenu) return { open: false, reason: 'NO_MENU' };
-  if (!facts.hasOpenVisit) return { open: false, reason: 'POINT_CLOSED' };
+  if (!facts.visitAvailable) return { open: false, reason: 'POINT_CLOSED' };
   return { open: true };
 }
 
@@ -70,6 +74,7 @@ export function publicSettings(settings: PointSettings, status: OrderingStatus) 
       staffApproval: resolved.ordering.staffApproval,
       spendLimitMinor: resolved.ordering.spendLimitMinor,
     },
+    visit: { mode: resolved.visit.mode },
     service: { callWaiter: resolved.service.callWaiter },
   };
 }

@@ -1,6 +1,6 @@
 # Veri modeli tasarımı (B aşaması)
 
-Durum: B1 uygulandı (şema, roller, geçişler, ayarlar, menü, QR anahtarları, örnek veri). Ziyaret yaşam döngüsü (`AUTO`/`STAFF`/`STAY` davranışı), oturum hız sınırı ve temizlik işi B2’ye kaldı; o zamana kadar ziyaretleri örnek veri açar. Uygulamadaki sapmalar en altta.
+Durum: B1 (şema, roller, geçişler, ayarlar, menü, QR anahtarları, örnek veri) ve B2 (R1–R8 düzeltmeleri, ziyaret yaşam döngüsü, oturum hız sınırı, temizlik işi) uygulandı. Uygulamadaki sapmalar en altta.
 
 ## Hedefler
 
@@ -37,11 +37,22 @@ Kafe ile otelin aynı tüzel kişi olup olmadığı bilinmiyor. Ayrıysa iki ayr
 
 `visits` bir servis noktasındaki misafir grubunu temsil eder. Açılış biçimi ayardır:
 
-- `AUTO`: ilk okutmada açılır, son hareketten sonra ayarlanan süre dolunca kapanır (kafe masası varsayılanı).
-- `STAFF`: personel açar ve kapatır.
-- `STAY`: aktif konaklamaya bağlıdır (oda; H aşamasında bağlanır, o zamana kadar `STAFF` gibi davranır).
+- `AUTO`: açık ziyaret yokken ilk oturum isteği açar; son hareketten (`last_activity_at`: oturum açılması veya tur) `idle_minutes` sonra kapanır. Süre ziyaret açılırken ayardan kopyalanır. Eşzamanlı ilk okutmalar `visits_one_open` tekil dizini sayesinde tek ziyarette buluşur (`INSERT … ON CONFLICT DO NOTHING`).
+- `STAFF`: personel açar ve kapatır. Personel API’si gelene kadar örnek veri ve testler `openVisit`/`closeVisit` (`packages/database/src/visit-writer.ts`) kullanır. Misafir API’si bu ziyaretleri açamaz (satır politikası).
+- `STAY`: aktif konaklamaya bağlıdır (oda; H aşamasında bağlanır). **Şimdilik `STAFF` ile birebir aynı davranır.**
 
-Süresi dolan ziyaret ve misafir oturumlarını zamanlanmış bir iş kapatır ve temizler.
+Kapanış süresi dolan `AUTO` ziyaret, kapatılmasını beklemeden kullanılamaz sayılır: misafir anahtarları çalışmaz, sonraki okutma onu kapanma anına (`idle_deadline`) kapatıp yeni bir ziyaret açar. Kapanan ziyaretin turları yeni ziyarette görünmez. Zamanlanmış temizlik işi (aşağıda) kapanışı kalıcılaştırır ve kullanılmayan oturumları siler.
+
+## Temizlik işi
+
+`apps/worker`, `qr_worker` rolüyle çalışan tek seferlik bir komuttur (`node apps/worker/dist/cli/cleanup.js`, bağlantı `QR_WORKER_DATABASE`). Zamanlamayı çağıran üstlenir (cron, zamanlayıcı); yerel demo her 60 saniyede, bir koşu bitmeden diğerini başlatmadan çalıştırır. HTTP ile tetiklenemez.
+
+1. Kapanış süresi geçmiş açık `AUTO` ziyaretleri, boşta kaldıkları ana (`closed_at = idle_deadline(...)`) kapatır.
+2. Süresi en az 60 dakika önce (`QR_CLEANUP_SESSION_GRACE_MINUTES`) dolmuş ve hiç tur vermemiş misafir oturumlarını siler.
+
+Her adım 500 satırlık (`QR_CLEANUP_BATCH_SIZE`) ayrı işlemler halinde, koşu başına en çok 200 parti çalışır. Satırlar `FOR UPDATE SKIP LOCKED` ile alınır: sipariş işleyen bir isteğin kilitlediği ziyaret atlanır ve sonraki koşuda ele alınır; aynı anda çalışan iki koşu aynı satırı işlemez. İş tekrar çalıştırılabilir; ikinci koşu bir şey değiştirmez.
+
+**Tur vermiş oturumlar silinmez.** Turlar misafir payını `guest_id` ile gösterir ve sipariş geçmişi bu bağa dayanır; süresi dolmuş oturumun anahtar özeti işe yaramaz. Kapanan ziyaretler de silinmez. Kişisel veri içermeyen bu kayıtların saklama süresi mali kayıt saklama kuralıyla birlikte (E aşaması) belirlenir. Gerekçe: [kararlar.md](kararlar.md) 10.
 
 ## Ayarlar
 
@@ -49,11 +60,16 @@ Her hiyerarşi düğümünün en çok bir ayar belgesi vardır: `settings(tenant
 
 Çözümleme kökten yaprağa birleştirir:
 
-- Tekil değerlerde en alttaki tanım geçerlidir (ör. ziyaret açılış biçimi, harcama limiti).
-- İzin listelerinde alt düzey yalnız daraltabilir (ör. ödeme yöntemleri). Kesişim boşsa sipariş kapanır.
+- Kısıtlar yalnız daralır: `ordering.enabled` tüm düzeylerde VE ile birleşir (bir düzeyde kapalıysa altı açamaz), `spendLimitMinor` tanımlayan düzeylerin en küçüğüdür (`null` sınır kaldırmaz), ödeme yöntemleri kesişir. Kesişim boşsa sipariş kapanır.
+- Tercihlerde en alttaki tanım geçerlidir: not, personel onayı, garson çağırma, ziyaret açılış biçimi ve boşta kalma süresi, servis saatleri.
+- **Servis saatleri bilinçli olarak en alttaki tanımla belirlenir**: bir alan şubesinden uzun açık kalabilir (ör. kafe içindeki otel lobisi). `null` devralınan saatleri kaldırır.
 - İşletmenin gerçekten işleyebildiği yöntemler (bağlı sağlayıcılar) ayrıca kesişime girer. Karşılığı olmayan ayar yazılırken reddedilir.
 
-Her sipariş turu, çözülmüş ayarların o anki kopyasını ve sürümünü saklar (bugünkü davranış korunur).
+Yazarken alt düzeyin üst düzeyi genişletmesi reddedilir: listede olmayan ödeme yöntemi (`WIDENS_PARENT`), kapatılmış üst düzeyin altında `enabled: true` (`REOPENS_PARENT`), üstteki en küçük limitten yüksek limit (`RAISES_PARENT_LIMIT`). Üst düzeyin sonradan daralması alttaki gevşek belgeleri engellemez; çözümleme yine üstün kısıtını uygular.
+
+Her kabul edilen yazma aynı işlemde `settings_history` tablosuna eklenir: düzey, düğüm, yeni sürüm, eski belge (yoksa `NULL`), yeni belge, değiştiren (`actor_id`, personel hesapları gelene kadar `NULL`) ve zaman. Tablo yalnız eklemeye açıktır; tetikleyici sahibi dahil herkesin `UPDATE`, `DELETE` ve `TRUNCATE` isteğini reddeder.
+
+Her sipariş turu, uygulanan çözülmüş ayarların kopyasını ve sürümünü, para birimini, şube, alan, nokta ve o anki nokta etiketini ve fiyatlandıran menüyü saklar. Misafir fişi bunlardan yalnız para birimini gösterir.
 
 İlk ayar anahtarları: sipariş açık/kapalı, ödeme yöntemleri, ziyaret açılış biçimi ve boşta kalma süresi, personel onayı, garson çağırma, sipariş notu, servis saatleri, harcama limiti.
 
@@ -73,16 +89,27 @@ Vergi oranı baz puan olarak tamsayıdır (ör. `1000` = %10). Seçenekler ve se
 
 ## Roller ve geçişler
 
-| Rol          | Kullanım                                   | Yetki                                                          |
-| ------------ | ------------------------------------------ | -------------------------------------------------------------- |
-| `qr_owner`   | Geçişleri çalıştırır, tabloların sahibidir | Süper kullanıcı değildir. Uygulama bu rolle bağlanmaz.         |
-| `qr_runtime` | Misafir API'si                             | Bugünkü dar yetkiler. `BYPASSRLS` yoktur.                      |
-| `qr_staff`   | Personel ve yönetim API'si (D aşaması)     | Yazma yetkileri; yine satır düzeyinde güvenlik altındadır.     |
-| `qr_worker`  | Zamanlanmış işler ve outbox (E aşaması)    | İşletmeler arası okuma gerektiren işler için ayrı politikalar. |
+| Rol          | Kullanım                                     | Yetki                                                      |
+| ------------ | -------------------------------------------- | ---------------------------------------------------------- |
+| `qr_owner`   | Geçişleri çalıştırır, tabloların sahibidir   | Süper kullanıcı değildir. Uygulama bu rolle bağlanmaz.     |
+| `qr_runtime` | Misafir API'si                               | Bugünkü dar yetkiler. `BYPASSRLS` yoktur.                  |
+| `qr_staff`   | Personel ve yönetim API'si (D aşaması)       | Yazma yetkileri; yine satır düzeyinde güvenlik altındadır. |
+| `qr_worker`  | Temizlik işi (`apps/worker`), ileride outbox | Yalnız işin dokunduğu sütunlar ve satırlar; bkz. aşağıda.  |
+
+`qr_runtime`’ın her `INSERT` yetkisi sütun düzeyindedir: sunucunun belirlediği sütunlar (`created_at`, `opened_at`, `last_activity_at`, `expires_at`, `attempts`, `processed_at`) varsayılanla dolar ve seçilemez. `UPDATE` yalnız `visits(last_activity_at, closed_at)` üzerindedir: hareket zamanı ileri alınamaz, `AUTO` ziyaret ancak kapanış süresi dolduktan sonra ve o ana kapatılabilir, `STAFF`/`STAY` ziyaret açılamaz. Outbox’a yalnız bir tura bağlı `ROUND_SUBMITTED` olayı yazılabilir. Hiyerarşide (`tenants` dahil) `UPDATE` yetkisi ve satır kilidi yoktur.
+
+`qr_worker` giriş yapabilen, `BYPASSRLS` taşımayan, `qr_owner` olmayan bir roldür. İşletme bağlamı kurmaz; her tabloda yalnız gerekli sütunları okur ve iki politika çiftiyle sınırlıdır: `visits` üzerinde yalnız `AUTO` satırları görür ve yalnız süresi dolmuş olanı kapanma anına kapatabilir; `guests` üzerinde yalnız süresi dolmuş satırları görür ve siler (uzatamaz); `rounds` üzerinde yalnız `(tenant_id, guest_id)` okur. Her politikanın kısıtlayıcı (`RESTRICTIVE`) eşi, rol bir işletme bağlamı kursa bile sınırı korur.
 
 Tüm tablolarda `FORCE ROW LEVEL SECURITY` açılır; sahip rolü dahil hiçbir rol ayrımı kendiliğinden aşamaz.
 
 Geçişler `packages/database/migrations` altında sıra numaralı düz SQL dosyalarıdır ve yalnız ileri yönlüdür. Küçük bir çalıştırıcı, uygulanan dosyaları sağlama toplamıyla `schema_migrations` tablosuna yazar, eşzamanlı çalışmayı danışma kilidiyle engeller ve değişmiş bir eski dosyayı reddeder. Hazır bir araç yerine bunu seçmemizin nedeni, gereksinimin küçük olması ve geçişlerin düz SQL olarak denetlenebilir kalmasıdır.
+
+- **Taban dondurma kuralı.** `0001`–`0005` henüz hiçbir ortama kurulmadığı için B2’de yerinde değiştirildi. Taban, ilk kalıcı kurulumda (pilot veya üretim) donar; o andan sonra uygulanmış bir dosya hiçbir koşulda değiştirilmez, her değişiklik yeni bir ileri geçiştir. Gerekçe: [kararlar.md](kararlar.md) 11.
+- Her dosya kendi işleminde, kendi `lock_timeout` (varsayılan 10 sn) ve `statement_timeout` (varsayılan 10 dk) değeriyle çalışır (`QR_MIGRATE_LOCK_TIMEOUT_MS`, `QR_MIGRATE_STATEMENT_TIMEOUT_MS`). Dosyanın `SET` ile değiştirdiği oturum ayarları sonraki dosyadan önce sıfırlanır; çalıştırıcının kendi tablosu şema adıyla yazılır, `search_path` değişikliğinden etkilenmez.
+- İşlem denetimi (`BEGIN`, `COMMIT`, `END`, `COMMIT AND CHAIN`, `ROLLBACK`, `PREPARE TRANSACTION` …), işlem içinde çalışamayan komutlar (`CREATE INDEX CONCURRENTLY`, `VACUUM` …) ve rol değişikliği içeren dosya çalıştırılmadan reddedilir. Yorum, metin ve işlev gövdeleri atlanır; PL/pgSQL `END;` engel değildir.
+- Klasördeki her görünür girdi `NNNN_ad.sql` biçiminde olmalıdır; `0006_x.SQL`, `6_x.sql` gibi adlar sessizce atlanmaz, çalıştırma durur.
+- Sağlama toplamı BOM’suz ve LF satır sonlu metinden hesaplanır; CRLF ile çekilmiş bir dosya değişmiş sayılmaz, LF dosyaların toplamı aynı kalır. `.gitattributes` her çekimde LF’yi zorlar.
+- **Doğrudan bağlantı gerekir.** Çalıştırıcı oturum düzeyinde danışma kilidi tutar ve dosyalar arasında oturumu sıfırlar; bu yüzden doğrudan veya oturum havuzlu bağlantıyla çalışır, işlem havuzlu PgBouncer (`pool_mode=transaction`) ile çalışmaz. Her dosyadan önce kilidin aynı sunucu bağlantısında tutulduğunu denetler, değilse durur.
 
 Luwi örnek verisi `@qr/catalog` içinden ayrı bir örnek veri paketine taşınır; katalog modeli işletmeden bağımsız kalır.
 
@@ -104,7 +131,16 @@ Luwi örnek verisi `@qr/catalog` içinden ayrı bir örnek veri paketine taşın
 - **Sahip araçlarının işletme bağlamı.** Örnek veri, test verisi ve ayar yazıcısı `withTenant` (`packages/database/src/tenant-context.ts`) ile tek işlem içinde açıkça bir işletme bağlamı kurar. `set_config` yalnız bu yardımcıda ve API’deki `scopeToTenantOf`’ta geçer (ESLint ve birim testleriyle denetlenir). Bütün işletmelere dokunması gereken bir veri geçişi bunu kendi SQL dosyasında görünür biçimde yapar.
 - **Ayar sürümü** bir sayaç değil, noktaya katkı veren kayıtlı belgelerin (düzey, düğüm, içerik) ve işletme yeteneklerinin SHA-256 özetinin ilk 32 karakteridir. Herhangi bir katkı değişince değişir, aynı içeriğe dönünce eski değeri alır. `settings.version` sütunu düğüm başına yazma sayacı olarak kalır.
 - **Doğrulanamayan kayıtlı belge** atlanmaz; sipariş `SETTINGS_INVALID` nedeniyle kapanır, çünkü atlamak alt düzeyin daralttığını sessizce genişletebilir.
-- **Kilit protokolü.** Sipariş işletme, şube, alan ve nokta satırlarını, ziyareti ve sipariş edilen menü kalemlerini `FOR SHARE` ile kilitler; harcama limiti varsa ziyaret kilidi dışlayıcıdır. Ayar yazıcısı değiştirdiği düğümü kilitler. D aşamasındaki yönetim yazıcıları (menü bağlama dahil) aynı kuralı izlemelidir.
+- **Kilit protokolü (B2’de değişti).** Yazıcılar (`putSettings`, `bindMenu`, D aşamasındaki yönetim yazıcıları) `lockNode` ile değiştirdiği düğümü `FOR NO KEY UPDATE`, üst düğümleri `FOR SHARE` ile kilitler; böylece alt düzeyin yazma anı doğrulaması yürürlükteki üst belgeyi görür. `bindMenu` ayrıca bağlanan menüyü `FOR SHARE` ile tutar. Sipariş hiyerarşiyi kilitlemez: nokta, zincir, işletme yetenekleri ve bütün ayar belgeleri tek sorguda okunur (`loadPoint`); tek sorgu tek anlık görüntü görür, bu yüzden çözülen ayarlar ve sürümü iki durumu karıştıramaz. Arada kaydedilen ayar değişikliği ya o sorgudan önce gelir (sürüm farklı: `POLICY_CHANGED`) ya sonra (tur tutarlı biçimde eski anlık görüntüyle kaydedilir). Siparişin yazdığı tek mevcut satır ziyarettir; bu satır kilidi aynı ziyaretin turlarını sıraya koyar (harcama limiti yarışı).
 - **Servis saatleri** şubenin saat diliminde değerlendirilir; gece yarısını aşan pencere (`22:00–02:00`) ve `24:00` kapanışı desteklenir.
 - **Varsayılan dil zorunluluğu** veritabanında değil, yazma katmanında (`checkTenantDefinition`) denetlenir; veritabanı çok dilli metnin biçimini ve varsayılan dilin şube dilleri arasında olmasını zorlar.
 - **Örnek veri** `@qr/catalog` yerine `@qr/sample-data` paketindedir ve `@qr/database`’in yazıcısını kullanır; `@qr/catalog` kaldırıldı.
+
+## Uygulama notları ve sapmalar (B2)
+
+- **Arşiv alanları.** `brands`, `branches`, `areas`, `service_points`, `products`, `menus`, `menu_sections`, `menu_items` satırları `created_at`, tetikleyiciyle güncellenen `updated_at` ve `archived_at` taşır. Satış görmüş satırlar silinmez, arşivlenir. Misafir sorguları arşivlenmiş satırları görmez; arşivlenmiş noktaya, alana, şubeye veya markaya ait anahtar bilinmeyen anahtar gibi yanıtlanır. `menu_bindings` ve `settings` üzerindeki her yabancı anahtarın dizini vardır.
+- **Saat dilimi** yazarken `Intl` ile gerçekten tanınan bir IANA adı olarak denetlenir; veritabanı yalnız biçimi denetler. Kayıtlı ama çalışma ortamının tanımadığı bölge 500 üretmez: sipariş `TIME_ZONE_INVALID` nedeniyle kapanır ve hata kaydı yazılır.
+- **Hareket zamanı** `clock_timestamp()` ile yazılır: aynı ziyarete eşzamanlı gelen istekler satır kilidinde sıraya girer ve bekleyen istek değeri kilit sonrası yeniden hesaplar.
+- **Tarayıcı depolaması.** Sepet ve bekleyen sipariş anahtarları ham QR anahtarını değil, `SHA-256("qr-storage:" + anahtar)` değerinin ilk 128 bitini içerir. Eski biçimli kayıtlar ilk açılışta silinir. Web Crypto olmayan (güvensiz kökenli) sayfada sepet kalıcı saklanmaz.
+- **İşletme bağlamı denetimi** depo genelindedir: `packages/database/test/unit/tenant-context.test.ts` her `apps/*` ve `packages/*` uygulama dosyasında `set_config` (satırlara bölünmüş dahil), `SET qr.tenant`, `PGOPTIONS`, bağlantı adresinde `options=` ve `pg` `Pool`/`Client` yapılandırmasında `options` alanını arar; ESLint aynı kalıpları düzenleme sırasında işaretler. Bağlamın veritabanında zorlanması personel API’siyle (D) ele alınacak.
+- **Hız sınırı** API sürecinin belleğindedir (`apps/api/src/rate-limit`). Birden çok API sürecine geçildiğinde `RateLimiter` arayüzünün paylaşımlı bir uygulaması gerekir; o zamana kadar sınırlar süreç başınadır.

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   PAYMENT_METHODS,
   SETTINGS_DEFAULTS,
+  SETTINGS_LEVELS,
   checkSettingsWrite,
   orderingState,
   parseSettingsDocument,
@@ -85,23 +86,64 @@ describe('resolveSettings', () => {
     });
   });
 
-  it('lets the most specific level win for scalars, including an explicit null', () => {
+  it('lets the most specific level win for preferences', () => {
     const resolved = resolveSettings(
       [
         layer('TENANT', {
-          ordering: { notes: false, spendLimitMinor: 100000 },
+          ordering: { notes: false, staffApproval: true },
           visit: { mode: 'AUTO', idleMinutes: 60 },
         }),
         layer('BRANCH', { ordering: { notes: true }, service: { callWaiter: true } }),
         layer('AREA', { visit: { mode: 'STAFF' } }),
-        layer('POINT', { ordering: { spendLimitMinor: null } }),
+        layer('POINT', { ordering: { staffApproval: false } }),
       ],
       all,
     );
     expect(resolved.ordering.notes).toBe(true);
-    expect(resolved.ordering.spendLimitMinor).toBe(null);
+    expect(resolved.ordering.staffApproval).toBe(false);
     expect(resolved.visit).toEqual({ mode: 'STAFF', idleMinutes: 60 });
     expect(resolved.service.callWaiter).toBe(true);
+  });
+
+  it('ANDs ordering.enabled: any disabled level closes everything beneath', () => {
+    const enabled = (...documents: SettingsDocument[]) =>
+      resolveSettings(
+        documents.map((document, i) => layer(SETTINGS_LEVELS[i] ?? 'POINT', document)),
+        all,
+      ).ordering.enabled;
+    expect(enabled({}, {}, {}, {})).toBe(true);
+    expect(enabled({ ordering: { enabled: true } }, {}, {}, { ordering: { enabled: true } })).toBe(
+      true,
+    );
+    // A child cannot re-open what a parent closed, at any depth.
+    expect(enabled({}, { ordering: { enabled: false } }, {}, { ordering: { enabled: true } })).toBe(
+      false,
+    );
+    expect(enabled({ ordering: { enabled: false } }, { ordering: { enabled: true } })).toBe(false);
+    expect(enabled({}, {}, {}, { ordering: { enabled: false } })).toBe(false);
+  });
+
+  it('applies the lowest spend limit; null or absent defines none at that level', () => {
+    const limit = (...documents: SettingsDocument[]) =>
+      resolveSettings(
+        documents.map((document, i) => layer(SETTINGS_LEVELS[i] ?? 'POINT', document)),
+        all,
+      ).ordering.spendLimitMinor;
+    expect(limit({}, {})).toBe(null);
+    expect(limit({ ordering: { spendLimitMinor: 100000 } }, {})).toBe(100000);
+    // null below a limit does not remove it.
+    expect(
+      limit({ ordering: { spendLimitMinor: 100000 } }, { ordering: { spendLimitMinor: null } }),
+    ).toBe(100000);
+    // A child may lower the limit but never raise it.
+    expect(
+      limit(
+        { ordering: { spendLimitMinor: 100000 } },
+        { ordering: { spendLimitMinor: 50000 } },
+        { ordering: { spendLimitMinor: 80000 } },
+      ),
+    ).toBe(50000);
+    expect(limit({}, {}, {}, { ordering: { spendLimitMinor: 30000 } })).toBe(30000);
   });
 
   it('only narrows payment methods and keeps the most specific order', () => {
@@ -147,6 +189,26 @@ describe('resolveSettings', () => {
     });
     const empty = resolveSettings([tenant, layer('POINT', { payment: { methods: [] } })], all);
     expect(empty.payment.methods).toEqual([]);
+  });
+
+  it('closes ordering with a reason instead of throwing on an unknown time zone', () => {
+    const resolved = resolveSettings(
+      [
+        tenant,
+        layer('BRANCH', {
+          ordering: { serviceHours: [{ days: [1], open: '08:00', close: '09:00' }] },
+        }),
+      ],
+      all,
+    );
+    expect(orderingState(resolved, noon, 'Mars/Olympus')).toEqual({
+      open: false,
+      reason: 'TIME_ZONE_INVALID',
+    });
+    expect(orderingState(resolveSettings([tenant], all), noon, 'Mars/Olympus')).toEqual({
+      open: false,
+      reason: 'TIME_ZONE_INVALID',
+    });
   });
 
   it('reports a disabled point before anything else', () => {
@@ -241,6 +303,54 @@ describe('checkSettingsWrite', () => {
         capabilities,
       }),
     ).toEqual([{ code: 'LEVEL_ORDER' }]);
+  });
+
+  it('rejects re-opening ordering beneath a level that disabled it', () => {
+    const closedBranch = layer('BRANCH', { ordering: { enabled: false } });
+    expect(
+      checkSettingsWrite({
+        level: 'POINT',
+        document: { ordering: { enabled: true } },
+        ancestors: [tenant, closedBranch],
+        capabilities,
+      }),
+    ).toEqual([{ code: 'REOPENS_PARENT' }]);
+    // Disabling again, or saying nothing, is fine.
+    for (const document of [{ ordering: { enabled: false } }, { ordering: { notes: true } }])
+      expect(
+        checkSettingsWrite({
+          level: 'POINT',
+          document,
+          ancestors: [tenant, closedBranch],
+          capabilities,
+        }),
+      ).toEqual([]);
+  });
+
+  it('rejects a spend limit above the lowest inherited one, accepts lower or none', () => {
+    const ancestors = [
+      layer('TENANT', { ordering: { spendLimitMinor: 90000 } }),
+      layer('BRANCH', { ordering: { spendLimitMinor: 60000 } }),
+    ];
+    const write = (spendLimitMinor: number | null) =>
+      checkSettingsWrite({
+        level: 'AREA',
+        document: { ordering: { spendLimitMinor } },
+        ancestors,
+        capabilities,
+      });
+    expect(write(70000)).toEqual([{ code: 'RAISES_PARENT_LIMIT', parentLimitMinor: 60000 }]);
+    expect(write(60000)).toEqual([]);
+    expect(write(10000)).toEqual([]);
+    expect(write(null)).toEqual([]);
+    expect(
+      checkSettingsWrite({
+        level: 'AREA',
+        document: { ordering: { spendLimitMinor: 999999 } },
+        ancestors: [tenant],
+        capabilities,
+      }),
+    ).toEqual([]);
   });
 
   it('accepts documents without payment methods anywhere in the chain', () => {

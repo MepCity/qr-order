@@ -1,5 +1,6 @@
 import { Pool, type PoolClient } from 'pg';
 import { hashQrToken, isQrToken } from '@qr/database';
+import { isTimeZone } from '@qr/domain';
 import type { DatabaseConfig } from './config.js';
 import { notFound } from './errors.js';
 import { describeError, type LogSink } from './logging.js';
@@ -23,7 +24,10 @@ async function scopeToTenantOf(db: PoolClient, token: string): Promise<string> {
 
 export class Database {
   private readonly pool: Pool;
-  constructor(config: DatabaseConfig, log: LogSink) {
+  constructor(
+    config: DatabaseConfig,
+    private readonly log: LogSink,
+  ) {
     this.pool = new Pool({
       connectionString: config.url,
       max: config.poolMax,
@@ -59,6 +63,9 @@ export class Database {
     try {
       await db.query('BEGIN');
       const point = await loadPoint(db, await scopeToTenantOf(db, token));
+      // Ordering closes with TIME_ZONE_INVALID (orderingState); this makes the cause visible.
+      if (!isTimeZone(point.branch.timeZone))
+        this.log({ level: 'error', event: 'invalid_time_zone', branchId: point.branchId });
       const result = await fn(db, point);
       await db.query('COMMIT');
       return result;

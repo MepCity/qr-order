@@ -11,16 +11,21 @@ import {
   isTaxRateBp,
   isTimeZone,
   missingLocales,
+  resolveSettings,
   type Currency,
   type LocalizedText,
   type PaymentMethod,
   type ServicePointKind,
   type SettingsDocument,
+  type SettingsLayer,
+  type VisitMode,
 } from '@qr/domain';
 import type { ClientBase } from 'pg';
+import { lockNode } from './node-lock.js';
 import { createQrLink } from './qr-links.js';
 import { putSettings } from './settings-writer.js';
 import { withTenant } from './tenant-context.js';
+import { openVisit } from './visit-writer.js';
 
 /**
  * A declarative description of one tenant: the sample data and the test fixtures are both written
@@ -95,7 +100,10 @@ export interface PointDefinition {
   readonly kind: ServicePointKind;
   readonly menu?: string;
   readonly settings?: SettingsDocument;
-  /** Pre-opened visit, as before the visit lifecycle (stage B2) exists. Defaults to true. */
+  /**
+   * Whether a STAFF or STAY point starts with an open visit (as if staff had seated a guest).
+   * Defaults to true. AUTO points are never pre-opened: their first scan opens the visit.
+   */
   readonly openVisit?: boolean;
 }
 
@@ -107,6 +115,8 @@ export interface WrittenPoint {
   readonly label: string;
   readonly linkId: string;
   readonly token: string;
+  /** The visit mode the point's settings resolve to. */
+  readonly visitMode: VisitMode;
 }
 
 export interface WrittenTenant {
@@ -218,18 +228,42 @@ export class TenantDefinitionError extends Error {
   }
 }
 
-async function bindMenu(
+/**
+ * Binds a menu to a node, replacing its previous binding. Follows the writer locking protocol of
+ * lockNode (the node FOR NO KEY UPDATE, its ancestors FOR SHARE) and holds the menu FOR SHARE, so
+ * a concurrent archive of that menu waits for the binding or the binding sees it archived. Must
+ * run inside the tenant's context (withTenant). Does nothing without a menu.
+ */
+export async function bindMenu(
   client: ClientBase,
   tenantId: string,
   scope: 'BRANCH' | 'AREA' | 'POINT',
   scopeId: string,
   menuId: string | undefined,
-) {
+): Promise<void> {
   if (!menuId) return;
+  await lockNode(client, scope, scopeId, tenantId);
+  const menu = await client.query(
+    'SELECT 1 FROM menus WHERE id = $1 AND archived_at IS NULL FOR SHARE',
+    [menuId],
+  );
+  if (menu.rowCount !== 1) throw new Error(`menu ${menuId} not found or archived`);
   await client.query(
-    'INSERT INTO menu_bindings (tenant_id, scope_type, scope_id, menu_id) VALUES ($1, $2, $3, $4)',
+    `INSERT INTO menu_bindings (tenant_id, scope_type, scope_id, menu_id) VALUES ($1, $2, $3, $4)
+     ON CONFLICT (tenant_id, scope_type, scope_id) DO UPDATE SET menu_id = EXCLUDED.menu_id`,
     [tenantId, scope, scopeId, menuId],
   );
+}
+
+/** The visit mode the settings of the definition resolve to at one point. */
+function visitModeOf(documents: readonly (SettingsDocument | undefined)[]): VisitMode {
+  const levels = ['TENANT', 'BRANCH', 'AREA', 'POINT'] as const;
+  const layers: SettingsLayer[] = [];
+  documents.forEach((document, i) => {
+    const level = levels[i];
+    if (document && level) layers.push({ level, scopeId: level, document });
+  });
+  return resolveSettings(layers, []).visit.mode;
 }
 
 /**
@@ -367,12 +401,14 @@ export async function writeTenant(
               { tenantId, level: 'POINT', scopeId: pointId },
               point.settings,
             );
-          if (point.openVisit ?? true)
-            await client.query('INSERT INTO visits (tenant_id, id, point_id) VALUES ($1, $2, $3)', [
-              tenantId,
-              randomUUID(),
-              pointId,
-            ]);
+          const mode = visitModeOf([
+            definition.settings,
+            branch.settings,
+            area?.settings,
+            point.settings,
+          ]);
+          if (mode !== 'AUTO' && (point.openVisit ?? true))
+            await openVisit(client, tenantId, pointId, mode);
           const link = await createQrLink(client, tenantId, pointId);
           points[point.alias] = {
             id: pointId,
@@ -382,6 +418,7 @@ export async function writeTenant(
             label: point.label,
             linkId: link.id,
             token: link.token,
+            visitMode: mode,
           };
         }
       }

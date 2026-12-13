@@ -13,13 +13,21 @@ export const stdoutLog: LogSink = (entry) => {
   process.stdout.write(JSON.stringify({ time: new Date().toISOString(), ...entry }) + '\n');
 };
 
+/**
+ * Safety net for logged error text: a library error that quotes the request path (a framework's
+ * "Cannot GET /v1/q/…") must not carry a QR token into the logs, whatever its spelling.
+ */
+export function redactPaths(text: string): string {
+  return text.replace(/\/+v1\/+q\/+[^/\s?#'"]+/gi, '/v1/q/:token');
+}
+
 export function describeError(error: unknown): Record<string, unknown> {
-  if (!(error instanceof Error)) return { value: String(error) };
+  if (!(error instanceof Error)) return { value: redactPaths(String(error)) };
   const code = (error as { code?: unknown }).code;
   return {
     name: error.name,
-    message: error.message,
+    message: redactPaths(error.message),
     ...(typeof code === 'string' ? { code } : {}),
-    stack: error.stack,
+    ...(error.stack === undefined ? {} : { stack: redactPaths(error.stack) }),
   };
 }

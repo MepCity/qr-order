@@ -67,7 +67,8 @@ for (const [code, payment, state, price] of cases) {
       state,
       totalMinor: price,
       note: orderNote,
-      policy: { method: payment },
+      method: payment,
+      currency: 'TRY',
       items: [{ productId: 'iced-latte', unitMinor: price, quantity: 1, note: itemNote }],
     });
     const receipt = page.getByTestId('receipt');

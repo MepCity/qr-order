@@ -14,7 +14,7 @@ const area = {
 const facts = {
   timeZone: 'Europe/Istanbul',
   hasMenu: true,
-  hasOpenVisit: true,
+  visitAvailable: true,
   at: new Date('2026-12-13T12:00:00Z'),
 };
 
@@ -60,13 +60,20 @@ describe('orderingStatus', () => {
       reason: 'ORDERING_DISABLED',
     });
     expect(
-      orderingStatus({ ...facts, settings: open, hasMenu: false, hasOpenVisit: false }),
+      orderingStatus({ ...facts, settings: open, hasMenu: false, visitAvailable: false }),
     ).toEqual({ open: false, reason: 'NO_MENU' });
-    expect(orderingStatus({ ...facts, settings: open, hasOpenVisit: false })).toEqual({
+    expect(orderingStatus({ ...facts, settings: open, visitAvailable: false })).toEqual({
       open: false,
       reason: 'POINT_CLOSED',
     });
     expect(orderingStatus({ ...facts, settings: open })).toEqual({ open: true });
     expect(publicSettings(open, { open: true }).payment.methods).toEqual(['ONLINE', 'PAY_LATER']);
+  });
+
+  it('closes ordering with a reason when the stored time zone is unknown', () => {
+    expect(orderingStatus({ ...facts, settings: open, timeZone: 'Mars/Olympus' })).toEqual({
+      open: false,
+      reason: 'TIME_ZONE_INVALID',
+    });
   });
 });

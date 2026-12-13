@@ -17,9 +17,11 @@ export type Basket = {
 export interface Receipt {
   id: string;
   state: 'AWAITING_STAFF' | 'AWAITING_PAYMENT' | 'AWAITING_ROOM_APPROVAL';
+  method: Method;
+  currency: string;
   totalMinor: number;
-  policy: { method: Method };
   note: string;
+  createdAt: string;
   items: (Pick<CartItem, 'productId' | 'note' | 'quantity'> & {
     name: string;
     unitMinor: number;
@@ -165,20 +167,23 @@ export function validAttempt(value: unknown): value is Attempt {
   );
 }
 
-const slot = (code: string) => 'qr:cart:v2:' + code;
+/** `point` is the storage slot of the point (storageSlot.ts); null means no usable storage. */
+const slot = (point: string) => 'qr:cart:v3:' + point;
 
-export function saveCart(code: string, cart: Cart): boolean {
+export function saveCart(point: string | null, cart: Cart): boolean {
+  if (point === null) return false;
   try {
-    sessionStorage.setItem(slot(code), JSON.stringify(cart));
+    sessionStorage.setItem(slot(point), JSON.stringify(cart));
     return true;
   } catch {
     return false;
   }
 }
 
-export function readCart(code: string): Cart {
+export function readCart(point: string | null): Cart {
+  if (point === null) return emptyCart();
   try {
-    const raw = sessionStorage.getItem(slot(code));
+    const raw = sessionStorage.getItem(slot(point));
     if (!raw) return emptyCart();
     // Untrusted storage content: every field is validated below before it is used.
     const c = JSON.parse(raw) as Cart;
@@ -189,7 +194,9 @@ export function readCart(code: string): Cart {
       (c.tokenExpiresAt !== undefined && !Number.isSafeInteger(c.tokenExpiresAt)) ||
       (c.pending && (!c.token || !validAttempt(c.pending))) ||
       (c.receipt &&
-        (!Array.isArray(c.receipt.items) || typeof c.receipt.id !== 'string' || !c.receipt.policy))
+        (!Array.isArray(c.receipt.items) ||
+          typeof c.receipt.id !== 'string' ||
+          !METHODS.includes(c.receipt.method)))
     )
       return emptyCart();
     return c;
@@ -276,12 +283,11 @@ export async function sendOrder(
       await pause(delay);
     }
   }
-  const policy = result.policy as { method?: unknown } | undefined;
   if (
     !result.id ||
     typeof result.id !== 'string' ||
     !Array.isArray(result.items) ||
-    !policy?.method ||
+    !METHODS.includes(result.method as Method) ||
     !Number.isSafeInteger(result.totalMinor)
   )
     throw new Error('NO_RECEIPT');

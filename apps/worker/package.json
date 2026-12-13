@@ -1,0 +1,23 @@
+{
+  "name": "@qr/worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.test.json",
+    "test": "vitest run test/unit",
+    "integration": "vitest run test/integration",
+    "cleanup": "node dist/cli/cleanup.js"
+  },
+  "dependencies": {
+    "pg": "catalog:"
+  },
+  "devDependencies": {
+    "@qr/database": "workspace:*",
+    "@qr/domain": "workspace:*",
+    "@types/node": "catalog:",
+    "@types/pg": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

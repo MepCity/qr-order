@@ -55,6 +55,8 @@ import s from '@qr/guest-theme/Shopping.module.css';
 interface Props {
   data: MenuData;
   code: string;
+  /** Storage key of the point (storageSlot.ts); null when the browser offers no Web Crypto. */
+  slot: string | null;
   lang: Lang;
   children: (props: {
     onSelect: (p: Product) => void;
@@ -79,7 +81,7 @@ export default function Shopping(props: Props) {
   return <ShoppingAtPoint key={props.code} {...props} />;
 }
 
-function ShoppingAtPoint({ data, code, lang, children }: Props) {
+function ShoppingAtPoint({ data, code, slot, lang, children }: Props) {
   const t = (tr: string, en: string) => (lang === 'tr' ? tr : en);
   const price = (minor: number) => formatPrice(minor, lang);
   const name = (product: Product) => localName(product, lang);
@@ -154,6 +156,10 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
       'Yanıt alınamadı. Aynı siparişi güvenle tekrar deneyin.',
       'No response yet. Retry the same order safely.',
     ),
+    busy: t(
+      'Şu anda çok yoğunuz. Birkaç saniye sonra tekrar deneyin.',
+      'We are very busy right now. Try again in a few seconds.',
+    ),
     session: t(
       'Oturum sona erdi. Yeni oturum için tekrar deneyin.',
       'Session expired. Try again to start a new session.',
@@ -178,16 +184,16 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
   };
 
   useEffect(() => {
-    const own = readCart(code);
-    const restored = adoptPending(own, readPending(code));
+    const own = readCart(slot);
+    const restored = adoptPending(own, readPending(slot));
     latest.current = restored;
     setCart(restored);
-    if (restored !== own) saveCart(code, restored);
+    if (restored !== own) saveCart(slot, restored);
     if (restored.pending) {
       setPanel('cart');
       setProblem(restored === own ? 'retry' : 'shared');
     }
-  }, [code]);
+  }, [slot]);
   const open = panel !== null;
   useEffect(() => {
     const modal = dialog.current;
@@ -221,7 +227,7 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
   function persist(next: Cart) {
     latest.current = next;
     setCart(next);
-    return saveCart(code, next);
+    return saveCart(slot, next);
   }
   function close() {
     if (!lock.current) setPanel(null);
@@ -302,7 +308,7 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
     if (!current.pending) {
       // Another tab may have sent an order from this point without an answer yet. Retry that
       // one instead of creating a second order.
-      const adopted = adoptPending(current, readPending(code));
+      const adopted = adoptPending(current, readPending(slot));
       if (adopted !== current) {
         persist(adopted);
         setFlags(new Map());
@@ -330,9 +336,9 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
         token,
         expiresAt: pendingExpiry(Date.now(), current.tokenExpiresAt),
       };
-      if (!persist({ ...current, pending: attempt }) || !savePending(code, stored)) {
+      if (!persist({ ...current, pending: attempt }) || !savePending(slot, stored)) {
         if (!retrying) {
-          clearPending(code, attempt.key);
+          clearPending(slot, attempt.key);
           persist(current);
         }
         setProblem('storage');
@@ -340,7 +346,7 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
       }
       sent = true;
       const confirmed = await sendOrder(code, token, attempt);
-      clearPending(code, attempt.key);
+      clearPending(slot, attempt.key);
       const done: Cart = { ...emptyCart(), token, receipt: confirmed };
       if (current.tokenExpiresAt) done.tokenExpiresAt = current.tokenExpiresAt;
       persist(done);
@@ -350,7 +356,7 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
       const failure = classifyFailure(error, { retrying, sent });
       let next = latest.current;
       if (failure.dropPending) {
-        clearPending(code, next.pending?.key);
+        clearPending(slot, next.pending?.key);
         next = withoutPending(next);
       }
       if (failure.dropToken) next = withoutToken(next);
@@ -365,7 +371,7 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
   function keepAsDraft() {
     if (lock.current) return;
     const current = latest.current;
-    clearPending(code, current.pending?.key);
+    clearPending(slot, current.pending?.key);
     persist(releasePending(current, problem === 'lost'));
     setFlags(new Map());
     setProblem('released');
@@ -667,7 +673,7 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
                 <section data-testid="receipt" className={s.receipt}>
                   <div className={s.meta}>
                     <span>#{receipt.id.slice(0, 8).toUpperCase()}</span>{' '}
-                    {methods[receipt.policy.method]?.[lang]}
+                    {methods[receipt.method]?.[lang]}
                   </div>
                   <p className={s.state}>
                     {receipt.state === 'AWAITING_PAYMENT'

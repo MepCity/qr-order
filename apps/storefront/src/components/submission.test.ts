@@ -6,6 +6,7 @@ import {
   lineKey,
   makeItem,
   readCart,
+  saveCart,
   sameLine,
   sendOrder,
   type Cart,
@@ -18,6 +19,8 @@ import {
   readPending,
   savePending,
 } from './pending';
+import { MAX_RETRY_WAIT_MS, MENU_RETRIES, menuRetryDelay } from './menuRetry';
+import { forgetLegacyKeys, storageSlot } from './storageSlot';
 import { classifyFailure, lineIssues, releasePending, withoutPending } from './submission';
 
 const latte = {
@@ -158,7 +161,16 @@ describe('IN_PROGRESS replays', () => {
   it('retries the same key with bounded backoff, then gives up', async () => {
     const attempt = attemptFor(draft, 'PAY_LATER', '1'.repeat(32));
     const busy = () => Response.json({ statusCode: 409, message: 'IN_PROGRESS' }, { status: 409 });
-    const receipt = { id: 'r1', items: [], policy: { method: 'PAY_LATER' }, totalMinor: 36000 };
+    const receipt = {
+      id: 'r1',
+      state: 'AWAITING_STAFF',
+      method: 'PAY_LATER',
+      currency: 'TRY',
+      items: [],
+      note: '',
+      totalMinor: 36000,
+      createdAt: '2026-12-13T12:00:00.000Z',
+    };
     const pauses: number[] = [];
     const pause = (ms: number) => {
       pauses.push(ms);
@@ -265,7 +277,7 @@ describe('pending attempt across tabs', () => {
       JSON.stringify({ ...valid, body: { ...valid.body, policyVersion: 1 } }),
     ];
     for (const text of broken) {
-      memory.set('qr:pending:v2:salon-12', text);
+      memory.set('qr:pending:v3:salon-12', text);
       expect(readPending('salon-12', now)).toBeUndefined();
       expect(memory.size).toBe(0);
     }
@@ -277,10 +289,75 @@ describe('pending attempt across tabs', () => {
   it('rejects a tab cart whose pending attempt is malformed', () => {
     const memory = installStorage('sessionStorage');
     memory.set(
-      'qr:cart:v2:salon-12',
+      'qr:cart:v3:salon-12',
       JSON.stringify({ ...draft, pending: { key: 'x', body: { items: [] } } }),
     );
     expect(readCart('salon-12')).toEqual({ items: [], note: '' });
+  });
+
+  it('stores nothing without a storage slot (no Web Crypto)', () => {
+    const local = installStorage('localStorage');
+    const session = installStorage('sessionStorage');
+    const attempt = attemptFor(draft, 'PAY_LATER', '1'.repeat(32));
+    expect(savePending(null, { ...attempt, token, expiresAt: now + 1000 })).toBe(false);
+    expect(saveCart(null, draft)).toBe(false);
+    expect(readCart(null)).toEqual({ items: [], note: '' });
+    expect(readPending(null, now)).toBeUndefined();
+    expect(local.size + session.size).toBe(0);
+  });
+});
+
+describe('storage slot', () => {
+  const qr = 'AbCdEfGhIjKlMnOpQrStUv';
+  it('is a stable SHA-256 prefix that does not contain the QR token', async () => {
+    const slot = await storageSlot(qr);
+    expect(slot).toMatch(/^[a-f0-9]{32}$/);
+    expect(await storageSlot(qr)).toBe(slot);
+    expect(await storageSlot(qr.replace('A', 'B'))).not.toBe(slot);
+    expect(slot).not.toContain(qr.toLowerCase());
+  });
+
+  it('removes entries under the old token-bearing keys and keeps everything else', () => {
+    const local = installStorage('localStorage');
+    const session = installStorage('sessionStorage');
+    const asStorage = (memory: Map<string, string>) => () =>
+      ({
+        get length() {
+          return memory.size;
+        },
+        key: (i: number) => [...memory.keys()][i] ?? null,
+        removeItem: (key: string) => memory.delete(key),
+      }) as unknown as Storage;
+    local.set('qr:pending:v2:' + qr, '{}');
+    local.set('qr:pending:v3:abc', '{}');
+    session.set('qr:cart:v2:' + qr, '{}');
+    session.set('menu-language', 'en');
+    forgetLegacyKeys([asStorage(local), asStorage(session)]);
+    expect([...local.keys(), ...session.keys()]).toEqual(['qr:pending:v3:abc', 'menu-language']);
+  });
+});
+
+describe('rate limiting', () => {
+  it('keeps the attempt and asks the guest to retry later on 429', () => {
+    const limited = new ApiError(429, 'RATE_LIMITED');
+    expect(classifyFailure(limited, { retrying: false, sent: true })).toEqual({
+      problem: 'busy',
+      dropPending: false,
+      dropToken: false,
+    });
+    expect(classifyFailure(limited, { retrying: true, sent: true }).problem).toBe('busy');
+  });
+
+  it('retries the menu a bounded number of times, honouring Retry-After with a cap', () => {
+    const none = () => 0;
+    expect(menuRetryDelay('2', 0, none)).toBe(2000);
+    expect(menuRetryDelay('600', 1, none)).toBe(MAX_RETRY_WAIT_MS);
+    expect(menuRetryDelay(null, 0, none)).toBe(1000);
+    expect(menuRetryDelay('soon', 1, none)).toBe(2000);
+    expect(menuRetryDelay('1', MENU_RETRIES, none)).toBeUndefined();
+    const jittered = menuRetryDelay('1', 0, () => 0.99) ?? 0;
+    expect(jittered).toBeGreaterThan(1000);
+    expect(jittered).toBeLessThan(1600);
   });
 });
 

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { loggedPath, resolveRequestId } from '../../src/http.js';
+import { createHash } from 'node:crypto';
+import { UNMATCHED_ROUTE, loggedRoute, resolveRequestId } from '../../src/http.js';
+import { describeError, redactPaths } from '../../src/logging.js';
+
+const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -26,18 +30,61 @@ describe('resolveRequestId', () => {
   });
 });
 
-describe('loggedPath', () => {
-  it('replaces the QR token with a short stable hash and drops the query', () => {
-    const token = 'AbCdEfGhIjKlMnOpQrStUv';
-    const menu = loggedPath('/v1/q/' + token + '/menu?locale=en');
-    expect(menu).toMatch(/^\/v1\/q\/~[a-f0-9]{12}\/menu$/);
-    expect(menu).not.toContain(token);
-    expect(loggedPath('/v1/q/' + token + '/orders')).toBe(menu.replace('/menu', '/orders'));
-    expect(loggedPath('/v1/q/' + token.toLowerCase() + '/menu')).not.toBe(menu);
+describe('loggedRoute', () => {
+  const token = 'AbCdEfGhIjKlMnOpQrStUv';
+
+  it('logs the route template and a short stable point reference, never the token', () => {
+    const menu = loggedRoute('GET', '/v1/q/' + token + '/menu?locale=en');
+    expect(menu).toEqual({ route: '/v1/q/:token/menu', point: sha(token).slice(0, 12) });
+    expect(loggedRoute('POST', '/v1/q/' + token + '/orders')).toEqual({
+      route: '/v1/q/:token/orders',
+      point: menu.point,
+    });
+    expect(loggedRoute('POST', '/v1/q/' + token + '/sessions').route).toBe('/v1/q/:token/sessions');
+    expect(loggedRoute('GET', '/v1/q/' + token + '/orders/abc').route).toBe(
+      '/v1/q/:token/orders/:id',
+    );
+    expect(loggedRoute('GET', '/readyz')).toEqual({ route: '/readyz' });
+    expect(loggedRoute('GET', '/healthz')).toEqual({ route: '/healthz' });
+    expect(loggedRoute('HEAD', '/healthz')).toEqual({ route: '/healthz' });
   });
 
-  it('leaves other paths alone', () => {
-    expect(loggedPath('/readyz')).toBe('/readyz');
-    expect(loggedPath(undefined)).toBe('');
+  it('logs no point for a malformed token on a known route', () => {
+    expect(loggedRoute('GET', '/v1/q/short/menu')).toEqual({ route: '/v1/q/:token/menu' });
+  });
+
+  it.each([
+    ['GET', '/V1/Q/' + token + '/menu'],
+    ['GET', '//v1/q/' + token + '/menu'],
+    ['GET', '/v1//q/' + token + '/menu'],
+    ['GET', '/v1/q/' + token + '/menu/'],
+    ['GET', '/v1/q/' + token + '%2Fmenu'],
+    ['GET', '/v1/q/' + token + '/MENU'],
+    ['GET', '/v1/q/' + token],
+    ['GET', '/v1/q/' + token + '/orders'],
+    ['DELETE', '/v1/q/' + token + '/menu'],
+    ['GET', '/anything/' + token],
+    [undefined, undefined],
+  ])('logs %s %s as UNMATCHED without any of its text', (method, url) => {
+    const logged = loggedRoute(method, url);
+    expect(logged).toEqual({ route: UNMATCHED_ROUTE });
+    expect(JSON.stringify(logged)).not.toContain(token);
+  });
+});
+
+describe('redactPaths', () => {
+  it('removes QR tokens from error text whatever the spelling', () => {
+    const token = 'AbCdEfGhIjKlMnOpQrStUv';
+    for (const text of [
+      'Cannot GET /v1/q/' + token + '/menu',
+      'Cannot GET //V1/Q/' + token + '/menu',
+      'at /v1//q/' + token,
+    ]) {
+      const redacted = redactPaths(text);
+      expect(redacted).not.toContain(token);
+      expect(redacted).toContain('/v1/q/:token');
+    }
+    const error = new Error('Cannot GET /V1/Q/' + token + '/menu');
+    expect(JSON.stringify(describeError(error))).not.toContain(token);
   });
 });

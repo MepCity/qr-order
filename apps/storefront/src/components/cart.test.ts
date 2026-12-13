@@ -85,7 +85,9 @@ describe('shopping bag', () => {
     const response = {
       id: 'demo-order',
       totalMinor: 54000,
-      policy: { method: 'PAY_LATER' },
+      method: 'PAY_LATER',
+      currency: 'TRY',
+      createdAt: '2026-12-13T12:00:00.000Z',
       items: cart.items,
     };
     const mock = vi
@@ -158,10 +160,12 @@ describe('quick add and undo', () => {
       receipt: {
         id: 'ref',
         state: 'AWAITING_STAFF',
+        method: 'PAY_LATER',
+        currency: 'TRY',
         note: 'old order',
         items: [],
         totalMinor: 18000,
-        policy: { method: 'PAY_LATER' },
+        createdAt: '2026-12-13T12:00:00.000Z',
       },
     };
     const draft = addProduct(previous, latte);

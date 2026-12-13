@@ -1,6 +1,11 @@
 import { MIN_UNIT_PRICE_MINOR } from './limits.js';
 import { isPaymentMethod, type PaymentMethod } from './payment.js';
-import { isWithinServiceHours, serviceHoursIssues, type ServiceWindow } from './service-hours.js';
+import {
+  isTimeZone,
+  isWithinServiceHours,
+  serviceHoursIssues,
+  type ServiceWindow,
+} from './service-hours.js';
 
 /** Settings levels from the root to the leaf. Each node has at most one document. */
 export const SETTINGS_LEVELS = Object.freeze(['TENANT', 'BRANCH', 'AREA', 'POINT'] as const);
@@ -15,25 +20,35 @@ const MAX_SPEND_LIMIT_MINOR = 2_147_483_647;
 
 /**
  * One settings document as stored for a tenant, branch, area or service point. Every key is
- * optional: an omitted key inherits from the level above. `null` explicitly clears an inherited
- * value (no spend limit, no service hours = always open).
+ * optional: an omitted key inherits from the level above. How levels combine depends on the key
+ * (see resolveSettings): restrictions (`enabled`, `spendLimitMinor`, payment methods) can only be
+ * tightened below, preferences are overridden by the most specific level.
  */
 export interface SettingsDocument {
   readonly ordering?: {
+    /** AND across levels: `false` anywhere closes everything beneath; a child cannot re-open. */
     readonly enabled?: boolean;
     /** Stored and snapshotted; staff approval flow arrives with stage E. */
     readonly staffApproval?: boolean;
     /** Whether guests may add line and round notes. */
     readonly notes?: boolean;
-    /** Upper bound for the sum of all rounds in one visit, in minor units. */
+    /**
+     * Upper bound for the sum of all rounds in one visit, in minor units. The lowest limit of all
+     * levels applies. `null` (like omitting it) means this level defines no limit; it never
+     * removes a limit set above.
+     */
     readonly spendLimitMinor?: number | null;
+    /**
+     * Most specific wins, on purpose: an area may keep longer hours than its branch (a hotel
+     * lobby in a café). `null` clears inherited hours (always open).
+     */
     readonly serviceHours?: readonly ServiceWindow[] | null;
   };
   readonly payment?: {
     /** Allow-list. A lower level may only narrow what the levels above allow. */
     readonly methods?: readonly PaymentMethod[];
   };
-  /** Stored and validated; the visit lifecycle that uses it arrives with stage B2. */
+  /** How visits open and end at a point (see visits in 0004_ordering.sql). Most specific wins. */
   readonly visit?: {
     readonly mode?: VisitMode;
     readonly idleMinutes?: number;
@@ -210,10 +225,28 @@ function lastDefined<T>(
   return value;
 }
 
+/** False as soon as any level disables ordering. */
+function enabledEverywhere(layers: readonly SettingsLayer[]): boolean {
+  return layers.every((layer) => layer.document.ordering?.enabled !== false);
+}
+
+/** The lowest spend limit any level defines, or null when none does. */
+function lowestLimit(layers: readonly SettingsLayer[]): number | null {
+  const limits = layers
+    .map((layer) => layer.document.ordering?.spendLimitMinor)
+    .filter((limit): limit is number => typeof limit === 'number');
+  return limits.length ? Math.min(...limits) : null;
+}
+
 /**
- * Merges validated documents root → leaf. Scalars: the most specific definition wins. Payment
- * methods: every level may only narrow, and what the tenant can actually process (`capabilities`)
- * is intersected last, so no document can enable a method without a backing capability.
+ * Merges validated documents root → leaf.
+ *
+ * - Restrictions only tighten downwards: `ordering.enabled` is ANDed, `spendLimitMinor` is the
+ *   minimum of the levels that define one, payment methods are intersected and what the tenant
+ *   can actually process (`capabilities`) is intersected last, so no document can enable a method
+ *   without a backing capability.
+ * - Preferences (notes, staff approval, service hours, visit mode and idle time, waiter call):
+ *   the most specific definition wins.
  */
 export function resolveSettings(
   layers: readonly SettingsLayer[],
@@ -225,18 +258,14 @@ export function resolveSettings(
   const methods = (allowedMethods(layers) ?? []).filter((method) => supported.has(method));
   return Object.freeze({
     ordering: Object.freeze({
-      enabled: lastDefined(layers, (doc) => doc.ordering?.enabled, d.ordering.enabled),
+      enabled: d.ordering.enabled && enabledEverywhere(layers),
       staffApproval: lastDefined(
         layers,
         (doc) => doc.ordering?.staffApproval,
         d.ordering.staffApproval,
       ),
       notes: lastDefined(layers, (doc) => doc.ordering?.notes, d.ordering.notes),
-      spendLimitMinor: lastDefined(
-        layers,
-        (doc) => doc.ordering?.spendLimitMinor,
-        d.ordering.spendLimitMinor,
-      ),
+      spendLimitMinor: lowestLimit(layers) ?? d.ordering.spendLimitMinor,
       serviceHours: lastDefined(
         layers,
         (doc) => doc.ordering?.serviceHours,
@@ -255,12 +284,16 @@ export function resolveSettings(
 }
 
 export type OrderingClosedReason =
-  'ORDERING_DISABLED' | 'NO_PAYMENT_METHOD' | 'OUTSIDE_SERVICE_HOURS';
+  'ORDERING_DISABLED' | 'NO_PAYMENT_METHOD' | 'TIME_ZONE_INVALID' | 'OUTSIDE_SERVICE_HOURS';
 
 export type OrderingState =
   { readonly open: true } | { readonly open: false; readonly reason: OrderingClosedReason };
 
-/** Whether resolved settings let a guest order at `at`, with the first reason if not. */
+/**
+ * Whether resolved settings let a guest order at `at`, with the first reason if not. A time zone
+ * this runtime does not know (a stored value that bypassed the writer, or an older ICU) closes
+ * ordering instead of throwing: service hours cannot be evaluated without it.
+ */
 export function orderingState(
   settings: ResolvedSettings,
   at: Date,
@@ -268,6 +301,7 @@ export function orderingState(
 ): OrderingState {
   if (!settings.ordering.enabled) return { open: false, reason: 'ORDERING_DISABLED' };
   if (!settings.payment.methods.length) return { open: false, reason: 'NO_PAYMENT_METHOD' };
+  if (!isTimeZone(timeZone)) return { open: false, reason: 'TIME_ZONE_INVALID' };
   const hours = settings.ordering.serviceHours;
   if (hours && !isWithinServiceHours(hours, at, timeZone))
     return { open: false, reason: 'OUTSIDE_SERVICE_HOURS' };
@@ -278,6 +312,8 @@ export type SettingsWriteIssue =
   | { readonly code: 'INVALID_DOCUMENT'; readonly issues: readonly string[] }
   | { readonly code: 'LEVEL_ORDER' }
   | { readonly code: 'WIDENS_PARENT'; readonly methods: readonly PaymentMethod[] }
+  | { readonly code: 'REOPENS_PARENT' }
+  | { readonly code: 'RAISES_PARENT_LIMIT'; readonly parentLimitMinor: number }
   | { readonly code: 'UNSUPPORTED_METHOD'; readonly methods: readonly PaymentMethod[] };
 
 export interface SettingsWrite {
@@ -289,11 +325,12 @@ export interface SettingsWrite {
 }
 
 /**
- * Write-time validation. Rejects an invalid document, an allow-list that names a method a level
- * above does not allow (widening), and any method the tenant cannot process (a setting without a
- * backing capability). Resolution would ignore such methods anyway; rejecting them keeps stored
- * documents honest. A later narrowing of a parent is not blocked by wider children: resolution
- * intersects, so children can never re-enable what a parent removed.
+ * Write-time validation. Rejects an invalid document and any attempt to widen what the levels
+ * above allow: a payment method they do not list, `ordering.enabled: true` beneath a level that
+ * disabled ordering, or a spend limit above the lowest inherited one. Also rejects methods the
+ * tenant cannot process (a setting without a backing capability). Resolution would ignore all of
+ * these anyway; rejecting them keeps stored documents honest. A later tightening of a parent is
+ * not blocked by looser children: resolution still applies the parent's restriction to them.
  */
 export function checkSettingsWrite(write: SettingsWrite): SettingsWriteIssue[] {
   const parsed = parseSettingsDocument(write.document);
@@ -306,9 +343,16 @@ export function checkSettingsWrite(write: SettingsWrite): SettingsWriteIssue[] {
   } catch {
     return [{ code: 'LEVEL_ORDER' }];
   }
-  const methods = parsed.document.payment?.methods;
-  if (!methods) return [];
   const issues: SettingsWriteIssue[] = [];
+  const { ordering, payment } = parsed.document;
+  if (ordering?.enabled === true && !enabledEverywhere(write.ancestors))
+    issues.push({ code: 'REOPENS_PARENT' });
+  const parentLimit = lowestLimit(write.ancestors);
+  const limit = ordering?.spendLimitMinor;
+  if (typeof limit === 'number' && parentLimit !== null && limit > parentLimit)
+    issues.push({ code: 'RAISES_PARENT_LIMIT', parentLimitMinor: parentLimit });
+  const methods = payment?.methods;
+  if (!methods) return issues;
   const inherited = allowedMethods(write.ancestors);
   const widening = inherited ? methods.filter((method) => !inherited.includes(method)) : [];
   if (widening.length) issues.push({ code: 'WIDENS_PARENT', methods: widening });

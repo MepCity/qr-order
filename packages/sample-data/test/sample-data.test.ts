@@ -1,4 +1,5 @@
 import { checkTenantDefinition, type MenuDefinition } from '@qr/database';
+import { resolveSettings } from '@qr/domain';
 import { describe, expect, it } from 'vitest';
 import { BUNDLES_WITHOUT_OPTIONS, atasehirCatalog, luwi, ornek } from '../src/index.js';
 
@@ -116,5 +117,19 @@ describe('Luwi House Coffee tenant', () => {
       ['Otel', ['ONLINE', 'ROOM_CHARGE'], ['oda-204']],
     ]);
     expect(kadikoy?.areas.flatMap((a) => a.points.map((p) => p.alias))).toEqual(['kadikoy-5']);
+  });
+
+  it('opens café tables automatically and leaves hotel rooms to staff', () => {
+    const [atasehir] = luwi.brands[0]?.branches ?? [];
+    const layers = (area: string) => {
+      const found = atasehir?.areas.find((a) => a.name === area);
+      return [
+        { level: 'TENANT' as const, scopeId: 't', document: luwi.settings ?? {} },
+        { level: 'AREA' as const, scopeId: area, document: found?.settings ?? {} },
+      ];
+    };
+    expect(resolveSettings(layers('Salon'), []).visit).toEqual({ mode: 'AUTO', idleMinutes: 45 });
+    expect(resolveSettings(layers('Bahçe'), []).visit).toEqual({ mode: 'AUTO', idleMinutes: 45 });
+    expect(resolveSettings(layers('Otel'), []).visit.mode).toBe('STAFF');
   });
 });

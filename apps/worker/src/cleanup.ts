@@ -1,0 +1,107 @@
+export interface CleanupOptions {
+  /** Rows per statement. Each batch is its own short transaction. */
+  readonly batchSize: number;
+  /** Upper bound of batches per phase and run, so one run always ends. */
+  readonly maxBatches: number;
+  /**
+   * Sessions are deleted only this long after they expired. An order that validated the session
+   * just before expiry can still be committing; no request runs anywhere near this long.
+   */
+  readonly sessionGraceMinutes: number;
+}
+
+export const CLEANUP_DEFAULTS: CleanupOptions = Object.freeze({
+  batchSize: 500,
+  maxBatches: 200,
+  sessionGraceMinutes: 60,
+});
+
+export interface CleanupResult {
+  readonly closedVisits: number;
+  readonly deletedSessions: number;
+}
+
+/** A pg Pool or Client connected as qr_worker. */
+export interface Queryable {
+  query(sql: string, values: unknown[]): Promise<{ rowCount: number | null }>;
+}
+
+/**
+ * Closes AUTO visits whose idle time has passed, at the moment they became idle (not at the
+ * moment the job noticed). Rows locked by a running order are skipped and picked up next time;
+ * the order itself extends the visit if it commits.
+ */
+const closeIdleVisits = `
+  WITH due AS (
+    SELECT tenant_id, id FROM visits
+    WHERE mode = 'AUTO' AND closed_at IS NULL
+      AND idle_deadline(last_activity_at, idle_minutes) <= now()
+    ORDER BY last_activity_at
+    LIMIT $1
+    FOR UPDATE SKIP LOCKED
+  )
+  UPDATE visits AS v SET closed_at = idle_deadline(v.last_activity_at, v.idle_minutes)
+  FROM due WHERE (v.tenant_id, v.id) = (due.tenant_id, due.id)`;
+
+/**
+ * Deletes expired sessions that never placed a round. Sessions with rounds stay: rounds reference
+ * them as the guest share of the order history, and their token hash is useless once expired.
+ */
+const deleteExpiredSessions = `
+  WITH doomed AS (
+    SELECT g.tenant_id, g.id FROM guests AS g
+    WHERE g.expires_at < now() - make_interval(mins => $2)
+      AND NOT EXISTS (
+        SELECT 1 FROM rounds AS r WHERE r.tenant_id = g.tenant_id AND r.guest_id = g.id
+      )
+    ORDER BY g.expires_at
+    LIMIT $1
+    FOR UPDATE SKIP LOCKED
+  )
+  DELETE FROM guests AS g USING doomed WHERE (g.tenant_id, g.id) = (doomed.tenant_id, doomed.id)`;
+
+function checkOptions(options: CleanupOptions): void {
+  const { batchSize, maxBatches, sessionGraceMinutes } = options;
+  if (!Number.isSafeInteger(batchSize) || batchSize < 1 || batchSize > 10_000)
+    throw new RangeError('batchSize must be 1–10000');
+  if (!Number.isSafeInteger(maxBatches) || maxBatches < 1)
+    throw new RangeError('maxBatches must be positive');
+  if (!Number.isSafeInteger(sessionGraceMinutes) || sessionGraceMinutes < 1)
+    throw new RangeError('sessionGraceMinutes must be at least 1');
+}
+
+async function inBatches(
+  db: Queryable,
+  sql: string,
+  params: (batch: number) => unknown[],
+  options: CleanupOptions,
+): Promise<number> {
+  let total = 0;
+  for (let i = 0; i < options.maxBatches; i++) {
+    const { rowCount } = await db.query(sql, params(options.batchSize));
+    total += rowCount ?? 0;
+    if ((rowCount ?? 0) < options.batchSize) break;
+  }
+  return total;
+}
+
+/**
+ * One cleanup run across all tenants, as qr_worker (no tenant context, no BYPASSRLS; the role's
+ * policies admit exactly these rows). Idempotent and safe to run concurrently: a second run skips
+ * rows the first one holds and finds nothing left to do afterwards.
+ */
+export async function runCleanup(
+  db: Queryable,
+  overrides: Partial<CleanupOptions> = {},
+): Promise<CleanupResult> {
+  const options = { ...CLEANUP_DEFAULTS, ...overrides };
+  checkOptions(options);
+  const closedVisits = await inBatches(db, closeIdleVisits, (n) => [n], options);
+  const deletedSessions = await inBatches(
+    db,
+    deleteExpiredSessions,
+    (n) => [n, options.sessionGraceMinutes],
+    options,
+  );
+  return { closedVisits, deletedSessions };
+}

@@ -3,8 +3,7 @@ import type { PoolClient } from 'pg';
 import { boundMenuId, loadMenu } from './menu.repository.js';
 import type { Point } from './point.repository.js';
 import { orderingStatus, pointSettings, publicSettings } from './settings.js';
-import { loadSettingsChain } from './settings.repository.js';
-import { openVisitId } from './visits.repository.js';
+import { usableVisitId } from './visits.repository.js';
 
 export interface LocaleChoice {
   readonly requested?: string | undefined;
@@ -18,13 +17,15 @@ export interface LocaleChoice {
 export async function guestMenu(db: PoolClient, p: Point, choice: LocaleChoice) {
   const { locales, defaultLocale } = p.branch;
   const locale = negotiateLocale({ available: locales, fallback: defaultLocale, ...choice });
-  const settings = pointSettings(await loadSettingsChain(db, p), p.capabilities);
+  const settings = pointSettings(p.settings, p.capabilities);
   const menuId = await boundMenuId(db, p);
   const status = orderingStatus({
     settings,
     timeZone: p.branch.timeZone,
     hasMenu: menuId !== null,
-    hasOpenVisit: (await openVisitId(db, p)) !== null,
+    // An AUTO point opens a visit with the first session, so it is never closed for lack of one.
+    visitAvailable:
+      settings.resolved.visit.mode === 'AUTO' || (await usableVisitId(db, p)) !== null,
     at: new Date(),
   });
   const menu = menuId ? await loadMenu(db, menuId) : { sections: [], items: [] };

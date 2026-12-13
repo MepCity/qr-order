@@ -1,4 +1,5 @@
 import { writeTenant, type WrittenTenant } from '@qr/database';
+import type { VisitMode } from '@qr/domain';
 import type { ClientBase } from 'pg';
 import { luwi } from './luwi.js';
 import { ornek } from './ornek.js';
@@ -10,6 +11,7 @@ export interface SeededPoint {
   readonly pointId: string;
   readonly linkId: string;
   readonly label: string;
+  readonly visitMode: VisitMode;
 }
 
 /**
@@ -42,6 +44,7 @@ export async function seedSampleData(client: ClientBase): Promise<SeedRecord> {
         pointId: point.id,
         linkId: point.linkId,
         label: point.label,
+        visitMode: point.visitMode,
       };
   }
   return { generatedAt: new Date().toISOString(), tenants, menus, points };

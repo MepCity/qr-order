@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -21,3 +22,10 @@ export const at = (alias: string) => '/q/' + token(alias);
 
 /** A guest API path of a seeded point, as the browser requests it. */
 export const api = (alias: string, rest: string) => '/api/v1/q/' + token(alias) + '/' + rest;
+
+/** The browser storage slot of a seeded point (src/components/storageSlot.ts). */
+export const slot = (alias: string) =>
+  createHash('sha256')
+    .update('qr-storage:' + token(alias))
+    .digest('hex')
+    .slice(0, 32);

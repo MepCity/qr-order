@@ -13,8 +13,9 @@ import type { SeedRecord } from '@qr/sample-data';
 import { Client } from 'pg';
 import { afterAll, beforeAll, expect } from 'vitest';
 import { createApp } from '../../src/app.js';
-import { loadConfig } from '../../src/config.js';
+import { loadConfig, type AppConfig } from '../../src/config.js';
 import type { LogEntry } from '../../src/logging.js';
+import type { RateLimiters } from '../../src/rate-limit/rate-limits.js';
 
 /**
  * scripts/lab.mjs runs these suites against a disposable, provisioned, migrated and seeded
@@ -35,7 +36,8 @@ if (
   throw Error('Use pnpm verify');
 
 export const seed = JSON.parse(readFileSync(seedFile, 'utf8')) as SeedRecord;
-export const config = loadConfig(process.env);
+// One test file opens many sessions from 127.0.0.1; the rate-limit tests build their own limits.
+export const config = loadConfig({ ...process.env, QR_RATE_LIMIT_FACTOR: '1000' });
 export const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
 /** Seeded points. Tests only read their shared state; anything a test changes is a fixture. */
@@ -47,7 +49,7 @@ export function tokenOf(alias: string): string {
 export const tenantOf = (alias: string) => seed.points[alias]?.tenantId ?? '';
 
 /** Starts an API on a free port for one test file and an owner connection for fixtures. */
-export function useApi() {
+export function useApi(options: { config?: AppConfig; limiters?: RateLimiters } = {}) {
   const ctx = {
     admin: new Client({ connectionString: ownerUrl }),
     logs: [] as LogEntry[],
@@ -56,7 +58,10 @@ export function useApi() {
   };
   beforeAll(async () => {
     await ctx.admin.connect();
-    ctx.app = await createApp(config, { log: (entry) => ctx.logs.push(entry) });
+    ctx.app = await createApp(options.config ?? config, {
+      log: (entry) => ctx.logs.push(entry),
+      ...(options.limiters ? { limiters: options.limiters } : {}),
+    });
     ctx.app.useLogger(false);
     await ctx.app.listen(0, '127.0.0.1');
     ctx.origin = await ctx.app.getUrl();
@@ -135,6 +140,8 @@ export interface Fixture {
   areaId: string;
   branchId: string;
   menuId: string;
+  /** Tokens of every point by alias, `masa` included. */
+  tokens: Record<string, string>;
 }
 
 export interface FixtureOptions {
@@ -142,6 +149,8 @@ export interface FixtureOptions {
   methods?: PaymentMethod[];
   settings?: SettingsDocument;
   locales?: string[];
+  /** Extra points in the same area, by alias (the first point is always `masa`). */
+  morePoints?: string[];
 }
 
 /** A private tenant with one open table, so a test can change prices, settings or visits freely. */
@@ -187,7 +196,16 @@ export async function fixture(api: Api, options: FixtureOptions = {}): Promise<F
             locales: options.locales ?? ['tr'],
             defaultLocale: 'tr',
             menu: 'main',
-            areas: [{ name: 'Salon', points: [{ alias: 'masa', label: 'Masa', kind: 'TABLE' }] }],
+            areas: [
+              {
+                name: 'Salon',
+                points: ['masa', ...(options.morePoints ?? [])].map((alias) => ({
+                  alias,
+                  label: alias === 'masa' ? 'Masa' : alias,
+                  kind: 'TABLE' as const,
+                })),
+              },
+            ],
           },
         ],
       },
@@ -203,7 +221,22 @@ export async function fixture(api: Api, options: FixtureOptions = {}): Promise<F
     areaId: point.areaId,
     branchId: point.branchId,
     menuId: written.menus.main ?? '',
+    tokens: Object.fromEntries(
+      Object.entries(written.points).map(([alias, p]) => [alias, p.token]),
+    ),
   };
+}
+
+/** Moves a visit's clock back by `minutes`, as if nothing had happened at it since. */
+export async function ageVisit(api: Api, tenant: string, pointId: string, minutes: number) {
+  await owned(
+    api,
+    tenant,
+    `UPDATE visits SET opened_at = opened_at - make_interval(mins => $2),
+       last_activity_at = last_activity_at - make_interval(mins => $2)
+     WHERE point_id = $1 AND closed_at IS NULL`,
+    [pointId, minutes],
+  );
 }
 
 export async function withRuntime<T>(fn: (db: Client) => Promise<T>): Promise<T> {

@@ -19,6 +19,7 @@ export type ErrorCode =
   | 'REQUEST_KEY_REUSED'
   | 'IN_PROGRESS'
   | 'TOTAL_LIMIT'
+  | 'RATE_LIMITED'
   | 'REQUEST_FAILED'
   | 'NOT_READY'
   | 'INTERNAL';
@@ -37,6 +38,7 @@ export type ClosedReason =
   | 'SETTINGS_INVALID'
   | 'ORDERING_DISABLED'
   | 'NO_PAYMENT_METHOD'
+  | 'TIME_ZONE_INVALID'
   | 'OUTSIDE_SERVICE_HOURS'
   | 'NO_MENU'
   | 'POINT_CLOSED';

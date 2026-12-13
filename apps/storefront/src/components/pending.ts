@@ -15,9 +15,11 @@ const TOKEN = /^[a-f0-9]{64}$/;
 
 export type StoredPending = Attempt & { token: string; expiresAt: number };
 
-const slot = (code: string) => 'qr:pending:v2:' + code;
+/** `point` is the storage slot of the point (storageSlot.ts), never the QR token. */
+const slot = (point: string) => 'qr:pending:v3:' + point;
 
-function storage(): Storage | undefined {
+function storage(point: string | null): Storage | undefined {
+  if (point === null) return undefined;
   try {
     return localStorage;
   } catch {
@@ -30,21 +32,22 @@ export function pendingExpiry(now: number, tokenExpiresAt?: number) {
   return tokenExpiresAt === undefined ? limit : Math.min(limit, tokenExpiresAt);
 }
 
-export function savePending(code: string, entry: StoredPending): boolean {
-  const store = storage();
-  if (!store) return false;
+export function savePending(point: string | null, entry: StoredPending): boolean {
+  const store = storage(point);
+  if (!store || point === null) return false;
   try {
-    store.setItem(slot(code), JSON.stringify(entry));
+    store.setItem(slot(point), JSON.stringify(entry));
     return true;
   } catch {
     return false;
   }
 }
 
-export function readPending(code: string, now = Date.now()): StoredPending | undefined {
-  const store = storage();
+export function readPending(point: string | null, now = Date.now()): StoredPending | undefined {
+  const store = storage(point);
+  if (!store || point === null) return undefined;
   try {
-    const raw = store?.getItem(slot(code));
+    const raw = store.getItem(slot(point));
     if (!raw) return undefined;
     const value: unknown = JSON.parse(raw);
     if (
@@ -60,22 +63,23 @@ export function readPending(code: string, now = Date.now()): StoredPending | und
     }
   } catch {}
   try {
-    store?.removeItem(slot(code));
+    store.removeItem(slot(point));
   } catch {}
   return undefined;
 }
 
 /** Removes the stored attempt only if it is still the one this tab resolved. */
-export function clearPending(code: string, key: string | undefined) {
-  const store = storage();
+export function clearPending(point: string | null, key: string | undefined) {
+  const store = storage(point);
+  if (!store || point === null) return;
   try {
-    const raw = store?.getItem(slot(code));
+    const raw = store.getItem(slot(point));
     if (!raw) return;
     const stored = JSON.parse(raw) as { key?: unknown } | null;
-    if (!key || stored?.key === key || !validAttempt(stored)) store?.removeItem(slot(code));
+    if (!key || stored?.key === key || !validAttempt(stored)) store.removeItem(slot(point));
   } catch {
     try {
-      store?.removeItem(slot(code));
+      store.removeItem(slot(point));
     } catch {}
   }
 }

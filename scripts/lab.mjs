@@ -21,6 +21,10 @@ const E2E_LOCK = 'apps/storefront/.local/e2e.lock';
 // Seed records hold the run's QR tokens (bearer credentials for the demo points): never in git.
 const SEED_DIR = '.local/seed';
 const DEMO_ALIASES = ['salon-12', 'bahce-7', 'oda-204', 'kadikoy-5', 'diger-1'];
+// All lab traffic comes from 127.0.0.1, so the per-address limits are raised for demo and e2e.
+const LAB_RATE_LIMIT_FACTOR = '20';
+// Demo only: the cleanup job runs this often, never overlapping itself.
+const CLEANUP_INTERVAL_MS = 60_000;
 
 function docker(...args) {
   return execFileSync('docker', args, {
@@ -170,6 +174,7 @@ function bootstrap(superuser, owner, passwords, seedFile, env) {
     QR_PROVISION_DATABASE: superuser,
     QR_OWNER_PASSWORD: passwords.owner,
     QR_RUNTIME_PASSWORD: passwords.runtime,
+    QR_WORKER_PASSWORD: passwords.worker,
   });
   node('packages/database/dist/cli/migrate.js', { QR_MIGRATE_DATABASE: owner });
   node('packages/sample-data/dist/cli/seed.js', {
@@ -178,15 +183,57 @@ function bootstrap(superuser, owner, passwords, seedFile, env) {
   });
 }
 
+const VISIT_NOTES = {
+  AUTO: 'ilk okutmada açılır, boşta kalınca kapanır',
+  STAFF: 'personel açar (demoda açık başlar)',
+  STAY: 'konaklamaya bağlı (şimdilik STAFF gibi)',
+};
+
 function demoLinks(webOrigin, seedFile) {
   const { points } = JSON.parse(readFileSync(seedFile, 'utf8'));
   console.log('\nDemo masaları (bu çalıştırmaya özel QR bağlantıları):');
   for (const alias of DEMO_ALIASES) {
     const point = points[alias];
     if (point)
-      console.log('  ' + alias.padEnd(10) + webOrigin + '/q/' + point.token + '  ' + point.label);
+      console.log(
+        '  ' +
+          alias.padEnd(10) +
+          webOrigin +
+          '/q/' +
+          point.token +
+          '  ' +
+          point.label +
+          '  [' +
+          point.visitMode +
+          ': ' +
+          (VISIT_NOTES[point.visitMode] ?? '') +
+          ']',
+      );
   }
-  console.log('');
+  console.log(
+    'Temizlik işi (boşta kalan AUTO ziyaretleri, süresi dolan oturumlar) her ' +
+      CLEANUP_INTERVAL_MS / 1000 +
+      ' sn çalışır.\n',
+  );
+}
+
+/**
+ * Runs the cleanup CLI every `intervalMs`, waiting for one run to end before scheduling the next.
+ * Local demo only; production scheduling is documented in docs/veri-modeli.md.
+ */
+function scheduleCleanup(env, intervalMs, track) {
+  let timer;
+  let cancelled = false;
+  const tick = async () => {
+    if (cancelled) return;
+    await runChild(process.execPath, ['apps/worker/dist/cli/cleanup.js'], env, track);
+    if (!cancelled) timer = setTimeout(tick, intervalMs);
+  };
+  timer = setTimeout(tick, intervalMs);
+  return () => {
+    cancelled = true;
+    clearTimeout(timer);
+  };
 }
 
 /**
@@ -225,6 +272,8 @@ async function runLocked(mode, e2e) {
   const root = secret(),
     app = secret(),
     ownerSecret = secret(),
+    workerSecret = secret(),
+    proxySecret = secret(),
     runId = randomBytes(6).toString('hex');
   const seedFile = resolve(SEED_DIR, (mode === 'demo' ? 'demo' : mode + '-' + runId) + '.json');
   const id = docker(
@@ -253,9 +302,13 @@ async function runLocked(mode, e2e) {
     child,
     suite,
     tests,
+    cleanup,
+    stopCleanup = () => {},
     stopping = false;
   const stop = () => {
     stopping = true;
+    stopCleanup();
+    cleanup?.kill('SIGTERM');
     suite?.kill('SIGTERM');
     tests?.kill('SIGTERM');
     child?.kill('SIGTERM');
@@ -271,6 +324,7 @@ async function runLocked(mode, e2e) {
       QR_MODE: 'local',
       QR_DEMO_DATABASE: 'postgresql://qr_runtime:' + app + endpoint,
     };
+    const worker = 'postgresql://qr_worker:' + workerSecret + endpoint;
     const superuser = 'postgresql://postgres:' + root + endpoint;
     const owner = 'postgresql://qr_owner:' + ownerSecret + endpoint;
     for (let i = 0; i < 90; i++) {
@@ -287,7 +341,13 @@ async function runLocked(mode, e2e) {
         await delay(350);
       }
     }
-    bootstrap(superuser, owner, { owner: ownerSecret, runtime: app }, seedFile, env);
+    bootstrap(
+      superuser,
+      owner,
+      { owner: ownerSecret, runtime: app, worker: workerSecret },
+      seedFile,
+      env,
+    );
     if (stopping) return;
     if (mode === 'test') {
       const testEnv = { ...env, QR_TEST_OWNER: owner, QR_SEED_FILE: seedFile };
@@ -295,6 +355,7 @@ async function runLocked(mode, e2e) {
       const suites = [
         ['@qr/database', { ...testEnv, QR_TEST_SUPERUSER: superuser }],
         ['@qr/api', testEnv],
+        ['@qr/worker', { ...testEnv, QR_WORKER_DATABASE: worker }],
       ];
       for (const [name, suiteEnv] of suites) {
         const code = await runChild('pnpm', ['--filter', name, 'integration'], suiteEnv, track);
@@ -307,6 +368,11 @@ async function runLocked(mode, e2e) {
       return;
     }
     env.PORT = String(apiPort);
+    env.QR_RATE_LIMIT_FACTOR = LAB_RATE_LIMIT_FACTOR;
+    // The storefront proxy proves itself with this secret. It sends no client address (Next
+    // offers no unspoofable one locally), so the API limits it per point only.
+    env.QR_TRUST_PROXY_SECRET = proxySecret;
+    webEnv.QR_PROXY_SECRET = proxySecret;
     child = spawn(process.execPath, ['apps/api/dist/main.js'], {
       stdio: e2e ? ['ignore', 'ignore', 'inherit'] : 'inherit',
       env,
@@ -339,6 +405,11 @@ async function runLocked(mode, e2e) {
     );
     const webExit = watch(web, false);
     if (!e2e) {
+      stopCleanup = scheduleCleanup(
+        { ...process.env, QR_WORKER_DATABASE: worker },
+        CLEANUP_INTERVAL_MS,
+        (proc) => (cleanup = proc),
+      );
       demoLinks(webOrigin, seedFile);
       await Promise.race([apiExit, webExit]);
       stop();

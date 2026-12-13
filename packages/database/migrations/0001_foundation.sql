@@ -1,4 +1,4 @@
--- Helpers used by row-level security policies and CHECK constraints.
+-- Helpers used by row-level security policies, CHECK constraints and triggers.
 --
 -- Every migration runs as qr_owner inside one transaction (see src/migrations/runner.ts).
 -- Roles are created by provisioning, never by a migration.
@@ -37,3 +37,30 @@ AS $$
      AND NOT EXISTS (SELECT 1 FROM unnest(tags) AS tag WHERE tag IS NULL OR NOT public.is_locale(tag))
      AND (SELECT count(DISTINCT tag) FROM unnest(tags) AS tag) = cardinality(tags)
 $$;
+
+-- updated_at is maintained by this trigger on every catalogue and hierarchy table, so no writer
+-- (owner tooling today, the staff API later) can forget or forge it.
+CREATE FUNCTION touch_updated_at() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog
+AS $$
+BEGIN
+  NEW.updated_at := now();
+  RETURN NEW;
+END
+$$;
+
+-- Append-only tables (settings_history) reject every change after insert, the owner's included.
+CREATE FUNCTION reject_change() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog
+AS $$
+BEGIN
+  RAISE EXCEPTION '% is append-only', TG_TABLE_NAME USING ERRCODE = 'insufficient_privilege';
+END
+$$;
+
+-- When an AUTO visit stops being usable: idle_minutes after its last activity. STAFF and STAY
+-- visits have no idle time (NULL) and never expire by themselves.
+CREATE FUNCTION idle_deadline(last_activity_at timestamptz, idle_minutes integer)
+RETURNS timestamptz
+LANGUAGE sql STABLE PARALLEL SAFE SET search_path = pg_catalog
+AS $$ SELECT last_activity_at + make_interval(mins => idle_minutes) $$;

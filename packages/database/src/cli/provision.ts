@@ -5,9 +5,10 @@ import { provisionDatabase, provisionRoles } from '../provision.js';
 const url = process.env.QR_PROVISION_DATABASE;
 const owner = process.env.QR_OWNER_PASSWORD;
 const runtime = process.env.QR_RUNTIME_PASSWORD;
-if (!url || !URL.canParse(url) || !owner || !runtime) {
+const worker = process.env.QR_WORKER_PASSWORD;
+if (!url || !URL.canParse(url) || !owner || !runtime || !worker) {
   console.error(
-    'Set QR_PROVISION_DATABASE (superuser), QR_OWNER_PASSWORD and QR_RUNTIME_PASSWORD.',
+    'Set QR_PROVISION_DATABASE (superuser), QR_OWNER_PASSWORD, QR_RUNTIME_PASSWORD and QR_WORKER_PASSWORD.',
   );
   process.exit(2);
 }
@@ -19,7 +20,7 @@ if (!['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname)) {
 const client = new pg.Client({ connectionString: url });
 await client.connect();
 try {
-  await provisionRoles(client, { owner, runtime });
+  await provisionRoles(client, { owner, runtime, worker });
   await provisionDatabase(client, decodeURIComponent(target.pathname.slice(1)));
 } finally {
   await client.end();

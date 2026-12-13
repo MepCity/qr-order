@@ -3,6 +3,7 @@ import { ApiError, type Cart } from './cart';
 export type Problem =
   | 'offline'
   | 'retry'
+  | 'busy'
   | 'shared'
   | 'session'
   | 'closed'
@@ -72,6 +73,9 @@ export function classifyFailure(
   });
   if (!(error instanceof ApiError)) return keep(sent || retrying ? 'retry' : 'offline');
   const { status, message } = error;
+  // Rate limited before any work: nothing was recorded by this request. A pending attempt is
+  // kept as it is, so the guest's own retry later reuses its key. No automatic retry here.
+  if (status === 429) return keep('busy');
   if (status === 401) {
     // An earlier try may have been recorded under the expired session. Never replay it with a
     // new key automatically: the guest has to choose after checking with staff.

@@ -11,6 +11,7 @@ const SECRET = /^[A-Za-z0-9]{32,128}$/;
 export interface RolePasswords {
   readonly owner: string;
   readonly runtime: string;
+  readonly worker: string;
 }
 
 async function exec(client: ClientBase, template: string, ...args: string[]): Promise<void> {
@@ -43,15 +44,18 @@ async function ensureRole(client: ClientBase, name: string, attributes: string, 
  * - qr_directory: NOLOGIN owner of resolve_qr_link. qr_owner may SET ROLE to it to transfer the
  *   function, but does not inherit its rights (INHERIT FALSE), so its policy never applies to
  *   the owner.
- * - qr_staff, qr_worker: NOLOGIN placeholders for the staff API (stage D) and jobs (stage E).
+ * - qr_worker: the cleanup job (apps/worker). Login, no BYPASSRLS; its migration grants and
+ *   policies cover exactly the rows the job closes or deletes, in every tenant.
+ * - qr_staff: NOLOGIN placeholder for the staff API (stage D).
  */
 export async function provisionRoles(client: ClientBase, passwords: RolePasswords): Promise<void> {
-  for (const secret of [passwords.owner, passwords.runtime])
+  for (const secret of [passwords.owner, passwords.runtime, passwords.worker])
     if (!SECRET.test(secret)) throw new Error('Role passwords must be 32–128 letters or digits');
   const locked = 'NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS';
   await ensureRole(client, 'qr_owner', 'LOGIN ' + locked, passwords.owner);
   await ensureRole(client, 'qr_runtime', 'LOGIN ' + locked, passwords.runtime);
-  for (const name of ['qr_directory', 'qr_staff', 'qr_worker'])
+  await ensureRole(client, 'qr_worker', 'LOGIN ' + locked, passwords.worker);
+  for (const name of ['qr_directory', 'qr_staff'])
     await ensureRole(client, name, 'NOLOGIN ' + locked);
   await client.query('GRANT qr_directory TO qr_owner WITH INHERIT FALSE, SET TRUE');
 }
@@ -63,6 +67,6 @@ export async function provisionRoles(client: ClientBase, passwords: RolePassword
 export async function provisionDatabase(client: ClientBase, database: string): Promise<void> {
   await exec(client, 'ALTER DATABASE %I OWNER TO qr_owner', database);
   await exec(client, 'REVOKE ALL ON DATABASE %I FROM PUBLIC', database);
-  await exec(client, 'GRANT CONNECT ON DATABASE %I TO qr_runtime', database);
+  await exec(client, 'GRANT CONNECT ON DATABASE %I TO qr_runtime, qr_worker', database);
   await client.query('REVOKE CREATE ON SCHEMA public FROM PUBLIC');
 }

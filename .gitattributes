@@ -1,0 +1,21 @@
+# Line endings are normalised to LF in the repository and in every checkout, on every platform.
+# Migration checksums (packages/database) also normalise CRLF and a BOM, but a checkout should
+# never produce them in the first place.
+* text=auto eol=lf
+*.sql text eol=lf
+*.sh text eol=lf
+
+# Binary assets: never converted, never diffed as text.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.avif binary
+*.ico binary
+*.pdf binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.eot binary

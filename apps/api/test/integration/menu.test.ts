@@ -193,6 +193,50 @@ describe('menu', () => {
   });
 });
 
+describe('archived rows', () => {
+  it('hide archived items, sections, products and menus, and make an archived point unknown', async () => {
+    const v = await fixture(api, {
+      products: [
+        { id: 'iced-latte', price: 18000 },
+        { id: 'mocha', price: 20000 },
+        { id: 'tea', price: 5000 },
+      ],
+      morePoints: ['yan'],
+    });
+    const ids = async () => itemsOf(await menu(v.token)).map((i) => i.id);
+    expect(await ids()).toEqual(['iced-latte', 'mocha', 'tea']);
+    const archive = (sql: string, params: unknown[]) => owned(api, v.tenant, sql, params);
+    await archive(
+      "UPDATE menu_items SET archived_at = now() WHERE menu_id = $1 AND product_id = 'mocha'",
+      [v.menuId],
+    );
+    await archive("UPDATE products SET archived_at = now() WHERE id = 'tea'", []);
+    expect(await ids()).toEqual(['iced-latte']);
+    const g = await guest(v.token);
+    const cart = await cartFor(v.token);
+    for (const productId of ['mocha', 'tea']) {
+      const r = await submit(v.token, g, {
+        ...cart,
+        items: [{ productId, expectedUnitMinor: 5000, quantity: 1 }],
+      });
+      expect(r.data).toMatchObject({
+        message: 'ITEM_UNAVAILABLE',
+        details: { items: [{ productId, reason: 'ITEM_UNAVAILABLE' }] },
+      });
+    }
+    await archive('UPDATE menu_sections SET archived_at = now() WHERE menu_id = $1', [v.menuId]);
+    expect((await menu(v.token)).sections).toEqual([]);
+    await archive('UPDATE menus SET archived_at = now() WHERE id = $1', [v.menuId]);
+    expect((await menu(v.token)).ordering).toEqual({ open: false, reason: 'NO_MENU' });
+    const yan = v.tokens.yan ?? '';
+    await archive("UPDATE service_points SET archived_at = now() WHERE label = 'yan'", []);
+    expect((await request(yan, 'menu')).data).toEqual(unknownBody);
+    expect((await request(yan, 'sessions', 'POST')).data).toEqual(unknownBody);
+    await archive('UPDATE areas SET archived_at = now() WHERE id = $1', [v.areaId]);
+    expect((await request(v.token, 'menu')).data).toEqual(unknownBody);
+  });
+});
+
 describe('QR tokens', () => {
   it('answers unknown, malformed and revoked tokens identically', async () => {
     const v = await fixture(api);
@@ -258,7 +302,7 @@ describe('tenant isolation', () => {
         }
       };
       const guestInsert =
-        "INSERT INTO guests (tenant_id, id, visit_id, token_hash, expires_at) VALUES ($1, $2, $3, $4, now() + interval '1 hour')";
+        'INSERT INTO guests (tenant_id, id, visit_id, token_hash) VALUES ($1, $2, $3, $4)';
       // Control: the same insert succeeds inside the caller's own tenant.
       expect(await attempt(guestInsert, [mine.tenant, randomUUID(), visitId, sha('a')])).toBe(null);
       // 42501: insufficient privilege or row-level security violation.

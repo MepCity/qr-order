@@ -85,10 +85,7 @@ describe('ordering', () => {
       const token = tokenOf(alias);
       const r = await submit(token, await guest(token), await cartFor(token, payment));
       expect(r.data.state).toBe(state);
-      expect(r.data.policy).toMatchObject({
-        method: payment,
-        settings: { payment: { methods: expect.any(Array) } },
-      });
+      expect(r.data).toMatchObject({ method: payment, currency: 'TRY' });
       const events = await owned(
         api,
         tenantOf(alias),

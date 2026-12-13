@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page, type Route } from '@playwright/test';
-import { api, at, token } from './points';
+import { api, at, slot, token } from './points';
 
 const ordersPath = '**' + api('salon-12', 'orders');
 const isOrder = (url: string) => new URL(url).pathname === api('salon-12', 'orders');
@@ -239,8 +239,86 @@ test('POLICY_CHANGED bekleyen denemeyi bırakır ve menü yenilemesi ister', asy
   await expect(page.getByTestId('submit-order')).toContainText('Sipariş ver');
   await expect(page.getByTestId('order-note')).toBeEnabled();
   expect(
-    await page.evaluate((key) => localStorage.getItem(key), 'qr:pending:v2:' + token('salon-12')),
+    await page.evaluate((key) => localStorage.getItem(key), 'qr:pending:v3:' + slot('salon-12')),
   ).toBeNull();
+});
+
+test('Tarayıcı depolamasında QR anahtarı geçmez; eski anahtarlar temizlenir', async ({ page }) => {
+  const legacy = 'qr:pending:v2:' + token('salon-12');
+  await page.goto(at('salon-12'));
+  await page.evaluate((key) => localStorage.setItem(key, '{}'), legacy);
+  await openBag(page);
+  await page.route(ordersPath, (route) => route.abort('connectionreset'));
+  await page.getByTestId('submit-order').click();
+  await expect(page.getByTestId('order-problem')).toBeVisible();
+  const stored = await page.evaluate(() => {
+    const dump = (store: Storage) =>
+      Array.from({ length: store.length }, (_, i) => store.key(i) ?? '').map(
+        (key) => key + '=' + (store.getItem(key) ?? ''),
+      );
+    return [...dump(localStorage), ...dump(sessionStorage)];
+  });
+  expect(stored.some((entry) => entry.startsWith('qr:pending:v3:' + slot('salon-12')))).toBe(true);
+  expect(stored.some((entry) => entry.startsWith('qr:cart:v3:' + slot('salon-12')))).toBe(true);
+  for (const entry of stored) expect(entry.split('=')[0]).not.toContain(token('salon-12'));
+  expect(stored.some((entry) => entry.startsWith(legacy))).toBe(false);
+});
+
+test('429 menüde sınırlı ve gecikmeli yeniden denenir, sonra yoğunluk mesajı çıkar', async ({
+  page,
+}) => {
+  const menuPath = '**' + api('bahce-7', 'menu') + '*';
+  let limited = 0;
+  await page.route(menuPath, (route) => {
+    limited++;
+    return route.fulfill({
+      status: 429,
+      headers: { 'Retry-After': '1' },
+      json: { statusCode: 429, message: 'RATE_LIMITED' },
+    });
+  });
+  await page.goto(at('bahce-7'));
+  const problem = page.getByTestId('point-error');
+  await expect(problem).toContainText('çok yoğunuz', { timeout: 15_000 });
+  // Two locales, each tried once and retried at most twice.
+  expect(limited).toBeLessThanOrEqual(6);
+  const settled = limited;
+  await page.waitForTimeout(1000);
+  expect(limited).toBe(settled);
+
+  // Recovers by itself when the limit clears between retries.
+  await page.unroute(menuPath);
+  let first = true;
+  await page.route(menuPath, (route) => {
+    if (!first) return route.continue();
+    first = false;
+    return route.fulfill({
+      status: 429,
+      headers: { 'Retry-After': '1' },
+      json: { statusCode: 429, message: 'RATE_LIMITED' },
+    });
+  });
+  await page.getByRole('button', { name: 'Tekrar dene' }).click();
+  await expect(page.getByTestId('quick-add-iced-latte')).toBeVisible({ timeout: 15_000 });
+});
+
+test('429 siparişte bekleyen denemeyi korur ve misafire yoğunluğu söyler', async ({ page }) => {
+  await openBag(page);
+  await page.route(ordersPath, (route) =>
+    route.fulfill({
+      status: 429,
+      headers: { 'Retry-After': '3' },
+      json: { statusCode: 429, message: 'RATE_LIMITED' },
+    }),
+  );
+  await page.getByTestId('submit-order').click();
+  await expect(page.getByTestId('order-problem')).toContainText('çok yoğunuz');
+  await expect(page.getByTestId('submit-order')).toContainText('Tekrar dene');
+  await page.unroute(ordersPath);
+  const response = page.waitForResponse((r) => isOrder(r.url()) && r.request().method() === 'POST');
+  await page.getByTestId('submit-order').click();
+  expect((await response).ok()).toBe(true);
+  await expect(page.getByTestId('receipt')).toBeVisible();
 });
 
 test('ITEM_UNAVAILABLE ayrıntısı yalnız ilgili satırı işaretler', async ({ page }) => {

@@ -154,17 +154,81 @@ describe('resolved settings', () => {
     });
   });
 
-  it('snapshots the resolved settings and version on the round', async () => {
+  it('snapshots the point, menu, currency and resolved settings on the round, not on the receipt', async () => {
     const v = await fixture(api, {
-      settings: { ordering: { staffApproval: true }, visit: { mode: 'STAY', idleMinutes: 30 } },
+      settings: { ordering: { staffApproval: true }, visit: { mode: 'STAY' } },
     });
     const cart = await cartFor(v.token);
     const r = await submit(v.token, await guest(v.token), cart);
-    expect(r.data.policy).toMatchObject({
-      version: cart.policyVersion,
-      method: 'PAY_LATER',
-      methods: ['PAY_LATER'],
-      settings: { ordering: { staffApproval: true }, visit: { mode: 'STAY', idleMinutes: 30 } },
+    expect(r.status).toBe(201);
+    expect(Object.keys(r.data).sort()).toEqual(
+      ['createdAt', 'currency', 'id', 'items', 'method', 'note', 'state', 'totalMinor'].sort(),
+    );
+    expect(r.data).toMatchObject({ method: 'PAY_LATER', currency: 'TRY', totalMinor: 18000 });
+    const { rows } = await owned(
+      api,
+      v.tenant,
+      `SELECT branch_id, area_id, point_id, point_label, menu_id, currency, payment_method,
+              settings_version, settings
+       FROM rounds WHERE id = $1`,
+      [r.data.id],
+    );
+    expect(rows[0]).toEqual({
+      branch_id: v.branchId,
+      area_id: v.areaId,
+      point_id: v.pointId,
+      point_label: 'Masa',
+      menu_id: v.menuId,
+      currency: 'TRY',
+      payment_method: 'PAY_LATER',
+      settings_version: cart.policyVersion,
+      settings: expect.objectContaining({
+        ordering: expect.objectContaining({ staffApproval: true }),
+        visit: { mode: 'STAY', idleMinutes: 90 },
+        payment: { methods: ['PAY_LATER'] },
+      }),
     });
+    // A later rename of the point does not rewrite history.
+    await owned(api, v.tenant, "UPDATE service_points SET label = 'Yeni' WHERE id = $1", [
+      v.pointId,
+    ]);
+    const again = await owned(api, v.tenant, 'SELECT point_label FROM rounds WHERE id = $1', [
+      r.data.id,
+    ]);
+    expect(again.rows[0].point_label).toBe('Masa');
+  });
+
+  it('applies the lowest spend limit and ANDs ordering.enabled across levels', async () => {
+    const v = await fixture(api, { settings: { ordering: { spendLimitMinor: 30000 } } });
+    // Written past the validator, as an older document might be: the area tries to raise the
+    // limit and to re-open ordering the branch closed. Neither takes effect.
+    await owned(
+      api,
+      v.tenant,
+      `INSERT INTO settings (tenant_id, scope_type, scope_id, document)
+       VALUES ($1, 'AREA', $2, '{"ordering":{"spendLimitMinor":90000,"enabled":true}}')`,
+      [v.tenant, v.areaId],
+    );
+    expect((await menu(v.token)).settings.ordering.spendLimitMinor).toBe(30000);
+    await setSettings(api, at(v, 'BRANCH'), { ordering: { enabled: false } });
+    await expectClosed(v, 'ORDERING_DISABLED');
+  });
+
+  it('closes ordering with a reason and logs an error for a stored invalid time zone', async () => {
+    const v = await fixture(api);
+    await owned(api, v.tenant, "UPDATE branches SET time_zone = 'Mars/Olympus' WHERE id = $1", [
+      v.branchId,
+    ]);
+    await expectClosed(v, 'TIME_ZONE_INVALID');
+    const r = await request(v.token, 'sessions', 'POST');
+    expect(r.status).toBe(409);
+    expect(r.data).toEqual({
+      statusCode: 409,
+      message: 'ORDERING_CLOSED',
+      details: { reason: 'TIME_ZONE_INVALID' },
+    });
+    expect(api.logs).toContainEqual(
+      expect.objectContaining({ level: 'error', event: 'invalid_time_zone', branchId: v.branchId }),
+    );
   });
 });

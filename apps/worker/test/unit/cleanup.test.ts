@@ -1,0 +1,54 @@
+import { describe, expect, it } from 'vitest';
+import { CLEANUP_DEFAULTS, runCleanup, type Queryable } from '../../src/cleanup.js';
+
+/** Answers each statement with the next row count; records what was asked. */
+function fakeDb(counts: number[]) {
+  const calls: { sql: string; values: unknown[] }[] = [];
+  const db: Queryable = {
+    query(sql, values) {
+      calls.push({ sql, values });
+      return Promise.resolve({ rowCount: counts.shift() ?? 0 });
+    },
+  };
+  return { db, calls };
+}
+
+describe('runCleanup', () => {
+  it('repeats a phase while batches come back full, then moves on', async () => {
+    const { db, calls } = fakeDb([2, 2, 1, 2, 0]);
+    expect(await runCleanup(db, { batchSize: 2 })).toEqual({ closedVisits: 5, deletedSessions: 2 });
+    expect(calls.map((c) => (c.sql.includes('UPDATE visits') ? 'close' : 'delete'))).toEqual([
+      'close',
+      'close',
+      'close',
+      'delete',
+      'delete',
+    ]);
+    expect(calls[0]?.values).toEqual([2]);
+    expect(calls[3]?.values).toEqual([2, CLEANUP_DEFAULTS.sessionGraceMinutes]);
+  });
+
+  it('stops after maxBatches even if there is more to do', async () => {
+    const { db, calls } = fakeDb(Array<number>(100).fill(1));
+    expect(await runCleanup(db, { batchSize: 1, maxBatches: 3 })).toEqual({
+      closedVisits: 3,
+      deletedSessions: 3,
+    });
+    expect(calls).toHaveLength(6);
+  });
+
+  it.each([{ batchSize: 0 }, { batchSize: 1.5 }, { maxBatches: 0 }, { sessionGraceMinutes: 0 }])(
+    'rejects %o before touching the database',
+    async (options) => {
+      const { db, calls } = fakeDb([]);
+      await expect(runCleanup(db, options)).rejects.toThrow(RangeError);
+      expect(calls).toHaveLength(0);
+    },
+  );
+
+  it('uses parameters only, never interpolated values', async () => {
+    const { db, calls } = fakeDb([]);
+    await runCleanup(db, { batchSize: 7, sessionGraceMinutes: 90 });
+    for (const { sql } of calls) expect(sql).not.toMatch(/\b(7|90)\b/);
+  });
+});

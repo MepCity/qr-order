@@ -1,4 +1,10 @@
-import { isPaymentMethod, type PaymentMethod } from '@qr/domain';
+import {
+  SETTINGS_LEVELS,
+  isPaymentMethod,
+  type PaymentMethod,
+  type SettingsLevel,
+  type StoredSettingsLayer,
+} from '@qr/domain';
 import type { PoolClient } from 'pg';
 import { notFound } from './errors.js';
 
@@ -20,6 +26,8 @@ export interface Point {
   readonly brand: { readonly name: string; readonly theme: string };
   /** What the tenant can actually process; settings can only narrow it. */
   readonly capabilities: readonly PaymentMethod[];
+  /** Every stored settings document on the chain, root first, as read with the rows above. */
+  readonly settings: readonly StoredSettingsLayer[];
 }
 
 interface PointRow {
@@ -37,22 +45,39 @@ interface PointRow {
   brand_name: string;
   theme: string;
   capabilities: string[];
+  settings: { level: SettingsLevel; scopeId: string; document: unknown }[];
 }
 
 /**
- * Unlocked read: menu, session and receipt only need a consistent statement snapshot. The order
- * transaction locks the chain it relies on (lockPointChain) and re-reads settings afterwards.
+ * The point, its chain, the tenant's capabilities and every settings document that applies,
+ * in ONE statement. That is the whole concurrency argument for settings: a statement sees one
+ * snapshot, so the resolved settings and their version (a hash of exactly these documents and
+ * capabilities) can never mix two states of the chain. An order compares the client's version
+ * with this snapshot and stores this snapshot on the round; a settings change committed after
+ * the snapshot was taken makes later requests see a new version (POLICY_CHANGED) and never
+ * alters what this request uses. No row of the hierarchy is locked.
+ *
+ * Archived points, areas, branches and brands answer like unknown points.
  */
 export async function loadPoint(db: PoolClient, pointId: string): Promise<Point> {
   const { rows } = await db.query<PointRow>(
     `SELECT p.tenant_id, p.id, p.label, p.kind, p.area_id, p.branch_id,
             b.name AS branch_name, b.currency, b.time_zone, b.locales, b.default_locale,
-            br.name AS brand_name, br.theme, t.payment_capabilities AS capabilities
+            br.name AS brand_name, br.theme, t.payment_capabilities AS capabilities,
+            coalesce((
+              SELECT json_agg(json_build_object(
+                       'level', s.scope_type, 'scopeId', s.scope_id, 'document', s.document))
+              FROM settings s
+              WHERE (s.scope_type, s.scope_id) IN (
+                ('TENANT', p.tenant_id), ('BRANCH', p.branch_id), ('AREA', p.area_id), ('POINT', p.id))
+            ), '[]') AS settings
      FROM service_points p
      JOIN branches b ON (b.tenant_id, b.id) = (p.tenant_id, p.branch_id)
      JOIN brands br ON (br.tenant_id, br.id) = (b.tenant_id, b.brand_id)
      JOIN tenants t ON t.id = p.tenant_id
-     WHERE p.id = $1`,
+     LEFT JOIN areas a ON (a.tenant_id, a.id) = (p.tenant_id, p.area_id)
+     WHERE p.id = $1 AND p.archived_at IS NULL AND b.archived_at IS NULL
+       AND br.archived_at IS NULL AND a.archived_at IS NULL`,
     [pointId],
   );
   const row = rows[0];
@@ -73,30 +98,8 @@ export async function loadPoint(db: PoolClient, pointId: string): Promise<Point>
     },
     brand: { name: row.brand_name, theme: row.theme },
     capabilities: row.capabilities.filter(isPaymentMethod),
+    settings: row.settings
+      .sort((x, y) => SETTINGS_LEVELS.indexOf(x.level) - SETTINGS_LEVELS.indexOf(y.level))
+      .map(({ level, scopeId, document }) => ({ level, scopeId, document })),
   };
-}
-
-/**
- * Holds the tenant, branch, area and point rows until commit. Settings and menu binding writers
- * lock the node they change (putSettings in @qr/database), so they wait for this order or are
- * seen by it, never half of each. FOR SHARE needs the column grants in 0005_access.sql.
- */
-export async function lockPointChain(db: PoolClient, p: Point): Promise<readonly PaymentMethod[]> {
-  const { rows } = await db.query<{ capabilities: string[] }>(
-    `SELECT t.payment_capabilities AS capabilities
-     FROM tenants t
-     JOIN branches b ON b.tenant_id = t.id AND b.id = $2
-     JOIN service_points p ON p.tenant_id = t.id AND p.id = $3
-     WHERE t.id = $1
-     FOR SHARE OF t, b, p`,
-    [p.tenantId, p.branchId, p.id],
-  );
-  const row = rows[0];
-  if (!row) throw notFound('UNKNOWN_POINT');
-  if (p.areaId)
-    await db.query('SELECT 1 FROM areas WHERE tenant_id = $1 AND id = $2 FOR SHARE', [
-      p.tenantId,
-      p.areaId,
-    ]);
-  return row.capabilities.filter(isPaymentMethod);
 }

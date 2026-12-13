@@ -52,3 +52,19 @@ Sipariş kaydı, ödeme doğrulaması, mali kayıt ve hazırlığa gönderim ayr
 Tüm tablolarda `FORCE ROW LEVEL SECURITY` açıktır; `qr_owner` bile işletme bağlamı olmadan satır görmez. Örnek veri, test verisi ve yönetim yazıcıları bağlamı `withTenant` ile tek işlem içinde açıkça kurar; misafir API’si bağlamı QR anahtarının özetinden kurar. Anahtar araması, giriş yapamayan ve yalnız `qr_links` okuyabilen `qr_directory` rolüne ait bir `SECURITY DEFINER` işlevle yapılır. Böylece işletmeler arası okuma tek, dar ve denetlenebilir bir noktada kalır.
 
 Ayar sürümü, noktaya katkı veren ayar belgelerinin ve ödeme yeteneklerinin içerik özetidir. İstemci bu değeri siparişte geri gönderir; arada herhangi bir düzeyde değişiklik olduysa sipariş `POLICY_CHANGED` ile durur.
+
+## 09 · Hız sınırında istemci adresine kim güvenir
+
+Misafir uçları kimliksizdir; oturum açma istemci adresi ve servis noktası başına, diğer misafir istekleri daha gevşek bir adres sınırıyla korunur. Sınır bellek içi jeton kovasıdır, `RateLimiter` arayüzünün arkasındadır ve anahtar sayısı sınırlıdır (en uzun süre kullanılmayan düşer; düşmek sınırı yalnız gevşetir). Nokta kovası yalnız gerçek bir noktaya çözülen anahtar için açılır; uydurma anahtarlar belleği dolduramaz ve bir masadaki yoğunluk başka masayı etkilemez.
+
+Adres varsayılan olarak soketten alınır. `X-Forwarded-For` ve benzerleri hiçbir koşulda okunmaz: zinciri kimin yazdığını sunucu bilemez ve sahte başlıkla her istek başka bir istemci gibi görünebilir. Önündeki vekil (Next sunucusu, yük dengeleyici) adres bildirmek istiyorsa ayrı bir başlık (`X-QR-Client-Address`) kullanır ve kendini paylaşılan bir sırla (`X-QR-Proxy-Secret`, `QR_TRUST_PROXY_SECRET`) kanıtlar; istenirse kaynak adresleri de sınırlanır (`QR_TRUST_PROXY_ADDRESSES`). Web sunucusu tarayıcıdan gelen `x-qr-*` başlıklarını her zaman siler ve adresi ancak önündeki kenarın yazıp üzerine yazdığı bir başlıktan (`QR_CLIENT_ADDRESS_HEADER`) aktarır. Böyle bir kenar yokken adres bilinmez; güvenilen vekilden gelen istek adres başına değil yalnız nokta başına sınırlanır. Yanlış bir adres güvenmekten bilinmeyen adresle daha az sınırlamak daha güvenlidir.
+
+## 10 · Misafir oturumlarının saklanması
+
+Süresi dolan ve hiç tur vermemiş oturum, süre dolduktan bir bekleme payı (60 dk) sonra temizlik işiyle silinir; bekleme payı, süre dolmadan doğrulanmış bir siparişin işlemini bitirmesine yer bırakır. Tur vermiş oturum silinmez: turlar misafir payını oturumla ilişkilendirir (03) ve oturum satırı yalnız rastgele kimlik, ziyaret ve anahtar özetinden oluşur, kişisel veri taşımaz. Bu kayıtların ve kapanan ziyaretlerin ne kadar tutulacağı, mali kayıt saklama yükümlülüğüyle birlikte E aşamasında belirlenir.
+
+Temizlik ayrı, dar yetkili `qr_worker` rolüyle çalışır, `BYPASSRLS` veya sahip rolü kullanmaz. İşletmeler arası çalışması gereken her iş kendi rolü ve satır politikalarıyla yazılır; böylece işletme ayrımını aşan yetki tek tek görünür ve test edilebilir kalır.
+
+## 11 · Taban geçişlerinin yerinde değiştirilmesi
+
+B2’de `0001`–`0005` yeni dosya eklemek yerine yerinde değiştirildi. Bu dosyalar hiçbir ortama kurulmadı; ileri geçişlerle yamalamak ilk kurulumda gereksiz ara durumlar (önce yanlış yetki, sonra düzeltme) bırakırdı. Kural: taban ilk kalıcı kurulumda donar, sonrasında yalnız ileri geçiş yazılır. Çalıştırıcı değişmiş bir uygulanmış dosyayı zaten reddeder.

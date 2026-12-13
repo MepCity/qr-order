@@ -15,6 +15,7 @@ const root = fileURLToPath(new URL('.', import.meta.url));
 const projects = [
   'apps/api/tsconfig.test.json',
   'apps/storefront/tsconfig.json',
+  'apps/worker/tsconfig.test.json',
   'packages/database/tsconfig.test.json',
   'packages/domain/tsconfig.test.json',
   'packages/guest-theme/tsconfig.json',
@@ -30,6 +31,34 @@ const deepWorkspaceImport = {
   group: ['@qr/*/*', '!@qr/guest-theme/*.css'],
   message: 'Import workspace packages by name only; deep paths bypass the package boundary.',
 };
+
+/** Selectors for every way, besides the two helpers, to set the tenant context (see below). */
+function tenantContextSelectors() {
+  const message =
+    'Set the tenant context only through scopeToTenantOf (apps/api/src/database.ts) or ' +
+    'withTenant (packages/database/src/tenant-context.ts).';
+  const text = [/set_config/i, /qr\s*\.\s*tenant/i, /PGOPTIONS/i, /[?&]options=/i];
+  const pattern = (regex) => '/' + regex.source + '/' + regex.flags;
+  return [
+    ...text.flatMap((regex) => [
+      { selector: `Literal[value=${pattern(regex)}]`, message },
+      { selector: `TemplateElement[value.raw=${pattern(regex)}]`, message },
+    ]),
+    { selector: "Identifier[name='PGOPTIONS']", message },
+    { selector: "Property[key.value='PGOPTIONS']", message },
+    // Session options on a connection config (`new Pool({ options: '-c …' })`), whatever value.
+    {
+      selector: "NewExpression[callee.name=/^(Pool|Client)$/] Property[key.name='options']",
+      message,
+    },
+    {
+      selector:
+        "NewExpression[callee.property.name=/^(Pool|Client)$/] Property[key.name='options']",
+      message,
+    },
+    { selector: "Property[key.name='options'][value.type=/^(Literal|TemplateLiteral)$/]", message },
+  ];
+}
 
 /** Builds a `no-restricted-imports` rule that forbids the given workspace packages. */
 function forbidImports(patterns) {
@@ -133,7 +162,10 @@ export default tseslint.config(
     extends: [tseslint.configs.disableTypeChecked],
     languageOptions: { globals: globals.node },
   },
-  { files: ['apps/api/**/*.ts', 'packages/**/*.ts'], languageOptions: { globals: globals.node } },
+  {
+    files: ['apps/api/**/*.ts', 'apps/worker/**/*.ts', 'packages/**/*.ts'],
+    languageOptions: { globals: globals.node },
+  },
 
   // Storefront application code: React, hooks, accessibility and Next.js. The Playwright specs
   // and config are plain Node and Playwright code, so they are left out.
@@ -242,20 +274,53 @@ export default tseslint.config(
   {
     files: ['apps/api/**/*.ts'],
     rules: forbidImports([
-      { group: ['@qr/storefront', '@qr/storefront/*'], message: 'Apps must not import apps.' },
+      {
+        group: ['@qr/storefront', '@qr/storefront/*', '@qr/worker', '@qr/worker/*'],
+        message: 'Apps must not import apps.',
+      },
     ]),
   },
   {
     files: ['apps/api/src/**/*.ts'],
     rules: forbidImports([
-      { group: ['@qr/storefront', '@qr/storefront/*'], message: 'Apps must not import apps.' },
+      {
+        group: ['@qr/storefront', '@qr/storefront/*', '@qr/worker', '@qr/worker/*'],
+        message: 'Apps must not import apps.',
+      },
       { group: ['@qr/sample-data'], message: 'Sample data is for seeds and tests only.' },
+    ]),
+  },
+  // The cleanup job talks SQL as qr_worker and nothing else: database helpers and sample data
+  // are for its tests only.
+  {
+    files: ['apps/worker/**/*.ts'],
+    rules: forbidImports([
+      {
+        group: ['@qr/api', '@qr/api/*', '@qr/storefront', '@qr/storefront/*'],
+        message: 'Apps must not import apps.',
+      },
+    ]),
+  },
+  {
+    files: ['apps/worker/src/**/*.ts'],
+    rules: forbidImports([
+      {
+        group: ['@qr/api', '@qr/api/*', '@qr/storefront', '@qr/storefront/*'],
+        message: 'Apps must not import apps.',
+      },
+      {
+        group: ['@qr/database', '@qr/sample-data', '@qr/domain'],
+        message: 'The worker runs plain SQL as qr_worker; workspace packages are for its tests.',
+      },
     ]),
   },
   {
     files: ['apps/storefront/**/*.{ts,tsx}'],
     rules: forbidImports([
-      { group: ['@qr/api', '@qr/api/*'], message: 'Apps must not import apps.' },
+      {
+        group: ['@qr/api', '@qr/api/*', '@qr/worker', '@qr/worker/*'],
+        message: 'Apps must not import apps.',
+      },
       {
         group: ['@qr/database', '@qr/sample-data'],
         message: 'The storefront talks to the API only, never to the database packages.',
@@ -265,25 +330,21 @@ export default tseslint.config(
 
   // The tenant context is set by exactly one helper per side: scopeToTenantOf in
   // apps/api/src/database.ts for the guest API, withTenant in packages/database/src/
-  // tenant-context.ts for owner tooling (seed, fixtures, admin writers). The unit tests in
-  // apps/api/test/unit/tenant-scope.test.ts and packages/database/test/unit/tenant-context.test.ts
-  // stay as well: they also catch `SET qr.tenant`. Integration tests call set_config on purpose
-  // to probe row-level security, which is why this rule covers source folders only.
+  // tenant-context.ts for owner tooling (seed, fixtures, admin writers). This rule flags string
+  // literals that could set it any other way while editing; the repo-wide text scan in
+  // packages/database/test/unit/tenant-context.test.ts also catches what ESLint cannot see
+  // (strings split across lines or concatenated). Tests set the context on purpose
+  // to probe row-level security, which is why both cover application code only.
   {
-    files: ['apps/api/src/**/*.ts', 'packages/*/src/**/*.ts'],
+    files: [
+      'apps/*/src/**/*.{ts,tsx,mts,js,mjs}',
+      'apps/*/*.{ts,mts,js,mjs}',
+      'packages/*/src/**/*.{ts,tsx,mts,js,mjs}',
+      'scripts/**/*.{js,mjs}',
+    ],
     ignores: ['apps/api/src/database.ts', 'packages/database/src/tenant-context.ts'],
     rules: {
-      'no-restricted-syntax': [
-        'error',
-        {
-          selector: 'Literal[value=/set_config\\s*\\(/i]',
-          message: 'Set the tenant context through scopeToTenantOf in apps/api/src/database.ts.',
-        },
-        {
-          selector: 'TemplateElement[value.raw=/set_config\\s*\\(/i]',
-          message: 'Set the tenant context through scopeToTenantOf in apps/api/src/database.ts.',
-        },
-      ],
+      'no-restricted-syntax': ['error', ...tenantContextSelectors()],
     },
   },
 

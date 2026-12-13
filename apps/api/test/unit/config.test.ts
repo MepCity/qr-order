@@ -21,6 +21,28 @@ describe('loadConfig', () => {
     expect(Object.isFrozen(config) && Object.isFrozen(config.database)).toBe(true);
   });
 
+  it('trusts no proxy and keeps default rate limits unless configured', () => {
+    const config = loadConfig({ QR_MODE: 'local', QR_DEMO_DATABASE: url });
+    expect(config.proxy).toEqual({ secret: null, addresses: [] });
+    expect(config.rateLimits.sessionPerClient).toEqual({ capacity: 10, perMinute: 10 });
+    expect(config.rateLimits.guestPerClient.capacity).toBeGreaterThan(
+      config.rateLimits.sessionPerClient.capacity,
+    );
+  });
+
+  it('scales rate limits and reads the proxy trust settings', () => {
+    const secret = 'x'.repeat(32);
+    const config = loadConfig({
+      QR_MODE: 'local',
+      QR_DEMO_DATABASE: url,
+      QR_RATE_LIMIT_FACTOR: '2',
+      QR_TRUST_PROXY_SECRET: secret,
+      QR_TRUST_PROXY_ADDRESSES: '127.0.0.1, ::1',
+    });
+    expect(config.rateLimits.sessionPerPoint).toEqual({ capacity: 60, perMinute: 60 });
+    expect(config.proxy).toEqual({ secret, addresses: ['127.0.0.1', '::1'] });
+  });
+
   it('defaults the port', () => {
     expect(loadConfig({ QR_MODE: 'local', QR_DEMO_DATABASE: url }).port).toBe(3180);
   });
@@ -32,6 +54,18 @@ describe('loadConfig', () => {
     [{ QR_MODE: 'local', QR_DEMO_DATABASE: 'mysql://x@127.0.0.1/db' }, ['QR_DEMO_DATABASE']],
     [{ QR_MODE: 'local', QR_DEMO_DATABASE: url, PORT: '70000' }, ['PORT']],
     [{}, ['QR_MODE', 'QR_DEMO_DATABASE']],
+    [
+      { QR_MODE: 'local', QR_DEMO_DATABASE: url, QR_TRUST_PROXY_SECRET: 'short' },
+      ['QR_TRUST_PROXY_SECRET'],
+    ],
+    [
+      { QR_MODE: 'local', QR_DEMO_DATABASE: url, QR_TRUST_PROXY_ADDRESSES: 'proxy.local' },
+      ['QR_TRUST_PROXY_ADDRESSES'],
+    ],
+    [
+      { QR_MODE: 'local', QR_DEMO_DATABASE: url, QR_RATE_LIMIT_FACTOR: '0' },
+      ['QR_RATE_LIMIT_FACTOR'],
+    ],
   ])('refuses to start with invalid environment %#', (env, variables) => {
     const run = () => loadConfig(env);
     expect(run).toThrow(ConfigError);

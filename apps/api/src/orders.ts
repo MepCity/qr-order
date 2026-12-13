@@ -5,12 +5,11 @@ import { issueCode, reviewBasket } from './basket-review.js';
 import { ApiError, conflict, notFound, unauthorized, unprocessable } from './errors.js';
 import { fingerprint } from './fingerprint.js';
 import { sha256Hex } from './hash.js';
-import { boundMenuId, lockMenuItems } from './menu.repository.js';
-import { lockPointChain, type Point } from './point.repository.js';
+import { boundMenuId, pricedItems } from './menu.repository.js';
+import type { Point } from './point.repository.js';
 import type { Basket } from './requests.js';
 import { orderingStatus, pointSettings } from './settings.js';
-import { loadSettingsChain } from './settings.repository.js';
-import { lockOpenVisit, openVisitId, visitSpend } from './visits.repository.js';
+import { joinVisit, touchVisit, visitSpend } from './visits.repository.js';
 
 /** rounds.total_minor is bigint, but line arithmetic and receipts use 32-bit integers. */
 const MAX_ROUND_TOTAL_MINOR = 2147483647;
@@ -20,46 +19,61 @@ interface Guest {
   visit_id: string;
 }
 
+/**
+ * Opens a guest session. Ordering must be open first: a closed point does not open (or keep
+ * alive) a visit. Then the guest joins the point's visit, which an AUTO point opens itself.
+ */
 export async function openGuest(db: PoolClient, p: Point) {
-  const settings = pointSettings(await loadSettingsChain(db, p), p.capabilities);
-  // No row lock: if the visit closes concurrently the new token is simply never valid.
-  const visitId = await openVisitId(db, p);
+  const settings = pointSettings(p.settings, p.capabilities);
   const status = orderingStatus({
     settings,
     timeZone: p.branch.timeZone,
     hasMenu: (await boundMenuId(db, p)) !== null,
-    hasOpenVisit: visitId !== null,
+    visitAvailable: true,
     at: new Date(),
   });
-  if (!visitId) throw conflict('POINT_CLOSED');
   if (!status.open) throw conflict('ORDERING_CLOSED', { reason: status.reason });
+  const visitId = await joinVisit(db, p, settings.resolved.visit);
+  if (!visitId) throw conflict('POINT_CLOSED');
   const token = randomBytes(32).toString('hex');
   const result = await db.query<{ expires_at: Date }>(
-    `INSERT INTO guests (tenant_id, id, visit_id, token_hash, expires_at)
-     VALUES ($1, $2, $3, $4, now() + interval '4 hours') RETURNING expires_at`,
+    `INSERT INTO guests (tenant_id, id, visit_id, token_hash)
+     VALUES ($1, $2, $3, $4) RETURNING expires_at`,
     [p.tenantId, randomUUID(), visitId, sha256Hex(token)],
   );
   return { token, expiresAt: result.rows[0]?.expires_at };
 }
 
+/**
+ * The guest behind a bearer token, if the session is unexpired and its visit is still usable at
+ * this point. A visit that closed, or an AUTO visit past its idle deadline, ends every session
+ * in it; a new AUTO visit starts with no rounds, so earlier guests' orders are never shown.
+ */
 export async function guestAt(db: PoolClient, p: Point, auth?: string): Promise<Guest> {
   if (!auth?.match(/^Bearer [a-f0-9]{64}$/)) throw unauthorized('SESSION_REQUIRED');
   const { rows } = await db.query<Guest>(
     `SELECT g.id, g.visit_id FROM guests g
      JOIN visits v ON (g.tenant_id, g.visit_id) = (v.tenant_id, v.id)
-     WHERE g.token_hash = $1 AND g.expires_at > now() AND v.point_id = $2 AND v.closed_at IS NULL`,
+     WHERE g.token_hash = $1 AND g.expires_at > now() AND v.point_id = $2 AND v.closed_at IS NULL
+       AND (v.idle_minutes IS NULL OR idle_deadline(v.last_activity_at, v.idle_minutes) > now())`,
     [sha256Hex(auth.slice(7)), p.id],
   );
   if (!rows[0]) throw unauthorized('SESSION_INVALID');
   return rows[0];
 }
 
+/**
+ * What a guest sees of a round. The settings snapshot, point, menu and fingerprint stay on the
+ * server: they are for staff, audits and replays, not for the guest.
+ */
 interface ReceiptHead {
   id: string;
   state: string;
-  note: string;
-  policy: unknown;
+  method: string;
+  currency: string;
   totalMinor: number;
+  note: string;
+  createdAt: Date;
 }
 interface ReceiptLine {
   productId: string;
@@ -75,7 +89,8 @@ export async function receipt(
   id: string,
 ): Promise<ReceiptHead & { items: ReceiptLine[] }> {
   const head = await db.query<ReceiptHead>(
-    `SELECT id, state, note, policy, total_minor::int AS "totalMinor"
+    `SELECT id, state, payment_method AS method, currency, total_minor::int AS "totalMinor",
+            note, created_at AS "createdAt"
      FROM rounds WHERE guest_id = $1 AND id = $2`,
     [g.id, id],
   );
@@ -114,19 +129,20 @@ export async function place(db: PoolClient, p: Point, g: Guest, key: string, inp
     return receipt(db, g, prior.id);
   }
 
-  // Locks first, then reads: everything below is what stays true until commit.
-  const capabilities = await lockPointChain(db, p);
-  const settings = pointSettings(await loadSettingsChain(db, p), capabilities);
+  // Consistency without locking the hierarchy: `p` (point, chain, capabilities, settings) was
+  // read in one statement, so `settings` is one snapshot and its version is compared with what
+  // the guest saw. The round stores exactly this snapshot. A concurrent settings change either
+  // committed before that statement (the version differs: POLICY_CHANGED) or after it (this round
+  // is consistently the old snapshot). The visit row lock below serialises rounds per visit.
+  const settings = pointSettings(p.settings, p.capabilities);
   const { resolved } = settings;
-  const limit = resolved.ordering.spendLimitMinor;
-  if (!(await lockOpenVisit(db, p, g.visit_id, limit !== null)))
-    throw unauthorized('SESSION_INVALID');
+  if (!(await touchVisit(db, g.visit_id))) throw unauthorized('SESSION_INVALID');
   const menuId = await boundMenuId(db, p);
   const status = orderingStatus({
     settings,
     timeZone: p.branch.timeZone,
     hasMenu: menuId !== null,
-    hasOpenVisit: true,
+    visitAvailable: true,
     at: new Date(),
   });
   if (!status.open || !menuId)
@@ -140,7 +156,7 @@ export async function place(db: PoolClient, p: Point, g: Guest, key: string, inp
     new Date(),
   );
 
-  const products = await lockMenuItems(
+  const products = await pricedItems(
     db,
     menuId,
     input.items.map((i) => i.productId),
@@ -171,6 +187,7 @@ export async function place(db: PoolClient, p: Point, g: Guest, key: string, inp
   });
   const total = sumCents(lines.map((i) => i.total));
   if (total > MAX_ROUND_TOTAL_MINOR) throw unprocessable('TOTAL_LIMIT');
+  const limit = resolved.ordering.spendLimitMinor;
   if (limit !== null && (await visitSpend(db, g.visit_id)) + total > limit)
     throw unprocessable('SPEND_LIMIT');
 
@@ -181,17 +198,26 @@ export async function place(db: PoolClient, p: Point, g: Guest, key: string, inp
       ? 'AWAITING_ROOM_APPROVAL'
       : 'AWAITING_STAFF';
   await db.query(
-    `INSERT INTO rounds (tenant_id, id, visit_id, guest_id, menu_id, request_key, fingerprint, policy, state, total_minor, note)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+    `INSERT INTO rounds (tenant_id, id, visit_id, guest_id, branch_id, area_id, point_id,
+       point_label, menu_id, currency, request_key, fingerprint, payment_method, settings_version,
+       settings, state, total_minor, note)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
     [
       p.tenantId,
       id,
       g.visit_id,
       g.id,
+      p.branchId,
+      p.areaId,
+      p.id,
+      p.label,
       menuId,
+      p.branch.currency,
       key,
       hash,
-      { ...snapshot, settings: resolved },
+      snapshot.method,
+      settings.version,
+      resolved,
       state,
       total,
       input.note,

@@ -98,7 +98,8 @@ describe('HTTP boundary', () => {
       level: 'info',
       event: 'http_request',
       method: 'GET',
-      path: '/v1/q/~' + sha(cafe).slice(0, 12) + '/menu',
+      route: '/v1/q/:token/menu',
+      point: sha(cafe).slice(0, 12),
       status: 200,
       aborted: false,
     });
@@ -108,6 +109,37 @@ describe('HTTP boundary', () => {
     expect(api.logs.find((l) => l.requestId === failed.headers.get('x-request-id'))).toMatchObject({
       status: 404,
     });
+  });
+
+  it('routes exactly: other spellings of a guest path are 404 and never log the token', async () => {
+    const variants = [
+      '/V1/Q/' + cafe + '/menu',
+      '/v1/Q/' + cafe + '/menu',
+      '/v1/q/' + cafe + '/MENU',
+      '//v1/q/' + cafe + '/menu',
+      '/v1//q/' + cafe + '/menu',
+      '/v1/q/' + cafe + '/menu/',
+      '/v1/q/' + cafe + '//menu',
+      '/v1/q/' + cafe + '%2Fmenu',
+      '/v1/q/' + cafe + '/menu;x',
+    ];
+    const ids: string[] = [];
+    for (const variant of variants) {
+      const id = 'variant-' + randomBytes(4).toString('hex');
+      ids.push(id);
+      const r = await fetch(api.origin + variant, { headers: { 'X-Request-Id': id } });
+      expect({ variant, status: r.status }).toEqual({ variant, status: 404 });
+      const body = await r.text();
+      expect(body).not.toContain(cafe);
+      expect(JSON.parse(body)).toEqual({ statusCode: 404, message: expect.any(String) });
+    }
+    const sessions = await fetch(api.origin + '/V1/Q/' + cafe + '/sessions', { method: 'POST' });
+    expect(sessions.status).toBe(404);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    for (const id of ids)
+      expect(api.logs.find((l) => l.requestId === id)).toMatchObject({ route: 'UNMATCHED' });
+    expect(JSON.stringify(api.logs)).not.toContain(cafe);
+    expect(JSON.stringify(api.logs).toLowerCase()).not.toContain(cafe.toLowerCase());
   });
 
   it('reports liveness and readiness outside /v1', async () => {

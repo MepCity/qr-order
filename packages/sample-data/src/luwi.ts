@@ -104,6 +104,12 @@ function kadikoyMenuSections(): SectionDefinition[] {
 
 const methods = (...list: PaymentMethod[]): SettingsDocument => ({ payment: { methods: list } });
 
+/**
+ * Café tables open their visit with the first scan and close it after 45 quiet minutes; hotel
+ * rooms are opened by staff at check-in (STAFF until verified stays exist, stage H).
+ */
+const AUTO_TABLES = { mode: 'AUTO', idleMinutes: 45 } as const;
+
 const branch = {
   currency: 'TRY',
   timeZone: 'Europe/Istanbul',
@@ -114,7 +120,7 @@ const branch = {
 export const luwi: TenantDefinition = {
   name: 'Luwi House Coffee',
   capabilities: ['ONLINE', 'PAY_LATER', 'ROOM_CHARGE'],
-  settings: methods('ONLINE', 'PAY_LATER', 'ROOM_CHARGE'),
+  settings: { ...methods('ONLINE', 'PAY_LATER', 'ROOM_CHARGE'), visit: AUTO_TABLES },
   products: luwiProducts(),
   menus: [
     { key: 'atasehir', name: 'Ataşehir', sections: atasehirSections() },
@@ -143,7 +149,7 @@ export const luwi: TenantDefinition = {
             {
               // Rooms of the Livinton Hotel above the branch.
               name: 'Otel',
-              settings: methods('ONLINE', 'ROOM_CHARGE'),
+              settings: { ...methods('ONLINE', 'ROOM_CHARGE'), visit: { mode: 'STAFF' } },
               points: [{ alias: 'oda-204', label: 'Oda 204', kind: 'ROOM' }],
             },
           ],

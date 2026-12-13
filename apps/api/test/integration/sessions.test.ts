@@ -43,7 +43,8 @@ describe('sessions', () => {
     await owned(
       api,
       tenantOf('salon-12'),
-      "UPDATE guests SET expires_at = now() - interval '1 minute' WHERE token_hash = $1",
+      `UPDATE guests SET created_at = created_at - interval '5 hours',
+         expires_at = now() - interval '1 minute' WHERE token_hash = $1`,
       [sha(a)],
     );
     const expired = await submit(cafe, a, cart);

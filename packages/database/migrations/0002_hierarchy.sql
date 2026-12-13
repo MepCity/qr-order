@@ -1,9 +1,13 @@
 -- Tenant -> brand -> branch -> area -> service point, the QR links that lead to a point and one
--- settings document per node.
+-- settings document per node, with its append-only history.
 --
 -- Every tenant-owned row carries tenant_id and is referenced through (tenant_id, id), so a row of
 -- one tenant can never point at a row of another. Row-level security is enabled and forced on
 -- every table, the owner included.
+--
+-- Hierarchy rows are archived (archived_at), never deleted, once anything refers to them: past
+-- rounds keep pointing at the branch, area and point they were ordered at. updated_at is
+-- maintained by touch_updated_at().
 
 CREATE TABLE tenants (
   id uuid PRIMARY KEY,
@@ -12,8 +16,10 @@ CREATE TABLE tenants (
   -- is maintained by hand. Settings can only narrow it.
   payment_capabilities text[] NOT NULL DEFAULT '{}'
     CHECK (payment_capabilities <@ ARRAY['ONLINE', 'PAY_LATER', 'ROOM_CHARGE', 'ON_DELIVERY']),
-  created_at timestamptz NOT NULL DEFAULT now()
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TRIGGER touch BEFORE UPDATE ON tenants FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 ALTER TABLE tenants ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON tenants USING (id = current_tenant());
 
@@ -23,8 +29,12 @@ CREATE TABLE brands (
   name text NOT NULL CHECK (btrim(name) <> ''),
   -- Key of the guest theme (@qr/guest-theme). Unknown keys fall back to the neutral theme.
   theme text NOT NULL DEFAULT 'default' CHECK (theme ~ '^[a-z0-9][a-z0-9-]{0,31}$'),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  archived_at timestamptz CHECK (archived_at >= created_at),
   PRIMARY KEY (tenant_id, id)
 );
+CREATE TRIGGER touch BEFORE UPDATE ON brands FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 ALTER TABLE brands ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON brands USING (tenant_id = current_tenant());
 
@@ -35,15 +45,20 @@ CREATE TABLE branches (
   name text NOT NULL CHECK (btrim(name) <> ''),
   -- Mirrors CURRENCIES in @qr/domain: all use two minor-unit digits.
   currency text NOT NULL CHECK (currency IN ('TRY', 'EUR', 'USD', 'GBP')),
-  -- IANA zone name. Its existence is checked by the writer (isTimeZone in @qr/domain).
+  -- IANA zone name. Its existence is checked by the writer (isTimeZone in @qr/domain); a stored
+  -- zone the runtime does not know closes ordering instead of failing requests.
   time_zone text NOT NULL CHECK (time_zone ~ '^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+)*$'),
   locales text[] NOT NULL CHECK (is_locale_list(locales)),
   default_locale text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  archived_at timestamptz CHECK (archived_at >= created_at),
   PRIMARY KEY (tenant_id, id),
   CHECK (default_locale = ANY (locales)),
   FOREIGN KEY (tenant_id, brand_id) REFERENCES brands (tenant_id, id)
 );
 CREATE INDEX branches_brand ON branches (tenant_id, brand_id);
+CREATE TRIGGER touch BEFORE UPDATE ON branches FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 ALTER TABLE branches ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON branches USING (tenant_id = current_tenant());
 
@@ -52,11 +67,15 @@ CREATE TABLE areas (
   id uuid NOT NULL,
   branch_id uuid NOT NULL,
   name text NOT NULL CHECK (btrim(name) <> ''),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  archived_at timestamptz CHECK (archived_at >= created_at),
   PRIMARY KEY (tenant_id, id),
   -- Lets a service point prove that its area belongs to its own branch.
   UNIQUE (tenant_id, branch_id, id),
   FOREIGN KEY (tenant_id, branch_id) REFERENCES branches (tenant_id, id)
 );
+CREATE TRIGGER touch BEFORE UPDATE ON areas FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 ALTER TABLE areas ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON areas USING (tenant_id = current_tenant());
 
@@ -71,12 +90,18 @@ CREATE TABLE service_points (
   kind text NOT NULL CHECK (kind ~ '^[A-Z][A-Z_]{1,31}$'),
   -- Display only. The QR token, not the label, identifies the point.
   label text NOT NULL CHECK (btrim(label) <> ''),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  archived_at timestamptz CHECK (archived_at >= created_at),
   PRIMARY KEY (tenant_id, id),
   FOREIGN KEY (tenant_id, branch_id) REFERENCES branches (tenant_id, id),
   FOREIGN KEY (tenant_id, branch_id, area_id) REFERENCES areas (tenant_id, branch_id, id)
 );
 CREATE INDEX service_points_branch ON service_points (tenant_id, branch_id);
-CREATE INDEX service_points_area ON service_points (tenant_id, area_id) WHERE area_id IS NOT NULL;
+CREATE INDEX service_points_area ON service_points (tenant_id, branch_id, area_id)
+  WHERE area_id IS NOT NULL;
+CREATE TRIGGER touch BEFORE UPDATE ON service_points
+  FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 ALTER TABLE service_points ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON service_points USING (tenant_id = current_tenant());
 
@@ -93,7 +118,7 @@ CREATE TABLE qr_links (
   FOREIGN KEY (tenant_id, point_id) REFERENCES service_points (tenant_id, id)
 );
 CREATE UNIQUE INDEX qr_links_token ON qr_links (token_hash);
-CREATE INDEX qr_links_point ON qr_links (tenant_id, point_id) WHERE revoked_at IS NULL;
+CREATE INDEX qr_links_point ON qr_links (tenant_id, point_id);
 ALTER TABLE qr_links ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON qr_links USING (tenant_id = current_tenant());
 
@@ -108,6 +133,7 @@ CREATE TABLE settings (
   -- Incremented by every write (optimistic concurrency for editors). The settings version a guest
   -- sees is a hash of the documents themselves, see settingsVersionInput in @qr/domain.
   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+  created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   branch_id uuid GENERATED ALWAYS AS (CASE WHEN scope_type = 'BRANCH' THEN scope_id END) STORED,
   area_id uuid GENERATED ALWAYS AS (CASE WHEN scope_type = 'AREA' THEN scope_id END) STORED,
@@ -118,5 +144,36 @@ CREATE TABLE settings (
   FOREIGN KEY (tenant_id, area_id) REFERENCES areas (tenant_id, id),
   FOREIGN KEY (tenant_id, point_id) REFERENCES service_points (tenant_id, id)
 );
+-- The generated scope columns are foreign keys; without these an archive or delete of a node
+-- would scan every settings row of the tenant.
+CREATE INDEX settings_branch ON settings (tenant_id, branch_id) WHERE branch_id IS NOT NULL;
+CREATE INDEX settings_area ON settings (tenant_id, area_id) WHERE area_id IS NOT NULL;
+CREATE INDEX settings_point ON settings (tenant_id, point_id) WHERE point_id IS NOT NULL;
+CREATE TRIGGER touch BEFORE UPDATE ON settings FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 ALTER TABLE settings ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON settings USING (tenant_id = current_tenant());
+
+-- Every accepted settings write, in the same transaction as the write (putSettings). Append-only:
+-- the trigger below refuses UPDATE, DELETE and TRUNCATE for every role.
+CREATE TABLE settings_history (
+  tenant_id uuid NOT NULL REFERENCES tenants (id),
+  id bigint GENERATED ALWAYS AS IDENTITY,
+  scope_type text NOT NULL CHECK (scope_type IN ('TENANT', 'BRANCH', 'AREA', 'POINT')),
+  scope_id uuid NOT NULL,
+  -- settings.version after the write.
+  version integer NOT NULL CHECK (version > 0),
+  -- NULL when the node had no document before.
+  old_document jsonb CHECK (old_document IS NULL OR jsonb_typeof(old_document) = 'object'),
+  new_document jsonb NOT NULL CHECK (jsonb_typeof(new_document) = 'object'),
+  -- Who changed it. Unknown until staff accounts exist (stage D), which will add the reference.
+  actor_id uuid,
+  changed_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, id),
+  UNIQUE (tenant_id, scope_type, scope_id, version)
+);
+CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON settings_history
+  FOR EACH ROW EXECUTE FUNCTION reject_change();
+CREATE TRIGGER append_only_truncate BEFORE TRUNCATE ON settings_history
+  FOR EACH STATEMENT EXECUTE FUNCTION reject_change();
+ALTER TABLE settings_history ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_scope ON settings_history USING (tenant_id = current_tenant());

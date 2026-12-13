@@ -4,12 +4,18 @@ import { QrCode } from 'lucide-react';
 import type { Lang, MenuData } from '../types';
 import Menu from './Menu';
 import { TOKEN_PATTERN, isApiMenu, toMenuData } from './menuData';
+import { menuRetryDelay, pause } from './menuRetry';
 import Shopping from './Shopping';
+import { forgetLegacyKeys, storageSlot } from './storageSlot';
+
+type Loaded = { data: MenuData; slot: string | null };
 
 export default function Storefront({ token: code }: { token: string }) {
   const [lang, setLang] = useState<Lang>('tr');
   const [attempt, retry] = useState(0);
-  const [state, setState] = useState<MenuData | 'loading' | 'invalid' | 'unavailable'>('loading');
+  const [state, setState] = useState<Loaded | 'loading' | 'invalid' | 'unavailable' | 'busy'>(
+    'loading',
+  );
   useEffect(() => {
     try {
       if (sessionStorage.getItem('menu-language') === 'en') setLang('en');
@@ -18,7 +24,8 @@ export default function Storefront({ token: code }: { token: string }) {
   useEffect(() => {
     document.documentElement.lang = lang;
     document.title =
-      (typeof state === 'object' ? state.venue + ' · ' : '') + (lang === 'tr' ? 'Menü' : 'Menu');
+      (typeof state === 'object' ? state.data.venue + ' · ' : '') +
+      (lang === 'tr' ? 'Menü' : 'Menu');
   }, [lang, state]);
   useEffect(() => {
     if (!TOKEN_PATTERN.test(code)) {
@@ -26,29 +33,45 @@ export default function Storefront({ token: code }: { token: string }) {
       return;
     }
     const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]);
     // Names come localised from the API; the language switch stays instant, so the branch default
     // and English are fetched together. Unknown locales fall back to the branch default.
     const fetchMenu = async (locale: string) => {
-      const response = await fetch('/api/v1/q/' + code + '/menu?locale=' + locale, {
-        cache: 'no-store',
-        signal,
-      });
-      if (response.status === 404) return 'invalid' as const;
-      if (!response.ok) throw Error();
-      const body: unknown = await response.json();
-      if (!isApiMenu(body)) throw Error();
-      return body;
+      for (let attempt = 0; ; attempt++) {
+        const response = await fetch('/api/v1/q/' + code + '/menu?locale=' + locale, {
+          cache: 'no-store',
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
+        });
+        if (response.status === 404) return 'invalid' as const;
+        if (response.status === 429) {
+          const wait = menuRetryDelay(response.headers.get('Retry-After'), attempt);
+          if (wait === undefined) return 'busy' as const;
+          await pause(wait, controller.signal);
+          continue;
+        }
+        if (!response.ok) throw Error();
+        const body: unknown = await response.json();
+        if (!isApiMenu(body)) throw Error();
+        return body;
+      }
     };
     async function load() {
       try {
-        const [primary, english] = await Promise.all([fetchMenu('tr'), fetchMenu('en')]);
+        forgetLegacyKeys();
+        const [primary, english, slot] = await Promise.all([
+          fetchMenu('tr'),
+          fetchMenu('en'),
+          storageSlot(code),
+        ]);
+        if (controller.signal.aborted) return;
         if (primary === 'invalid' || english === 'invalid') {
           setState('invalid');
           return;
         }
-        const data: MenuData = toMenuData(primary, english);
-        if (!controller.signal.aborted) setState(data);
+        if (primary === 'busy' || english === 'busy') {
+          setState('busy');
+          return;
+        }
+        setState({ data: toMenuData(primary, english), slot });
       } catch {
         if (!controller.signal.aborted) setState('unavailable');
       }
@@ -65,6 +88,7 @@ export default function Storefront({ token: code }: { token: string }) {
     );
   if (typeof state === 'string') {
     const invalid = state === 'invalid';
+    const busy = state === 'busy';
     return (
       <main className="pointState" data-testid="point-error">
         <QrCode size={40} />
@@ -73,18 +97,26 @@ export default function Storefront({ token: code }: { token: string }) {
             ? tr
               ? 'Bu QR kod tanınmadı'
               : 'Unknown QR code'
-            : tr
-              ? 'Menüye ulaşılamıyor'
-              : 'Menu unavailable'}
+            : busy
+              ? tr
+                ? 'Şu anda çok yoğunuz'
+                : 'We are very busy right now'
+              : tr
+                ? 'Menüye ulaşılamıyor'
+                : 'Menu unavailable'}
         </h1>
         <p>
           {invalid
             ? tr
               ? 'Masanızdaki veya odanızdaki kodu yeniden okutun.'
               : 'Scan the code at your table or in your room again.'
-            : tr
-              ? 'Bağlantınızı kontrol edip tekrar deneyin.'
-              : 'Check your connection and try again.'}
+            : busy
+              ? tr
+                ? 'Birkaç saniye sonra tekrar deneyin.'
+                : 'Please try again in a few seconds.'
+              : tr
+                ? 'Bağlantınızı kontrol edip tekrar deneyin.'
+                : 'Check your connection and try again.'}
         </p>
         {!invalid && (
           <button
@@ -100,11 +132,11 @@ export default function Storefront({ token: code }: { token: string }) {
     );
   }
   return (
-    <Shopping data={state} code={code} lang={lang}>
+    <Shopping data={state.data} code={code} slot={state.slot} lang={lang}>
       {(props) => (
         <Menu
           {...props}
-          data={state}
+          data={state.data}
           lang={lang}
           onLangChange={(language) => {
             setLang(language);
