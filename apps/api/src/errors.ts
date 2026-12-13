@@ -1,0 +1,59 @@
+export type ErrorCode =
+  | 'INVALID_REQUEST'
+  | 'INVALID_JSON'
+  | 'UNSUPPORTED_MEDIA_TYPE'
+  | 'PAYLOAD_TOO_LARGE'
+  | 'SESSION_REQUIRED'
+  | 'SESSION_INVALID'
+  | 'UNKNOWN_POINT'
+  | 'ORDER_NOT_FOUND'
+  | 'NOT_FOUND'
+  | 'POINT_CLOSED'
+  | 'POLICY_CHANGED'
+  | 'METHOD_UNAVAILABLE'
+  | 'ITEM_UNAVAILABLE'
+  | 'PRICE_CHANGED'
+  | 'REQUEST_KEY_REUSED'
+  | 'IN_PROGRESS'
+  | 'TOTAL_LIMIT'
+  | 'REQUEST_FAILED'
+  | 'NOT_READY'
+  | 'INTERNAL';
+
+export type ItemIssueReason = 'PRICE_CHANGED' | 'ITEM_UNAVAILABLE';
+
+export interface ItemIssue {
+  readonly productId: string;
+  readonly reason: ItemIssueReason;
+  /** Present for PRICE_CHANGED: the server price the guest should confirm. */
+  readonly currentUnitMinor?: number;
+}
+
+export interface ErrorDetails {
+  readonly items: readonly ItemIssue[];
+}
+
+export interface ErrorBody {
+  readonly statusCode: number;
+  readonly message: ErrorCode;
+  readonly details?: ErrorDetails;
+}
+
+/** An expected failure with a stable code. Anything else is reported as 500 INTERNAL. */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: ErrorCode,
+    readonly details?: ErrorDetails,
+    readonly retryAfterSeconds?: number,
+  ) {
+    super(code);
+    this.name = 'ApiError';
+  }
+}
+
+export const badRequest = (code: ErrorCode = 'INVALID_REQUEST') => new ApiError(400, code);
+export const unauthorized = (code: ErrorCode) => new ApiError(401, code);
+export const notFound = (code: ErrorCode) => new ApiError(404, code);
+export const conflict = (code: ErrorCode, details?: ErrorDetails) =>
+  new ApiError(409, code, details);

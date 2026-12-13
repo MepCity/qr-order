@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { priceLine, sumCents } from '../src/index.js';
+import { MIN_UNIT_PRICE_MINOR, priceLine, sumCents } from '../src/index.js';
 
 describe('sumCents', () => {
   it('preserves exact minor units, including zero and the safe upper bound', () => {
@@ -34,11 +34,20 @@ describe('priceLine', () => {
     expect(Object.isFrozen(result)).toBe(true);
   });
 
-  it('accepts free items and defaults to an empty note', () => {
-    expect(priceLine({ unitPriceCents: 0, quantity: 20 })).toMatchObject({
+  it('defaults to an empty note and accepts free extras on a priced item', () => {
+    expect(priceLine({ unitPriceCents: 1, quantity: 20, extraCents: [0] })).toMatchObject({
       note: '',
-      totalCents: 0,
+      totalCents: 20,
     });
+  });
+
+  // Matches products.price_minor > 0 and lines.unit_minor > 0 in the database.
+  it('rejects a free sold item', () => {
+    expect(MIN_UNIT_PRICE_MINOR).toBe(1);
+    expect(() => priceLine({ unitPriceCents: 0, quantity: 1 })).toThrow(RangeError);
+    expect(() => priceLine({ unitPriceCents: 0, quantity: 1, extraCents: [100] })).toThrow(
+      RangeError,
+    );
   });
 
   it('keeps distinct notes for the same base item', () => {

@@ -1,38 +1,46 @@
-import { BadRequestException } from '@nestjs/common';
 import { z } from 'zod';
-import { PAYMENT_METHODS } from '@qr/domain';
+import { MIN_UNIT_PRICE_MINOR, ORDER_LIMITS, PAYMENT_METHODS, normalizeNote } from '@qr/domain';
+import { badRequest } from './errors.js';
 
 const note = z
   .string()
-  .normalize()
-  .trim()
-  .refine((s) => !s.includes('\0') && [...s].length <= 300)
+  .transform((raw, ctx) => {
+    try {
+      return normalizeNote(raw);
+    } catch {
+      ctx.issues.push({ code: 'custom', message: 'INVALID_NOTE', input: raw });
+      return z.NEVER;
+    }
+  })
   .default('');
+
 export const codeSchema = z.string().regex(/^[a-z0-9-]{3,64}$/);
 export const requestKey = z.uuid();
+
+const line = z.strictObject({
+  productId: z
+    .string()
+    .min(1)
+    .max(100)
+    .regex(/^[a-z0-9-]+$/),
+  expectedUnitMinor: z.int().min(MIN_UNIT_PRICE_MINOR),
+  quantity: z.int().min(ORDER_LIMITS.minQuantity).max(ORDER_LIMITS.maxQuantity),
+  note,
+});
+
+// The same product may appear on several lines (e.g. different notes or guests' shares);
+// each line is priced and stored separately.
 export const basket = z.strictObject({
   payment: z.enum(PAYMENT_METHODS),
   policyVersion: z.int().positive(),
   note,
-  items: z
-    .array(
-      z.strictObject({
-        productId: z
-          .string()
-          .min(1)
-          .max(100)
-          .regex(/^[a-z0-9-]+$/),
-        expectedUnitMinor: z.int().positive(),
-        quantity: z.int().min(1).max(20),
-        note,
-      }),
-    )
-    .min(1)
-    .max(40),
+  items: z.array(line).min(ORDER_LIMITS.minLines).max(ORDER_LIMITS.maxLines),
 });
+
 export type Basket = z.output<typeof basket>;
+
 export function parse<T extends z.ZodType>(schema: T, raw: unknown): z.output<T> {
   const result = schema.safeParse(raw);
-  if (!result.success) throw new BadRequestException('INVALID_REQUEST');
+  if (!result.success) throw badRequest();
   return result.data;
 }

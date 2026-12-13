@@ -27,6 +27,8 @@ CREATE TABLE categories (
  tenant_id uuid NOT NULL REFERENCES venues, id text NOT NULL, position integer NOT NULL,
  name text NOT NULL, name_en text NOT NULL, PRIMARY KEY(tenant_id,id)
 );
+-- Positive prices, 1-20 quantities and 300-character notes mirror ORDER_LIMITS and
+-- MIN_UNIT_PRICE_MINOR in @qr/domain; the database is the last line of defence.
 CREATE TABLE products (
  tenant_id uuid NOT NULL REFERENCES venues, id text NOT NULL, category_id text NOT NULL,
  name text NOT NULL, name_en text NOT NULL,
@@ -74,8 +76,13 @@ BEGIN
 END $$;
 GRANT SELECT ON venues,points,visits,guests,categories,products,rounds,lines TO qr_runtime;
 GRANT INSERT ON guests,rounds,lines,outbox TO qr_runtime;
--- FOR SHARE requires UPDATE privilege. No permissive UPDATE policies for this role
--- beyond the read policy, so restrict the additional privilege to key columns.
+-- Row locks exist only in the order transaction (place() in src/orders.ts): FOR SHARE on the
+-- point, the open visit and the ordered products keeps the policy, visit and prices the round is
+-- priced against stable until commit. Menu, session and receipt reads take no row locks.
+-- FOR SHARE requires UPDATE privilege on at least one column, and those three tables are still
+-- locked, so the grant stays, limited to the key column. tenant_scope is FOR ALL and would
+-- also allow that UPDATE; the RESTRICTIVE policies below make every UPDATE fail its check while
+-- still letting FOR SHARE see the rows. Other columns, other tables and DELETE are not granted.
 GRANT UPDATE(id) ON visits,points,products TO qr_runtime;
 CREATE POLICY visit_immutable ON visits AS RESTRICTIVE FOR UPDATE USING(true) WITH CHECK(false);
 CREATE POLICY point_immutable ON points AS RESTRICTIVE FOR UPDATE USING(true) WITH CHECK(false);

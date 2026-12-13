@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "vitest run test/unit.test.ts",
+    "test": "vitest run test/unit",
     "integration": "vitest run test/integration.test.ts",
     "start": "node dist/main.js",
     "typecheck": "tsc -p tsconfig.test.json"

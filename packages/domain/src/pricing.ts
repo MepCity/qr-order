@@ -1,3 +1,6 @@
+import { MIN_UNIT_PRICE_MINOR, ORDER_LIMITS } from './limits.js';
+import { normalizeNote } from './note.js';
+
 /** All prices are nonnegative integers in the currency's minor unit (kuruş for TRY). */
 function checkedCents(value: number): number {
   if (!Number.isSafeInteger(value) || value < 0) {
@@ -13,7 +16,7 @@ export function sumCents(amounts: readonly number[]): number {
 }
 
 export interface LineInput {
-  /** Base price from the trusted catalogue, before extras. */
+  /** Base price from the trusted catalogue, before extras. At least MIN_UNIT_PRICE_MINOR. */
   readonly unitPriceCents: number;
   readonly quantity: number;
   /** Each selected extra applies to every unit of this line. */
@@ -31,15 +34,17 @@ export interface PricedLine {
 
 export function priceLine(input: LineInput): PricedLine {
   const { unitPriceCents: base, quantity, extraCents = [], note = '' } = input;
-  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 20) {
-    throw new RangeError('Ürün adedi 1 ile 20 arasında bir tam sayı olmalıdır.');
+  const { minQuantity, maxQuantity } = ORDER_LIMITS;
+  if (!Number.isInteger(quantity) || quantity < minQuantity || quantity > maxQuantity) {
+    throw new RangeError(
+      `Ürün adedi ${minQuantity} ile ${maxQuantity} arasında bir tam sayı olmalıdır.`,
+    );
+  }
+  if (checkedCents(base) < MIN_UNIT_PRICE_MINOR) {
+    throw new RangeError('Satılan ürünün fiyatı sıfır olamaz.');
   }
   if (typeof note !== 'string') throw new TypeError('Ürün notu metin olmalıdır.');
-  const normalized = note.replace(/\r\n?/g, '\n').trim();
-  // Count Unicode code points so a supplementary character counts once.
-  if (Array.from(normalized).length > 300) {
-    throw new RangeError('Ürün notu en fazla 300 karakter olabilir.');
-  }
+  const normalized = normalizeNote(note);
 
   const unitPriceCents = sumCents([base, sumCents(extraCents)]);
   return Object.freeze({
