@@ -1,0 +1,346 @@
+import { expect, test, type Browser, type Page, type Route } from '@playwright/test';
+
+const ordersPath = '**/api/v1/points/salon-12/orders';
+const isOrder = (url: string) => new URL(url).pathname === '/api/v1/points/salon-12/orders';
+
+async function quickAdd(page: Page, ...ids: string[]) {
+  for (const id of ids) {
+    await page.getByTestId('search').fill('');
+    const add = page.getByTestId('quick-add-' + id);
+    await add.scrollIntoViewIfNeeded();
+    await add.click();
+  }
+}
+
+async function openBag(page: Page, code = 'salon-12', ...ids: string[]) {
+  await page.goto('/' + code);
+  await quickAdd(page, ...(ids.length ? ids : ['iced-latte']));
+  await page.getByTestId('view-cart').click();
+  await expect(page.getByTestId('submit-order')).toBeVisible();
+}
+
+/** Lets the real API record the order, then drops the response on the way to the browser. */
+async function loseFirstResponse(route: Route, seen: { key: string | null; id: string }[]) {
+  const response = await route.fetch();
+  const body = await response.json();
+  seen.push({ key: await route.request().headerValue('idempotency-key'), id: body.id });
+  if (seen.length === 1) await route.abort('connectionreset');
+  else await route.fulfill({ response });
+}
+
+function newContext(browser: Browser) {
+  const { baseURL, viewport, locale, isMobile, hasTouch } = test.info().project.use;
+  return browser.newContext({ baseURL, viewport, locale, isMobile, hasTouch });
+}
+
+test('Kök adres karşılama sayfasıdır ve sipariş sunmaz', async ({ page }) => {
+  const api: string[] = [];
+  page.on('request', (r) => {
+    if (r.url().includes('/api/')) api.push(r.url());
+  });
+  await page.goto('/');
+  const landing = page.getByTestId('landing');
+  await expect(landing.getByRole('heading', { level: 1 })).toHaveText('Menü için QR kodunu okutun');
+  await expect(landing).toContainText('Scan the QR code');
+  await expect(page.getByRole('button')).toHaveCount(0);
+  await expect(page.getByTestId('open-cart')).toHaveCount(0);
+  await expect(page.getByTestId('submit-order')).toHaveCount(0);
+  await expect(page.locator('[data-testid^="product-"]')).toHaveCount(0);
+  await expect(page.locator('img')).toHaveCount(0);
+  expect(api).toEqual([]);
+  await page.goto('/salon-12/yok');
+  await expect(page.getByTestId('not-found')).toContainText('Sayfa bulunamadı');
+});
+
+test('Sayfalar sıkı CSP altında ihlal olmadan çalışır', async ({ page }) => {
+  await page.addInitScript(() => {
+    const seen: string[] = [];
+    (window as unknown as { cspViolations: string[] }).cspViolations = seen;
+    document.addEventListener('securitypolicyviolation', (e) =>
+      seen.push(e.violatedDirective + ' ' + e.blockedURI),
+    );
+  });
+  const errors: string[] = [];
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(m.text());
+  });
+  for (const path of ['/', '/salon-12']) {
+    const response = await page.goto(path);
+    const policy = (await response?.headerValue('content-security-policy')) ?? '';
+    expect(policy).toContain("default-src 'self'");
+    expect(policy).toMatch(/script-src 'self' 'nonce-[^']+' 'strict-dynamic'/);
+    expect(policy).not.toContain('unsafe-inline');
+    expect(await response?.headerValue('permissions-policy')).toContain('camera=()');
+    expect(await response?.headerValue('strict-transport-security')).toContain('max-age=');
+  }
+  await page.getByTestId('product-iced-latte').click();
+  await page.getByTestId('add-item').click();
+  await page.getByTestId('view-cart').click();
+  await page.getByTestId('submit-order').click();
+  await expect(page.getByTestId('receipt')).toBeVisible();
+  expect(
+    await page.evaluate(() => (window as unknown as { cspViolations: string[] }).cspViolations),
+  ).toEqual([]);
+  expect(errors.filter((text) => /Content Security Policy|CSP/i.test(text))).toEqual([]);
+});
+
+test('Aynı masada iki cihaz ayrı turlar halinde sipariş verir', async ({ browser }) => {
+  const first = await newContext(browser);
+  const second = await newContext(browser);
+  try {
+    const pages = [await first.newPage(), await second.newPage()];
+    const ids: string[] = [];
+    for (const [i, page] of pages.entries()) {
+      await openBag(page, 'salon-12', i === 0 ? 'iced-latte' : 'klasik-burger');
+      const response = page.waitForResponse(
+        (r) => isOrder(r.url()) && r.request().method() === 'POST',
+      );
+      await page.getByTestId('submit-order').click();
+      const result = await response;
+      expect(result.status()).toBe(201);
+      ids.push((await result.json()).id);
+      await expect(page.getByTestId('receipt')).toContainText(
+        i === 0 ? 'Iced Latte' : 'Klasik Burger',
+      );
+      await expect(page.getByTestId('receipt')).not.toContainText(
+        i === 0 ? 'Klasik Burger' : 'Iced Latte',
+      );
+    }
+    expect(new Set(ids).size).toBe(2);
+  } finally {
+    await first.close();
+    await second.close();
+  }
+});
+
+test('Bekleyen sipariş 401 alırsa sepet açık bir seçimle taslağa döner', async ({ page }) => {
+  await openBag(page);
+  await page.getByTestId('order-note').fill('Kurtarma');
+  const keys: (string | null)[] = [];
+  let calls = 0;
+  await page.route(ordersPath, async (route) => {
+    calls++;
+    keys.push(await route.request().headerValue('idempotency-key'));
+    if (calls === 1) await route.abort('connectionreset');
+    else
+      await route.fulfill({
+        status: 401,
+        json: { statusCode: 401, message: 'SESSION_INVALID' },
+      });
+  });
+  const submit = page.getByTestId('submit-order');
+  await submit.click();
+  await expect(submit).toContainText('Tekrar dene');
+  await submit.click();
+  const problem = page.getByTestId('order-problem');
+  await expect(problem).toContainText('personele sorun');
+  await expect(submit).toHaveCount(0);
+  // Nothing is re-sent with a new key until the guest decides.
+  await page.waitForTimeout(300);
+  expect(calls).toBe(2);
+  await page.reload();
+  await expect(submit).toContainText('Tekrar dene');
+  await submit.click();
+  await expect(page.getByTestId('keep-draft')).toBeVisible();
+  expect(calls).toBe(3);
+  expect(new Set(keys).size).toBe(1);
+
+  await page.unroute(ordersPath);
+  await page.getByTestId('keep-draft').click();
+  await expect(problem).toContainText('taslak');
+  await expect(page.getByTestId('line-iced-latte')).toBeVisible();
+  await expect(page.getByTestId('order-note')).toBeEnabled();
+  await expect(page.getByTestId('order-note')).toHaveValue('Kurtarma');
+  await expect(submit).toContainText('Yeni sipariş olarak gönder');
+  const posted = page.waitForRequest((r) => isOrder(r.url()) && r.method() === 'POST');
+  await submit.click();
+  const request = await posted;
+  expect(await request.headerValue('idempotency-key')).not.toBe(keys[0]);
+  await expect(page.getByTestId('receipt')).toContainText('Kurtarma');
+});
+
+test('Bekleyen sipariş yeni sekmede aynı anahtarla sürer ve ikinci sipariş oluşmaz', async ({
+  context,
+  page,
+}) => {
+  const seen: { key: string | null; id: string }[] = [];
+  await context.route(ordersPath, (route) => loseFirstResponse(route, seen));
+  await openBag(page, 'salon-12', 'iced-latte', 'klasik-burger');
+  await page.getByTestId('submit-order').click();
+  await expect(page.getByTestId('submit-order')).toContainText('Tekrar dene');
+  expect(seen).toHaveLength(1);
+
+  const rescan = await context.newPage();
+  await rescan.goto('/salon-12');
+  await expect(rescan.getByTestId('order-problem')).toContainText('aynı siparişi');
+  await expect(rescan.getByTestId('line-iced-latte')).toBeVisible();
+  await expect(rescan.getByTestId('line-klasik-burger')).toBeVisible();
+  await expect(rescan.getByTestId('order-note')).toBeDisabled();
+  await rescan.getByTestId('submit-order').click();
+  await expect(rescan.getByTestId('receipt')).toBeVisible();
+  expect(seen).toHaveLength(2);
+  expect(seen[1]).toEqual(seen[0]);
+
+  // The first tab still holds the same attempt. Replaying it returns the same order.
+  await page.getByTestId('submit-order').click();
+  await expect(page.getByTestId('receipt')).toContainText(seen[0]!.id.slice(0, 8).toUpperCase());
+  expect(seen).toHaveLength(3);
+  expect(seen[2]).toEqual(seen[0]);
+
+  // Once resolved, a third tab starts with an empty, editable bag.
+  const later = await context.newPage();
+  await later.goto('/salon-12');
+  await later.getByTestId('open-cart').click();
+  await expect(later.getByText('Sepetiniz henüz boş.')).toBeVisible();
+});
+
+test('Bir sekmede sipariş beklerken diğer sekme yeni sipariş yerine onu tekrar dener', async ({
+  context,
+  page,
+}) => {
+  const seen: { key: string | null; id: string }[] = [];
+  const other = await context.newPage();
+  await openBag(other);
+  await context.route(ordersPath, (route) => loseFirstResponse(route, seen));
+  await openBag(page, 'salon-12', 'klasik-burger');
+  await page.getByTestId('submit-order').click();
+  await expect(page.getByTestId('submit-order')).toContainText('Tekrar dene');
+  await other.getByTestId('submit-order').click();
+  await expect(other.getByTestId('order-problem')).toContainText('aynı siparişi');
+  await expect(other.getByTestId('line-klasik-burger')).toBeVisible();
+  await expect(other.getByTestId('line-iced-latte')).toHaveCount(0);
+  expect(seen).toHaveLength(1);
+  await other.getByTestId('submit-order').click();
+  await expect(other.getByTestId('receipt')).toBeVisible();
+  expect(seen).toHaveLength(2);
+  expect(seen[1]).toEqual(seen[0]);
+});
+
+test('POLICY_CHANGED bekleyen denemeyi bırakır ve menü yenilemesi ister', async ({ page }) => {
+  await openBag(page);
+  await page.route(ordersPath, (route) =>
+    route.fulfill({ status: 409, json: { statusCode: 409, message: 'POLICY_CHANGED' } }),
+  );
+  await page.getByTestId('submit-order').click();
+  await expect(page.getByTestId('order-problem')).toContainText('ödeme koşulları değişti');
+  const refresh = page.getByRole('button', { name: 'Menüyü yenile' });
+  await expect(refresh).toBeVisible();
+  await page.unroute(ordersPath);
+  await refresh.click();
+  await page.getByTestId('open-cart').click();
+  await expect(page.getByTestId('submit-order')).toContainText('Sipariş ver');
+  await expect(page.getByTestId('order-note')).toBeEnabled();
+  expect(await page.evaluate(() => localStorage.getItem('qr:pending:v1:salon-12'))).toBeNull();
+});
+
+test('ITEM_UNAVAILABLE ayrıntısı yalnız ilgili satırı işaretler', async ({ page }) => {
+  await openBag(page, 'salon-12', 'iced-latte', 'espresso');
+  await page.route(ordersPath, (route) =>
+    route.fulfill({
+      status: 409,
+      json: {
+        statusCode: 409,
+        message: 'ITEM_UNAVAILABLE',
+        details: { items: [{ productId: 'espresso', reason: 'ITEM_UNAVAILABLE' }] },
+      },
+    }),
+  );
+  const submit = page.getByTestId('submit-order');
+  await submit.click();
+  const espresso = page.getByTestId('line-espresso');
+  const latte = page.getByTestId('line-iced-latte');
+  await expect(espresso).toHaveAttribute('data-issue', 'unavailable');
+  await expect(espresso).toContainText('Tükendi');
+  await expect(latte).not.toHaveAttribute('data-issue');
+  await expect(latte).not.toContainText('Tükendi');
+  await expect(submit).toBeDisabled();
+  await page.unroute(ordersPath);
+  await espresso.getByRole('button', { name: 'Sepetten kaldır' }).click();
+  await expect(submit).toBeEnabled();
+  const response = page.waitForResponse((r) => isOrder(r.url()) && r.request().method() === 'POST');
+  await submit.click();
+  expect((await (await response).json()).items).toMatchObject([{ productId: 'iced-latte' }]);
+  await expect(page.getByTestId('receipt')).toBeVisible();
+});
+
+test('ITEM_UNAVAILABLE ayrıntısız gelirse menü yenilemesi istenir', async ({ page }) => {
+  await openBag(page);
+  await page.route(ordersPath, (route) =>
+    route.fulfill({ status: 409, json: { statusCode: 409, message: 'ITEM_UNAVAILABLE' } }),
+  );
+  await page.getByTestId('submit-order').click();
+  await expect(page.getByRole('button', { name: 'Menüyü yenile' })).toBeVisible();
+  await expect(page.getByTestId('line-iced-latte')).not.toHaveAttribute('data-issue');
+});
+
+test('Dil değişiminde sepetteki ürünler, notlar ve tutar korunur', async ({ page }) => {
+  await page.goto('/salon-12');
+  await page.getByTestId('product-klasik-burger').click();
+  await page.getByTestId('item-note').fill('Soğansız');
+  await page.getByRole('button', { name: 'Artır' }).click();
+  await page.getByTestId('add-item').click();
+  await quickAdd(page, 'iced-latte');
+  const lines = page.locator('[data-testid^="line-"]');
+  const check = async (burger: string, bag: string) => {
+    await page.getByTestId('view-cart').click();
+    await expect(page.getByRole('dialog').getByRole('heading', { name: bag })).toBeVisible();
+    await expect(lines).toHaveCount(2);
+    await expect(lines.nth(0)).toHaveAttribute('data-testid', 'line-klasik-burger');
+    await expect(lines.nth(0)).toContainText(burger);
+    await expect(lines.nth(0)).toContainText('Soğansız');
+    await expect(lines.nth(0).getByRole('group')).toContainText('2');
+    await expect(lines.nth(1)).toContainText('Iced Latte');
+    await expect(lines.nth(1).getByRole('group')).toContainText('1');
+    await expect(page.getByTestId('submit-order')).toContainText('920');
+    await page.getByTestId('close-sheet').click();
+  };
+  await check('Klasik Burger', 'Sepetim');
+  await page.getByTestId('language').click();
+  await check('Classic Burger', 'My bag');
+  await page.reload();
+  await check('Classic Burger', 'My bag');
+  await page.getByTestId('language').click();
+  await check('Klasik Burger', 'Sepetim');
+});
+
+test('Tükenen ürün klavyeyle açılır, ayrıntısı okunur ama sipariş edilemez', async ({ page }) => {
+  await page.goto('/salon-12');
+  const sold = page.getByTestId('product-cajun-tavuk-icecek');
+  await sold.focus();
+  await expect(sold).toBeFocused();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Cajun Tavuk + İçecek' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('Şu anda tükendi.');
+  await expect(dialog.getByTestId('add-item')).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(sold).toBeFocused();
+  await expect(page.getByTestId('view-cart')).toHaveCount(0);
+});
+
+test('Görseli olmayan ürün listede, pencerede ve sepette görselsiz düzgün görünür', async ({
+  page,
+}, info) => {
+  await page.goto('/');
+  await page.screenshot({ path: info.outputPath('landing.png') });
+  await page.goto('/salon-12');
+  await page.getByTestId('search').fill('double espresso');
+  const product = page.getByTestId('product-double-espresso');
+  await expect(product).toContainText('Double Espresso');
+  await expect(product.locator('img')).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('no-photo-list.png') });
+  await product.click();
+  const dialog = page.getByRole('dialog', { name: 'Double Espresso' });
+  await expect(dialog.getByRole('heading', { name: 'Double Espresso' })).toBeVisible();
+  await expect(dialog.locator('img')).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('no-photo-detail.png') });
+  await dialog.getByTestId('add-item').click();
+  await page.getByTestId('view-cart').click();
+  const line = page.getByTestId('line-double-espresso');
+  await expect(line.locator('img')).toHaveCount(0);
+  await expect(line.locator('svg').first()).toBeVisible();
+  const broken = await page.evaluate(() =>
+    [...document.images].filter((img) => img.complete && img.naturalWidth === 0).map((i) => i.src),
+  );
+  expect(broken).toEqual([]);
+});

@@ -15,4 +15,4 @@ Menü araması, etkileşimler, ekranların HTML yapısı ve sepet durumu `apps/s
 
 ## Kabul kontrolü
 
-Proje kökünde `pnpm verify` çalıştırın. Ardından `pnpm demo` açıkken ayrı bir terminalde `pnpm --filter @qr/storefront e2e` çalıştırın. Türkçe ve İngilizce metinlerin dar alanlara sığdığını, uzun ürün adlarının kesilmediğini, gönderim uyarısının görünür kaldığını ve marka görsellerinin diğer işletmeye taşınmadığını doğrulayın.
+Proje kökünde `pnpm verify` ve `pnpm verify:e2e` çalıştırın. Türkçe ve İngilizce metinlerin dar alanlara sığdığını, uzun ürün adlarının kesilmediğini, gönderim uyarısının görünür kaldığını ve marka görsellerinin diğer işletmeye taşınmadığını doğrulayın.

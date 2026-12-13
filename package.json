@@ -9,6 +9,7 @@
     "build": "pnpm -r run build",
     "test": "pnpm build && pnpm -r run typecheck && pnpm -r run test",
     "verify": "node scripts/verify.mjs",
+    "verify:e2e": "node scripts/e2e.mjs",
     "demo": "node scripts/demo.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check ."

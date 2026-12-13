@@ -29,6 +29,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type { Lang, MenuData } from '../types';
+import { localName } from './formatting';
 import s from '@qr/guest-theme/CategoryIndex.module.css';
 
 interface Props {
@@ -114,7 +115,7 @@ export default function CategoryIndex({ data, lang, active, onChoose }: Props) {
           <div className={s.grid} ref={grid}>
             {categories.map(({ id, name, nameEn }) => {
               const Icon = Object.hasOwn(icons, id) ? icons[id] : UtensilsCrossed;
-              const label = tr ? name : nameEn;
+              const label = localName({ name, nameEn }, lang);
               const count = id ? (counts.get(id) ?? 0) : data.items.length;
               const descId = uid + '-' + id;
               return (

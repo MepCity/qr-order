@@ -9,13 +9,16 @@ Node.js 24 LTS önerilir. pnpm 10.34.10 ve çalışır bir Docker kurulumu gerek
 ```sh
 pnpm install --frozen-lockfile
 pnpm verify
+pnpm verify:e2e
 pnpm demo
 ```
 
 - `pnpm verify` paketleri derler, tip ve birim testlerinden sonra geçici PostgreSQL 16 üzerinde HTTP testlerini çalıştırır.
-- `pnpm demo` yerel [masa](http://127.0.0.1:3181/salon-12), [oda](http://127.0.0.1:3181/oda-204), [bahçe](http://127.0.0.1:3181/bahce-7) ve [ikinci işletme](http://127.0.0.1:3181/diger-1) ekranlarını açılabilir hale getirir. Web 3181, API 3180 bağlantı noktalarını kullanır. Ctrl+C ikisini de kapatır.
-- Demo çalışırken ikinci terminalde `pnpm --filter @qr/storefront e2e` komutu kurulu Chrome ile tarayıcı testlerini çalıştırır. Demo sıfırlandığında önceki oturumu taşımamak için yeni bir sekme açın.
-- Her koşu bağımsız, rastgele bağlantı noktalı bir konteyner oluşturur. Veriler bellekte tutulur ve kapanışta silinir. Mevcut veritabanlarına bağlanılmaz. Beklenmedik kesintiden sonra `docker ps --filter label=qr.scope=local-demo` ile yalnız bu laboratuvarın konteynerlerini listeleyebilirsiniz.
+- `pnpm verify:e2e` paketleri derler, boş bağlantı noktalarında geçici bir veritabanı, API ve web sunucusu açar, kurulu Chrome ile tüm tarayıcı testlerini çalıştırır ve hepsini kapatır. Test başarısızsa sıfır olmayan kodla çıkar. Çalışan bir `pnpm demo` ile çakışmaz: web çıktısı `apps/storefront/.local/next-e2e` klasörüne derlenir. Aynı anda yalnız bir `verify:e2e` çalışır. Ek argümanlar Playwright'a geçer, ör. `pnpm verify:e2e --project=mobile`.
+- `pnpm demo` yerel [masa](http://127.0.0.1:3181/salon-12), [oda](http://127.0.0.1:3181/oda-204), [bahçe](http://127.0.0.1:3181/bahce-7) ve [ikinci işletme](http://127.0.0.1:3181/diger-1) ekranlarını açılabilir hale getirir. Kök adres yalnızca QR okutma yönergesi gösterir. Ctrl+C ikisini de kapatır.
+- Bağlantı noktaları: web `QR_WEB_PORT` (varsayılan 3181), API `QR_API_PORT` (varsayılan 3180), ör. `QR_WEB_PORT=4181 QR_API_PORT=4180 pnpm demo`. Web sunucusu `/api/v1` isteklerini her istekte `QR_API_ORIGIN` adresine iletir (varsayılan `http://127.0.0.1:3180`). Demo bu değeri kendisi verir. `next start` elle çalıştırılıyorsa aynı değişken başlatırken verilir.
+- Demo çalışırken ikinci terminalde `pnpm --filter @qr/storefront e2e` komutu tarayıcı testlerini o demoya karşı çalıştırır. Demo farklı bir web bağlantı noktasındaysa aynı `QR_WEB_PORT` değerini verin veya `QR_WEB_ORIGIN` ile tam adresi belirtin. Demo sıfırlandığında önceki oturumu taşımamak için yeni bir sekme açın.
+- Her koşu bağımsız, rastgele bağlantı noktalı bir konteyner oluşturur. Veriler bellekte tutulur ve kapanışta silinir. Mevcut veritabanlarına bağlanılmaz. Konteynerler koşu kimliği ve başlatan sürecin numarasıyla etiketlenir. Yeni bir koşu, başlatan süreci artık yaşamayan eski konteynerleri kendisi siler, çalışan koşulara dokunmaz. `docker ps --filter label=qr.scope=local-demo` ile yalnız bu laboratuvarın konteynerlerini listeleyebilirsiniz.
 - `pnpm test` Docker gerektirmeyen kontrolleri, `pnpm format:check` biçim denetimini çalıştırır.
 
 ## Demo verisi
@@ -29,7 +32,7 @@ pnpm demo
 
 Kaynak [Ataşehir QR menüsü](https://luwihouse.com/qr-menu-atasehir), 13 Aralık 2026. 20 kategori, 147 fiyatlı satır. Ürün adları Türkçe ve İngilizce. Oda ve masa dağılımı, harcama kuralları ve ikinci işletme sentetiktir. İçecek veya burger seçimi henüz tanımlanmayan beş kampanya hem arayüzde hem API’de siparişe kapalıdır. Görsel, alerjen, stok ve fiyatlar işletmece teyit edilmeden yayınlanmamalı.
 
-Ürün görselleri yerel tasarım incelemesi için Luwi menüsünden alınmıştır. Güncel kapak görseli yapay zekâ ile oluşturulmuştur ve temsili bir kahve sahnesidir. Ürün kartlarında gerçek menü fotoğrafları kullanılır. Kaynak listesi `apps/storefront/photos.json` dosyasındadır. Yayın öncesi izinler doğrulanmalı ve her işletmenin kendi marka varlıkları kullanılmalıdır.
+Ürün görselleri yerel tasarım incelemesi için Luwi menüsünden alınmıştır. Güncel kapak görseli yapay zekâ ile oluşturulmuştur ve temsili bir kahve sahnesidir. Ürün kartlarında gerçek menü fotoğrafları kullanılır. Başka bir ürünü veya marka ürününü gösteren eşleşmeler kaldırıldı, bu ürünler görselsiz listelenir. Kaynak listesi `apps/storefront/photos.json` dosyasındadır. Yayın öncesi izinler doğrulanmalı ve her işletmenin kendi marka varlıkları kullanılmalıdır.
 
 ## Sınırlar
 

@@ -15,3 +15,7 @@ export function pointLabel(label: string, lang: Lang) {
         .replace('Masa', 'Table')
         .replace('Oda', 'Room');
 }
+/** English names fall back to the Turkish name when a translation is missing. */
+export function localName(entry: { name: string; nameEn?: string | null }, lang: Lang) {
+  return lang === 'en' ? entry.nameEn?.trim() || entry.name : entry.name;
+}

@@ -226,7 +226,8 @@ test('Uzun listenin sonunda kategori seçimi ilk sonucu görünür kılar', asyn
   const heading = page.getByRole('heading', { name: 'Kampanyalar' });
   await expect(heading).toBeInViewport({ ratio: 1 });
   await expect(page.getByTestId('product-cajun-tavuk-icecek')).toBeInViewport();
-  await expect(page.getByTestId('product-cajun-tavuk-icecek')).toBeDisabled();
+  // Sold-out items open read-only details (hardening.spec.ts) but cannot be quick-added.
+  await expect(page.getByTestId('quick-add-cajun-tavuk-icecek')).toHaveCount(0);
   await expect
     .poll(async () => {
       const label = await heading.boundingBox();

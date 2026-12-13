@@ -37,11 +37,13 @@ export default function Storefront({ code }: { code: string }) {
         }
         if (!response.ok) throw Error();
         const data: MenuData = await response.json();
+        // `mode` only switches the demo notices; it never decides whether the menu opens.
         if (
-          data.mode !== 'DEMO' ||
           !Array.isArray(data.items) ||
           !Array.isArray(data.categories) ||
-          !data.policy
+          !data.policy ||
+          !Array.isArray(data.policy.methods) ||
+          !Number.isSafeInteger(data.policy.version)
         )
           throw Error();
         if (!controller.signal.aborted) setState(data);

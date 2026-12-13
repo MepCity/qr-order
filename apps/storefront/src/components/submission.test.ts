@@ -1,0 +1,289 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  ApiError,
+  IN_PROGRESS_DELAYS,
+  attemptFor,
+  lineKey,
+  makeItem,
+  readCart,
+  sameLine,
+  sendOrder,
+  type Cart,
+} from './cart';
+import {
+  PENDING_TTL_MS,
+  adoptPending,
+  clearPending,
+  pendingExpiry,
+  readPending,
+  savePending,
+} from './pending';
+import { classifyFailure, lineIssues, releasePending, withoutPending } from './submission';
+
+const latte = {
+  id: 'iced-latte',
+  name: 'Buzlu Latte',
+  nameEn: 'Iced Latte',
+  categoryId: 'iced',
+  available: true,
+  priceMinor: 18000,
+};
+const token = 'a'.repeat(64);
+const draft: Cart = { token, items: [makeItem(latte, 2, 'Az buz')], note: 'Birlikte' };
+const now = 1_800_000_000_000;
+
+function installStorage(name: 'localStorage' | 'sessionStorage') {
+  const memory = new Map<string, string>();
+  vi.stubGlobal(name, {
+    getItem: (key: string) => memory.get(key) ?? null,
+    setItem: (key: string, value: string) => memory.set(key, value),
+    removeItem: (key: string) => memory.delete(key),
+  });
+  return memory;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('failure classification', () => {
+  const first = { retrying: false, sent: true };
+  const retry = { retrying: true, sent: true };
+
+  it('never forgets a retried attempt after 401 or a reused key', () => {
+    expect(classifyFailure(new ApiError(401, 'SESSION_INVALID'), retry)).toEqual({
+      problem: 'lost',
+      dropPending: false,
+      dropToken: false,
+    });
+    expect(classifyFailure(new ApiError(409, 'REQUEST_KEY_REUSED'), retry)).toMatchObject({
+      problem: 'unknown',
+      dropPending: false,
+    });
+  });
+
+  it('drops session and attempt when a first try is rejected before anything was recorded', () => {
+    expect(classifyFailure(new ApiError(401, 'SESSION_INVALID'), first)).toEqual({
+      problem: 'session',
+      dropPending: true,
+      dropToken: true,
+    });
+  });
+
+  it('keeps the key for network errors and an exhausted IN_PROGRESS wait', () => {
+    expect(classifyFailure(new TypeError('fetch failed'), first).problem).toBe('retry');
+    expect(
+      classifyFailure(new TypeError('fetch failed'), { retrying: false, sent: false }),
+    ).toEqual({ problem: 'offline', dropPending: false, dropToken: false });
+    expect(classifyFailure(new ApiError(409, 'IN_PROGRESS'), retry)).toMatchObject({
+      problem: 'retry',
+      dropPending: false,
+    });
+    expect(classifyFailure(new ApiError(503, 'HTTP_503'), first).dropPending).toBe(false);
+  });
+
+  it('forgets definitively rejected attempts', () => {
+    expect(classifyFailure(new ApiError(409, 'POLICY_CHANGED'), retry)).toMatchObject({
+      problem: 'recheck',
+      dropPending: true,
+    });
+    expect(classifyFailure(new ApiError(409, 'POINT_CLOSED'), first).problem).toBe('closed');
+    expect(classifyFailure(new ApiError(422, 'TOTAL_LIMIT'), first)).toMatchObject({
+      problem: 'limit',
+      dropPending: true,
+    });
+    // Older API versions answer TOTAL_LIMIT with 409.
+    expect(classifyFailure(new ApiError(409, 'TOTAL_LIMIT'), first).problem).toBe('limit');
+    expect(classifyFailure(new ApiError(400, 'INVALID_REQUEST'), first).problem).toBe('invalid');
+  });
+
+  it('marks exactly the reported lines and falls back without details', () => {
+    const details = {
+      items: [
+        { productId: 'iced-latte', reason: 'PRICE_CHANGED', currentUnitMinor: 19000 },
+        { productId: 'espresso', reason: 'ITEM_UNAVAILABLE' },
+        { productId: 7 },
+        null,
+      ],
+    };
+    expect(classifyFailure(new ApiError(409, 'PRICE_CHANGED', details), first)).toEqual({
+      problem: 'review',
+      dropPending: true,
+      dropToken: false,
+      issues: [
+        { productId: 'iced-latte', kind: 'price', currentUnitMinor: 19000 },
+        { productId: 'espresso', kind: 'unavailable' },
+      ],
+    });
+    expect(classifyFailure(new ApiError(409, 'ITEM_UNAVAILABLE'), first)).toMatchObject({
+      problem: 'recheck',
+    });
+    expect(lineIssues('ITEM_UNAVAILABLE', { items: [{ productId: 'x' }] })).toEqual([
+      { productId: 'x', kind: 'unavailable' },
+    ]);
+    expect(lineIssues('PRICE_CHANGED', { items: [{ productId: 'x' }] })).toEqual([
+      { productId: 'x', kind: 'price' },
+    ]);
+    expect(lineIssues('PRICE_CHANGED', { items: 'x' })).toBeUndefined();
+    expect(lineIssues('PRICE_CHANGED', { items: [] })).toBeUndefined();
+  });
+});
+
+describe('explicit recovery', () => {
+  it('turns the unverified attempt into an editable draft without sending anything', () => {
+    const attempt = attemptFor(draft, 'PAY_LATER', 1);
+    const stuck: Cart = { ...emptyBag(), token, pending: attempt };
+    const released = releasePending(stuck, true);
+    expect(released.pending).toBeUndefined();
+    expect(released.token).toBeUndefined();
+    expect(released.items).toEqual(draft.items);
+    expect(released.note).toBe('Birlikte');
+    expect(released.method).toBe('PAY_LATER');
+    expect(releasePending(stuck, false).token).toBe(token);
+    expect(withoutPending(stuck)).toEqual({ ...emptyBag(), token });
+  });
+});
+
+function emptyBag(): Cart {
+  return { items: [], note: '' };
+}
+
+describe('IN_PROGRESS replays', () => {
+  it('retries the same key with bounded backoff, then gives up', async () => {
+    const attempt = attemptFor(draft, 'PAY_LATER', 1);
+    const busy = () => Response.json({ statusCode: 409, message: 'IN_PROGRESS' }, { status: 409 });
+    const receipt = { id: 'r1', items: [], policy: { method: 'PAY_LATER' }, totalMinor: 36000 };
+    const pauses: number[] = [];
+    const pause = async (ms: number) => {
+      pauses.push(ms);
+    };
+    const mock = vi
+      .fn()
+      .mockResolvedValueOnce(busy())
+      .mockResolvedValueOnce(busy())
+      .mockResolvedValueOnce(Response.json(receipt));
+    vi.stubGlobal('fetch', mock);
+    expect(await sendOrder('salon-12', token, attempt, pause)).toEqual(receipt);
+    expect(pauses).toEqual(IN_PROGRESS_DELAYS.slice(0, 2));
+    const keys = mock.mock.calls.map(([, init]) => init.headers['Idempotency-Key']);
+    expect(new Set(keys)).toEqual(new Set([attempt.key]));
+
+    pauses.length = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async () => busy()),
+    );
+    await expect(sendOrder('salon-12', token, attempt, pause)).rejects.toMatchObject({
+      status: 409,
+      message: 'IN_PROGRESS',
+    });
+    expect(pauses).toEqual([...IN_PROGRESS_DELAYS]);
+  });
+
+  it('keeps status and details from error bodies, also when the body is not JSON', async () => {
+    const attempt = attemptFor(draft, 'PAY_LATER', 1);
+    const details = { items: [{ productId: 'iced-latte', reason: 'ITEM_UNAVAILABLE' }] };
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          Response.json({ statusCode: 409, message: 'ITEM_UNAVAILABLE', details }, { status: 409 }),
+        )
+        .mockResolvedValueOnce(new Response('<html>Bad gateway</html>', { status: 502 })),
+    );
+    await expect(sendOrder('salon-12', token, attempt)).rejects.toMatchObject({
+      status: 409,
+      message: 'ITEM_UNAVAILABLE',
+      details,
+    });
+    await expect(sendOrder('salon-12', token, attempt)).rejects.toMatchObject({
+      status: 502,
+      message: 'HTTP_502',
+    });
+  });
+});
+
+describe('pending attempt across tabs', () => {
+  it('survives a new tab, scoped to the point, with the same key and token', () => {
+    installStorage('localStorage');
+    const attempt = attemptFor(draft, 'PAY_LATER', 1);
+    const expiresAt = pendingExpiry(now, now + 60_000);
+    expect(savePending('salon-12', { ...attempt, token, expiresAt })).toBe(true);
+    const stored = readPending('salon-12', now);
+    expect(stored).toEqual({ ...attempt, token, expiresAt });
+    expect(readPending('bahce-7', now)).toBeUndefined();
+
+    const freshTab = adoptPending({ items: [], note: '' }, stored);
+    expect(freshTab.pending).toEqual(attempt);
+    expect(freshTab.token).toBe(token);
+    expect(freshTab.items).toEqual(attempt.body.items);
+    expect(attemptFor(freshTab, 'ONLINE', 9)).toEqual(attempt);
+  });
+
+  it("keeps the tab's own attempt and leaves another tab's newer attempt alone", () => {
+    installStorage('localStorage');
+    const mine = attemptFor(draft, 'PAY_LATER', 1);
+    const other = attemptFor(draft, 'PAY_LATER', 1);
+    savePending('salon-12', { ...other, token, expiresAt: now + 1000 });
+    const own: Cart = { ...draft, pending: mine };
+    expect(adoptPending(own, readPending('salon-12', now))).toBe(own);
+    clearPending('salon-12', mine.key);
+    expect(readPending('salon-12', now)?.key).toBe(other.key);
+    clearPending('salon-12', other.key);
+    expect(readPending('salon-12', now)).toBeUndefined();
+  });
+
+  it('expires within the session lifetime and rejects malformed entries', () => {
+    const memory = installStorage('localStorage');
+    const attempt = attemptFor(draft, 'PAY_LATER', 1);
+    expect(pendingExpiry(now)).toBe(now + PENDING_TTL_MS);
+    expect(pendingExpiry(now, now + 5)).toBe(now + 5);
+    expect(pendingExpiry(now, now + PENDING_TTL_MS * 2)).toBe(now + PENDING_TTL_MS);
+
+    savePending('salon-12', { ...attempt, token, expiresAt: now + 10 });
+    expect(readPending('salon-12', now + 10)).toBeUndefined();
+    expect(memory.size).toBe(0);
+
+    const valid = { ...attempt, token, expiresAt: now + 1000 };
+    const broken = [
+      '{',
+      'null',
+      JSON.stringify({ ...valid, expiresAt: now + PENDING_TTL_MS + 1 }),
+      JSON.stringify({ ...valid, token: 'short' }),
+      JSON.stringify({ ...valid, key: 'not-a-uuid' }),
+      JSON.stringify({ ...valid, body: { ...valid.body, items: [] } }),
+      JSON.stringify({ ...valid, body: { ...valid.body, payment: 'CASH' } }),
+      JSON.stringify({ ...valid, body: { ...valid.body, items: [{ productId: 'x' }] } }),
+      JSON.stringify({ ...valid, body: { ...valid.body, policyVersion: '1' } }),
+    ];
+    for (const text of broken) {
+      memory.set('qr:pending:v1:salon-12', text);
+      expect(readPending('salon-12', now)).toBeUndefined();
+      expect(memory.size).toBe(0);
+    }
+    vi.stubGlobal('localStorage', undefined);
+    expect(savePending('salon-12', valid)).toBe(false);
+    expect(readPending('salon-12', now)).toBeUndefined();
+  });
+
+  it('rejects a tab cart whose pending attempt is malformed', () => {
+    const memory = installStorage('sessionStorage');
+    memory.set(
+      'qr:cart:v1:salon-12',
+      JSON.stringify({ ...draft, pending: { key: 'x', body: { items: [] } } }),
+    );
+    expect(readCart('salon-12')).toEqual({ items: [], note: '' });
+  });
+});
+
+describe('basket line identity', () => {
+  it('is stable across edits and distinct between equal lines', () => {
+    const a = makeItem(latte, 1, '');
+    const b = makeItem(latte, 1, '');
+    expect(lineKey(a)).not.toBe(lineKey(b));
+    const edited = sameLine(a, { ...a, quantity: 2 });
+    expect(lineKey(edited)).toBe(lineKey(a));
+    expect(JSON.stringify(edited)).not.toContain('line-');
+  });
+});

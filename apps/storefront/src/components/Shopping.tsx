@@ -1,5 +1,5 @@
 'use client';
-import { formatPrice, pointLabel } from './formatting';
+import { formatPrice, localName, pointLabel } from './formatting';
 
 import { useMemo, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
@@ -24,21 +24,32 @@ import {
 import type { MenuData, Product, Lang, Method } from '../types';
 import { guestTheme } from '@qr/guest-theme';
 import {
-  ApiError,
   addProduct,
   chosenMethod,
   undoAddition,
   type CartItem,
   attemptFor,
   emptyCart,
+  lineKey,
   makeItem,
+  openGuest,
   readCart,
+  sameLine,
   saveCart,
   sendOrder,
-  startGuest,
   totals,
   type Cart,
 } from './cart';
+import { adoptPending, clearPending, pendingExpiry, readPending, savePending } from './pending';
+import {
+  UNVERIFIED,
+  classifyFailure,
+  releasePending,
+  withoutPending,
+  withoutToken,
+  type LineIssue,
+  type Problem,
+} from './submission';
 import s from '@qr/guest-theme/Shopping.module.css';
 
 interface Props {
@@ -63,8 +74,6 @@ const methods = {
 };
 
 type Panel = 'cart' | 'product' | 'receipt' | null;
-type Problem =
-  'offline' | 'retry' | 'session' | 'closed' | 'storage' | 'recheck' | 'invalid' | 'unknown';
 
 export default function Shopping(props: Props) {
   return <ShoppingAtPoint key={props.code} {...props} />;
@@ -73,10 +82,11 @@ export default function Shopping(props: Props) {
 function ShoppingAtPoint({ data, code, lang, children }: Props) {
   const t = (tr: string, en: string) => (lang === 'tr' ? tr : en);
   const price = (minor: number) => formatPrice(minor, lang);
-  const name = (product: Product) =>
-    lang === 'en' ? product.nameEn || product.name : product.name;
+  const name = (product: Product) => localName(product, lang);
   const products = useMemo(() => new Map(data.items.map((p) => [p.id, p])), [data.items]);
   const [cart, setCart] = useState<Cart>(emptyCart);
+  // Async handlers read the latest persisted cart here, not the render they started in.
+  const latest = useRef<Cart>(cart);
   const [panel, setPanel] = useState<Panel>(null);
   const [item, setItem] = useState<Product>();
   const [editing, setEditing] = useState<number>();
@@ -85,6 +95,7 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const [problem, setProblem] = useState<Problem>();
+  const [flags, setFlags] = useState<ReadonlyMap<string, LineIssue>>(new Map());
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const [added, setAdded] = useState<CartItem>();
@@ -102,14 +113,42 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
   const quantities = new Map<string, number>();
   for (const line of lines)
     quantities.set(line.productId, (quantities.get(line.productId) ?? 0) + line.quantity);
-  const soldOut = lines.some((line) => !products.get(line.productId)?.available);
-  const changed = lines.some(
-    (line) => products.get(line.productId)?.priceMinor !== line.expectedUnitMinor,
-  );
+  const currentPrice = (productId: string) => {
+    const flag = flags.get(productId);
+    return flag?.kind === 'price' && flag.currentUnitMinor
+      ? flag.currentUnitMinor
+      : products.get(productId)?.priceMinor;
+  };
+  const unavailable = (productId: string) =>
+    !products.get(productId)?.available || flags.get(productId)?.kind === 'unavailable';
+  const soldOut = lines.some((line) => unavailable(line.productId));
+  const changed = lines.some((line) => currentPrice(line.productId) !== line.expectedUnitMinor);
+  const unverified = !!problem && UNVERIFIED.has(problem);
+  const demo = data.mode === 'DEMO';
   const { photoFor } = guestTheme(data.brand);
   const photo = item && photoFor(item.id);
   const point = pointLabel(data.point, lang);
   const issues: Record<Problem, string> = {
+    shared: t(
+      'Bu noktadan gönderilen bir siparişin yanıtı henüz alınmadı. Çift sipariş olmaması için aynı siparişi tekrar deneyin.',
+      'An order sent from this spot is still unconfirmed. Retry that same order to avoid a duplicate.',
+    ),
+    review: t(
+      'Bazı ürünlerin fiyatı veya durumu değişti. İşaretli satırları kontrol edin.',
+      'Some items changed price or availability. Review the marked lines.',
+    ),
+    limit: t(
+      'Sipariş tutarı üst sınırı aşıyor. Bazı ürünleri çıkarın.',
+      'The order total is over the limit. Remove some items.',
+    ),
+    lost: t(
+      'Oturum sona erdi ve önceki siparişinizin ulaşıp ulaşmadığı doğrulanamadı. Yeniden göndermeden önce personele sorun.',
+      'Your session ended and we could not confirm whether your previous order arrived. Check with staff before sending it again.',
+    ),
+    released: t(
+      'Sepetiniz taslak olarak duruyor. Önceki sipariş personele ulaştıysa yeniden göndermeyin.',
+      'Your bag is kept as a draft. If staff already received the previous order, do not send it again.',
+    ),
     offline: t('Bağlantınızı kontrol edip tekrar deneyin.', 'Check your connection and try again.'),
     retry: t(
       'Yanıt alınamadı. Aynı siparişi güvenle tekrar deneyin.',
@@ -133,22 +172,26 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
       'Check the order details and amount.',
     ),
     unknown: t(
-      'Önceki sipariş doğrulanamadı. Yeniden sipariş vermeden önce personele danışın.',
-      'Your previous order could not be confirmed. Check with staff before ordering again.',
+      'Önceki siparişinizin ulaşıp ulaşmadığı doğrulanamadı. Yeniden göndermeden önce personele sorun.',
+      'We could not confirm whether your previous order arrived. Check with staff before sending it again.',
     ),
   };
 
   useEffect(() => {
-    const restored = readCart(code);
+    const own = readCart(code);
+    const restored = adoptPending(own, readPending(code));
+    latest.current = restored;
     setCart(restored);
+    if (restored !== own) saveCart(code, restored);
     if (restored.pending) {
       setPanel('cart');
-      setProblem('retry');
+      setProblem(restored === own ? 'retry' : 'shared');
     }
   }, [code]);
+  const open = panel !== null;
   useEffect(() => {
     const modal = dialog.current;
-    if (!modal || !panel) return;
+    if (!modal || !open) return;
     const previous = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     if (!modal.open) modal.showModal();
@@ -156,7 +199,7 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
       modal.close();
       document.body.style.overflow = previous;
     };
-  }, [!!panel]);
+  }, [open]);
   useEffect(() => {
     if (panel) {
       heading.current?.focus({ preventScroll: true });
@@ -176,6 +219,7 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
     setUndone(false);
   }
   function persist(next: Cart) {
+    latest.current = next;
     setCart(next);
     return saveCart(code, next);
   }
@@ -223,8 +267,12 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
     if (editing === undefined) {
       add(item, qty, note);
     } else {
-      const entry = makeItem(item, qty, note);
-      persist({ ...cart, items: lines.map((line, i) => (i === editing ? entry : line)) });
+      persist({
+        ...cart,
+        items: lines.map((line, i) =>
+          i === editing ? sameLine(line, makeItem(item, qty, note)) : line,
+        ),
+      });
       setPanel('cart');
     }
   }
@@ -244,56 +292,92 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
     const items =
       quantity === 0
         ? lines.filter((_, i) => i !== index)
-        : lines.map((l, i) => (i === index ? { ...l, quantity } : l));
+        : lines.map((l, i) => (i === index ? sameLine(l, { ...l, quantity }) : l));
     persist({ ...cart, items, note: items.length ? cart.note : '' });
     setProblem(undefined);
   }
   async function submit() {
     if (lock.current || !payment || !lines.length || (!pending && (soldOut || changed))) return;
+    let current = latest.current;
+    if (!current.pending) {
+      // Another tab may have sent an order from this point without an answer yet. Retry that
+      // one instead of creating a second order.
+      const adopted = adoptPending(current, readPending(code));
+      if (adopted !== current) {
+        persist(adopted);
+        setFlags(new Map());
+        setProblem('shared');
+        return;
+      }
+    }
     lock.current = true;
     setBusy(true);
     setProblem(undefined);
+    const retrying = !!current.pending;
     let sent = false;
     try {
-      const token = cart.token ?? (await startGuest(code));
-      const attempt = attemptFor(cart, payment, data.policy.version);
-      if (!persist({ ...cart, token, pending: attempt })) {
+      if (!current.token) {
+        const guest = await openGuest(code);
+        current = { ...withoutToken(current), token: guest.token };
+        if (guest.expiresAt) current.tokenExpiresAt = guest.expiresAt;
+        persist(current);
+      }
+      const token = current.token!;
+      const attempt = attemptFor(current, payment, data.policy.version);
+      const stored = {
+        ...attempt,
+        token,
+        expiresAt: pendingExpiry(Date.now(), current.tokenExpiresAt),
+      };
+      if (!persist({ ...current, pending: attempt }) || !savePending(code, stored)) {
+        if (!retrying) {
+          clearPending(code, attempt.key);
+          persist(current);
+        }
         setProblem('storage');
         return;
       }
       sent = true;
       const confirmed = await sendOrder(code, token, attempt);
-      persist({ ...emptyCart(), token, receipt: confirmed });
+      clearPending(code, attempt.key);
+      const done: Cart = { ...emptyCart(), token, receipt: confirmed };
+      if (current.tokenExpiresAt) done.tokenExpiresAt = current.tokenExpiresAt;
+      persist(done);
+      setFlags(new Map());
       setPanel('receipt');
     } catch (error) {
-      if (error instanceof ApiError && error.status === 401 && !pending) {
-        const { token: _drop, ...rest } = cart;
-        persist(rest);
-        setProblem('session');
-      } else if (
-        error instanceof ApiError &&
-        [400, 409].includes(error.status) &&
-        error.message !== 'REQUEST_KEY_REUSED'
-      ) {
-        const { pending: _drop, ...rest } = cart;
-        persist(rest);
-        setProblem(
-          error.message === 'POINT_CLOSED'
-            ? 'closed'
-            : error.status === 400 || error.message === 'TOTAL_LIMIT'
-              ? 'invalid'
-              : 'recheck',
-        );
-      } else if (
-        error instanceof ApiError &&
-        (error.status === 401 || error.message === 'REQUEST_KEY_REUSED')
-      ) {
-        setProblem('unknown');
-      } else setProblem(sent ? 'retry' : 'offline');
+      const failure = classifyFailure(error, { retrying, sent });
+      let next = latest.current;
+      if (failure.dropPending) {
+        clearPending(code, next.pending?.key);
+        next = withoutPending(next);
+      }
+      if (failure.dropToken) next = withoutToken(next);
+      persist(next);
+      setFlags(new Map(failure.issues?.map((issue) => [issue.productId, issue])));
+      setProblem(failure.problem);
     } finally {
       lock.current = false;
       setBusy(false);
     }
+  }
+  function keepAsDraft() {
+    if (lock.current) return;
+    const current = latest.current;
+    clearPending(code, current.pending?.key);
+    persist(releasePending(current, problem === 'lost'));
+    setFlags(new Map());
+    setProblem('released');
+  }
+  function acceptPrices() {
+    persist({
+      ...cart,
+      items: lines.map((line) => {
+        const price = currentPrice(line.productId);
+        return price ? sameLine(line, { ...line, expectedUnitMinor: price }) : line;
+      }),
+    });
+    setFlags(new Map([...flags].filter(([, flag]) => flag.kind !== 'price')));
   }
 
   function stepper(value: number, update: (v: number) => void, label: string, canRemove = false) {
@@ -490,8 +574,15 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
                       const p = products.get(line.productId);
                       const label = p ? name(p) : line.productId;
                       const img = p && photoFor(p.id);
+                      const newPrice = currentPrice(line.productId);
+                      const flag = flags.get(line.productId);
                       return (
-                        <div key={i} className={s.line}>
+                        <div
+                          key={lineKey(line)}
+                          className={s.line}
+                          data-testid={'line-' + line.productId}
+                          data-issue={flag?.kind}
+                        >
                           {img ? (
                             <img className={s.thumb} src={img} alt="" />
                           ) : (
@@ -506,21 +597,22 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
                             </div>
                             {line.note && <div className={s.lineNote}>{line.note}</div>}
                             {!pending &&
-                              (!p?.available ? (
+                              (unavailable(line.productId) ? (
                                 <span className={s.warning}>
                                   {t('Tükendi. Sepetten kaldırın.', 'Sold out. Remove this item.')}
                                 </span>
-                              ) : p.priceMinor !== line.expectedUnitMinor ? (
+                              ) : newPrice !== line.expectedUnitMinor ? (
                                 <span className={s.warning}>
-                                  {t('Yeni birim fiyatı ', 'New unit price ')}
-                                  {price(p.priceMinor)}
+                                  {newPrice
+                                    ? t('Yeni birim fiyatı ', 'New unit price ') + price(newPrice)
+                                    : t('Fiyat değişti.', 'Price changed.')}
                                 </span>
                               ) : null)}
                             <div className={s.spread}>
                               {p && (
                                 <button
                                   className={s.edit}
-                                  disabled={frozen || !p.available}
+                                  disabled={frozen || unavailable(p.id)}
                                   onClick={() => select(p, i)}
                                 >
                                   <Pencil size={14} />
@@ -582,13 +674,14 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
                         : t('Personel onayı bekleniyor', 'Awaiting staff approval')}
                   </p>
                   {receipt.items.map((line, i) => (
-                    <div key={i} className={s.summary}>
+                    <div key={i + ':' + line.productId} className={s.summary}>
                       <div className={s.spread}>
                         <strong>
                           {line.quantity}&nbsp;×&nbsp;
-                          {lang === 'en'
-                            ? products.get(line.productId)?.nameEn || line.name
-                            : line.name}
+                          {localName(
+                            { name: line.name, nameEn: products.get(line.productId)?.nameEn },
+                            lang,
+                          )}
                         </strong>
                         <b>{price(line.quantity * line.unitMinor)}</b>
                       </div>
@@ -600,12 +693,14 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
                     <strong>{t('Toplam', 'Total')}</strong>
                     <b>{price(receipt.totalMinor)}</b>
                   </div>
-                  <p className={s.disclaimer}>
-                    {t(
-                      'Demo kaydıdır. Tahsilat yapılmadı, oda hesabına ücret yazılmadı.',
-                      'Demo only. No payment or room charge was made.',
-                    )}
-                  </p>
+                  {demo && (
+                    <p className={s.disclaimer}>
+                      {t(
+                        'Demo kaydıdır. Tahsilat yapılmadı, oda hesabına ücret yazılmadı.',
+                        'Demo only. No payment or room charge was made.',
+                      )}
+                    </p>
+                  )}
                 </section>
               )}
             </div>
@@ -627,33 +722,38 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
                 </div>
               ) : panel === 'cart' && lines.length > 0 ? (
                 <>
-                  <p className={s.demoNotice}>
-                    {t(
-                      'Demo siparişi. Ödeme alınmaz ve sipariş mutfağa gönderilmez.',
-                      'Demo only. No payment will be taken or order sent to the kitchen.',
-                    )}
-                  </p>
+                  {demo && (
+                    <p className={s.demoNotice}>
+                      {t(
+                        'Demo siparişi. Ödeme alınmaz ve sipariş mutfağa gönderilmez.',
+                        'Demo only. No payment will be taken or order sent to the kitchen.',
+                      )}
+                    </p>
+                  )}
                   {problem && (
-                    <p className={s.warning} role="alert">
+                    <p className={s.warning} role="alert" data-testid="order-problem">
                       {issues[problem]}
                     </p>
                   )}
-                  {problem === 'recheck' ? (
+                  {unverified ? (
+                    <button
+                      type="button"
+                      className={s.primary}
+                      data-testid="keep-draft"
+                      disabled={busy}
+                      onClick={keepAsDraft}
+                    >
+                      {t('Sepeti taslak olarak tut', 'Keep bag as draft')}
+                    </button>
+                  ) : problem === 'recheck' ? (
                     <button className={s.primary} onClick={() => location.reload()}>
                       {t('Menüyü yenile', 'Refresh menu')}
                     </button>
                   ) : changed && !soldOut && !pending ? (
                     <button
                       className={s.primary}
-                      onClick={() =>
-                        persist({
-                          ...cart,
-                          items: lines.map((line) => ({
-                            ...line,
-                            expectedUnitMinor: products.get(line.productId)!.priceMinor,
-                          })),
-                        })
-                      }
+                      data-testid="accept-prices"
+                      onClick={acceptPrices}
                     >
                       {t('Yeni fiyatları kabul et', 'Accept new prices')}
                     </button>
@@ -662,12 +762,7 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
                       type="button"
                       className={s.primary}
                       data-testid="submit-order"
-                      disabled={
-                        busy ||
-                        (!payment && !needsChoice) ||
-                        (!pending && soldOut) ||
-                        problem === 'unknown'
-                      }
+                      disabled={busy || (!payment && !needsChoice) || (!pending && soldOut)}
                       onClick={needsChoice ? showPaymentOptions : submit}
                     >
                       {busy
@@ -676,7 +771,9 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
                           ? t('Tekrar dene', 'Retry')
                           : needsChoice
                             ? t('Ödeme yöntemi seç', 'Choose payment')
-                            : t('Sipariş ver', 'Place order')}
+                            : problem === 'released'
+                              ? t('Yeni sipariş olarak gönder', 'Send as a new order')
+                              : t('Sipariş ver', 'Place order')}
                       <b>{price(totalMinor)}</b>
                     </button>
                   )}

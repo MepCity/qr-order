@@ -25,7 +25,8 @@
   outline-offset: 2px;
 }
 
-.menu button:disabled {
+.menu button:disabled,
+.menu .detail[data-unavailable] {
   opacity: 0.62;
   cursor: default;
 }
@@ -532,7 +533,7 @@
   overflow-wrap: anywhere;
 }
 @media (hover: hover) {
-  .menu button:enabled:hover .photo img {
+  .menu button:enabled:not([data-unavailable]):hover .photo img {
     transform: scale(1.045);
   }
   .menu .plus:hover,
@@ -612,7 +613,8 @@
     width: 37px;
   }
   .brand small {
-    font-size: 6px;
+    font-size: 8px;
+    letter-spacing: 0.1em;
   }
   .brand {
     gap: 3px;

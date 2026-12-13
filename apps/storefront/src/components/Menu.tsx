@@ -1,5 +1,5 @@
 'use client';
-import { formatPrice, pointLabel } from './formatting';
+import { formatPrice, localName, pointLabel } from './formatting';
 
 import { useMemo, useRef, useState } from 'react';
 import {
@@ -91,7 +91,7 @@ export default function Menu({
   const hero = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const top = useRef<HTMLElement>(null);
-  const nameOf = (entry: { name: string; nameEn: string }) => (tr ? entry.name : entry.nameEn);
+  const nameOf = (entry: { name: string; nameEn: string }) => localName(entry, lang);
   const price = (minor: number) => formatPrice(minor, lang);
   const point = pointLabel(data.point, lang);
   const term = normalize(query);
@@ -137,7 +137,9 @@ export default function Menu({
           data-testid={'product-' + product.id}
           className={styles.detail}
           onClick={() => onSelect(product)}
-          disabled={!product.available}
+          // Sold-out items stay focusable so their details can be read; ordering is disabled inside.
+          data-unavailable={product.available ? undefined : ''}
+          aria-description={product.available ? undefined : tr ? 'Tükendi' : 'Sold out'}
           aria-haspopup="dialog"
         >
           {src && (
@@ -181,7 +183,7 @@ export default function Menu({
         <div className={styles.location}>
           <MapPin size={17} aria-hidden="true" />
           <span>{point}</span>
-          <small>Demo</small>
+          {data.mode === 'DEMO' && <small>Demo</small>}
         </div>
         <div className={styles.actions}>
           <button

@@ -26,17 +26,36 @@ export interface Receipt {
   })[];
 }
 
-type Attempt = { key: string; body: Basket };
+export type Attempt = { key: string; body: Basket };
 export type Cart = {
   items: CartItem[];
   note: string;
   method?: Method;
   token?: string;
+  /** Epoch milliseconds reported by the API for `token`, when known. */
+  tokenExpiresAt?: number;
   pending?: Attempt;
   receipt?: Receipt;
 };
 
 export const emptyCart = (): Cart => ({ items: [], note: '' });
+
+// Client-only identity for basket rows, kept out of the stored and submitted payload.
+const lineIds = new WeakMap<CartItem, string>();
+let lineCounter = 0;
+export function lineKey(item: CartItem): string {
+  let id = lineIds.get(item);
+  if (!id) {
+    id = 'line-' + ++lineCounter;
+    lineIds.set(item, id);
+  }
+  return id;
+}
+/** Gives an edited copy of a row the same identity as the row it replaces. */
+export function sameLine(previous: CartItem, next: CartItem): CartItem {
+  lineIds.set(next, lineKey(previous));
+  return next;
+}
 
 export function makeItem(product: Product, quantity: number, note: string): CartItem {
   return {
@@ -103,6 +122,46 @@ export function attemptFor(
   return { key, body: { items: cart.items, note: cart.note, payment, policyVersion } };
 }
 
+export const METHODS: readonly Method[] = ['ONLINE', 'PAY_LATER', 'ROOM_CHARGE', 'ON_DELIVERY'];
+
+export function validItems(items: unknown): items is CartItem[] {
+  return (
+    Array.isArray(items) &&
+    items.length <= 40 &&
+    items.every(
+      (i) =>
+        !!i &&
+        typeof i === 'object' &&
+        typeof i.productId === 'string' &&
+        Number.isSafeInteger(i.expectedUnitMinor) &&
+        i.expectedUnitMinor >= 1 &&
+        Number.isInteger(i.quantity) &&
+        i.quantity >= 1 &&
+        i.quantity <= 20 &&
+        typeof i.note === 'string',
+    )
+  );
+}
+
+const REQUEST_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function validAttempt(value: unknown): value is Attempt {
+  if (!value || typeof value !== 'object') return false;
+  const { key, body } = value as Partial<Attempt>;
+  return (
+    typeof key === 'string' &&
+    REQUEST_KEY.test(key) &&
+    !!body &&
+    typeof body === 'object' &&
+    validItems(body.items) &&
+    body.items.length > 0 &&
+    typeof body.note === 'string' &&
+    [...body.note].length <= 300 &&
+    METHODS.includes(body.payment) &&
+    Number.isSafeInteger(body.policyVersion)
+  );
+}
+
 const slot = (code: string) => 'qr:cart:v1:' + code;
 
 export function saveCart(code: string, cart: Cart): boolean {
@@ -120,21 +179,11 @@ export function readCart(code: string): Cart {
     if (!raw) return emptyCart();
     const c: Cart = JSON.parse(raw);
     if (
+      !c ||
       typeof c.note !== 'string' ||
-      !Array.isArray(c.items) ||
-      c.items.length > 40 ||
-      c.items.some(
-        (i) =>
-          !i ||
-          typeof i.productId !== 'string' ||
-          !Number.isSafeInteger(i.expectedUnitMinor) ||
-          i.expectedUnitMinor < 1 ||
-          !Number.isInteger(i.quantity) ||
-          i.quantity < 1 ||
-          i.quantity > 20 ||
-          typeof i.note !== 'string',
-      ) ||
-      (c.pending && (!c.token || !c.pending.body || typeof c.pending.key !== 'string')) ||
+      !validItems(c.items) ||
+      (c.tokenExpiresAt !== undefined && !Number.isSafeInteger(c.tokenExpiresAt)) ||
+      (c.pending && (!c.token || !validAttempt(c.pending))) ||
       (c.receipt &&
         (!Array.isArray(c.receipt.items) || typeof c.receipt.id !== 'string' || !c.receipt.policy))
     )
@@ -145,10 +194,12 @@ export function readCart(code: string): Cart {
   }
 }
 
+/** Error body: `{ statusCode, message, details? }`, with the error code in `message`. */
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly details?: unknown,
   ) {
     super(message);
   }
@@ -171,25 +222,64 @@ async function post(code: string, token?: string, attempt?: Attempt) {
         }
       : {}),
   });
-  const result = await response.json();
-  if (!response.ok) throw new ApiError(response.status, result?.message);
-  return result;
+  let result: unknown;
+  try {
+    result = await response.json();
+  } catch {
+    // A gateway error page is not JSON. The status still decides how to recover.
+    result = undefined;
+  }
+  if (!response.ok) {
+    const body = (result ?? {}) as { message?: unknown; details?: unknown };
+    const message = typeof body.message === 'string' ? body.message : 'HTTP_' + response.status;
+    throw new ApiError(response.status, message, body.details);
+  }
+  if (result === undefined) throw new Error('BAD_RESPONSE');
+  return result as Record<string, unknown>;
+}
+
+export async function openGuest(code: string): Promise<{ token: string; expiresAt?: number }> {
+  const { token, expiresAt } = await post(code);
+  if (typeof token !== 'string' || !token) throw new Error('SESSION_MISSING');
+  const expiry = typeof expiresAt === 'string' ? Date.parse(expiresAt) : NaN;
+  return Number.isSafeInteger(expiry) ? { token, expiresAt: expiry } : { token };
 }
 
 export async function startGuest(code: string): Promise<string> {
-  const { token } = await post(code);
-  if (typeof token !== 'string' || !token) throw new Error('SESSION_MISSING');
-  return token;
+  return (await openGuest(code)).token;
 }
 
-export async function sendOrder(code: string, token: string, attempt: Attempt): Promise<Receipt> {
-  const result = await post(code, token, attempt);
+/** Waits between replays while the server is still processing the same key (409 IN_PROGRESS). */
+export const IN_PROGRESS_DELAYS = [400, 900, 1800, 3000] as const;
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+export async function sendOrder(
+  code: string,
+  token: string,
+  attempt: Attempt,
+  pause: (ms: number) => Promise<void> = wait,
+): Promise<Receipt> {
+  let result: Record<string, unknown>;
+  for (let round = 0; ; round++) {
+    try {
+      result = await post(code, token, attempt);
+      break;
+    } catch (error) {
+      const delay = IN_PROGRESS_DELAYS[round];
+      const busy =
+        error instanceof ApiError && error.status === 409 && error.message === 'IN_PROGRESS';
+      if (!busy || delay === undefined) throw error;
+      await pause(delay);
+    }
+  }
+  const policy = result.policy as { method?: unknown } | undefined;
   if (
-    !result?.id ||
+    !result.id ||
+    typeof result.id !== 'string' ||
     !Array.isArray(result.items) ||
-    !result.policy?.method ||
+    !policy?.method ||
     !Number.isSafeInteger(result.totalMinor)
   )
     throw new Error('NO_RECEIPT');
-  return result;
+  return result as unknown as Receipt;
 }

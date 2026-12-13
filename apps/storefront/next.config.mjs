@@ -1,20 +1,23 @@
+// /api/v1 is forwarded to QR_API_ORIGIN by src/proxy.ts at request time, not by `rewrites`:
+// rewrites are frozen into the build output and would ignore the origin given to `next start`.
 export default {
+  distDir: process.env.QR_NEXT_DIST_DIR || '.next',
   transpilePackages: ['@qr/guest-theme'],
   poweredByHeader: false,
   devIndicators: false,
-  async rewrites() {
-    return [{ source: '/api/v1/:path*', destination: 'http://127.0.0.1:3180/v1/:path*' }];
-  },
   async headers() {
     return [
       {
+        // Content-Security-Policy is set per request in src/proxy.ts because it carries a nonce.
         source: '/:path*',
         headers: [
           { key: 'Referrer-Policy', value: 'no-referrer' },
           { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains' },
           {
-            key: 'Content-Security-Policy',
-            value: "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'",
+            key: 'Permissions-Policy',
+            value:
+              'camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), hid=(), magnetometer=(), gyroscope=(), accelerometer=(), browsing-topics=()',
           },
         ],
       },
