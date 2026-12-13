@@ -1,6 +1,6 @@
 # Ürün seçenekleri ve set menü tasarımı (C1)
 
-Durum: tasarım. Uygulama C aşamasının ilk işidir. Çeviri katmanı (C2) ve sunucuda çizim (C3) bu belgenin kapsamı dışındadır.
+Durum: uygulandı (`c0d78d6`). Uygulamadaki yorumlar ve sapmalar [veri-modeli.md](veri-modeli.md) ve [teknik-borc.md](teknik-borc.md) içindedir. Çeviri katmanı (C2) ve sunucuda çizim (C3) bu belgenin kapsamı dışındadır.
 
 ## Amaç
 
