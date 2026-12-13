@@ -17,12 +17,17 @@ import {
   ShoppingBag,
   Trash2,
   Truck,
+  Undo2,
   X,
 } from 'lucide-react';
 import type { MenuData, Product, Lang, Method } from '../types';
 import { imageFor } from '../visuals';
 import {
   ApiError,
+  addProduct,
+  chosenMethod,
+  undoAddition,
+  type CartItem,
   attemptFor,
   emptyCart,
   makeItem,
@@ -41,9 +46,11 @@ interface Props {
   lang: Lang;
   children: (props: {
     onSelect: (p: Product) => void;
+    onQuickAdd: (p: Product) => void;
     onCart: () => void;
     count: number;
     totalMinor: number;
+    quantities: ReadonlyMap<string, number>;
   }) => ReactNode;
 }
 
@@ -82,17 +89,21 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
   const [problem, setProblem] = useState<Problem>();
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const [status, setStatus] = useState('');
+  const [added, setAdded] = useState<CartItem>();
+  const [keepUndo, setKeepUndo] = useState(false);
+  const [undone, setUndone] = useState(false);
+  const paymentGroup = useRef<HTMLFieldSetElement>(null);
+  const addedProduct = added && products.get(added.productId);
   const { totalMinor, count } = totals(cart.items);
   const pending = cart.pending;
   const frozen = !!pending || busy;
   const receipt = cart.receipt;
-  const payment =
-    pending?.body.payment ??
-    (cart.method && data.policy.methods.includes(cart.method)
-      ? cart.method
-      : data.policy.methods[0]);
+  const payment = chosenMethod(cart, data.policy.methods);
+  const needsChoice = !payment && data.policy.methods.length > 1;
   const lines = cart.items;
+  const quantities = new Map<string, number>();
+  for (const line of lines)
+    quantities.set(line.productId, (quantities.get(line.productId) ?? 0) + line.quantity);
   const soldOut = lines.some((line) => !products.get(line.productId)?.available);
   const changed = lines.some(
     (line) => products.get(line.productId)?.priceMinor !== line.expectedUnitMinor,
@@ -162,6 +173,17 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
     }
   }, [panel]);
 
+  useEffect(() => {
+    if (!added || keepUndo) return;
+    const timer = window.setTimeout(() => setAdded(undefined), 4500);
+    return () => window.clearTimeout(timer);
+  }, [added, keepUndo]);
+
+  function clearFeedback() {
+    setAdded(undefined);
+    setKeepUndo(false);
+    setUndone(false);
+  }
   function persist(next: Cart) {
     setCart(next);
     return saveCart(code, next);
@@ -170,6 +192,7 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
     if (!lock.current) setPanel(null);
   }
   function openCart() {
+    clearFeedback();
     setPanel(!lines.length && receipt ? 'receipt' : 'cart');
   }
   function select(p: Product, index?: number) {
@@ -178,23 +201,52 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
       return;
     }
     const line = index === undefined ? undefined : lines[index];
+    clearFeedback();
     setItem(p);
     setQty(line?.quantity ?? 1);
     setNote(line?.note ?? '');
     setEditing(index);
     setPanel('product');
   }
+  function add(product: Product, quantity = 1, itemNote = '') {
+    if (frozen || lines.length >= 40) {
+      openCart();
+      return;
+    }
+    const next = addProduct(cart, product, quantity, itemNote);
+    if (next === cart) return;
+    persist(next);
+    setUndone(false);
+    setAdded(next.items.at(-1));
+    close();
+  }
+  function undo() {
+    if (!added || frozen) return;
+    const next = undoAddition(cart, added);
+    if (next !== cart) persist(next);
+    clearFeedback();
+    setUndone(true);
+  }
   function saveItem() {
     if (!item?.available || frozen) return;
-    const entry = makeItem(item, qty, note);
     if (editing === undefined) {
-      persist({ ...cart, items: [...lines, entry] });
-      setStatus(t(name(item) + ' sepete eklendi.', name(item) + ' added to bag.'));
-      close();
+      add(item, qty, note);
     } else {
+      const entry = makeItem(item, qty, note);
       persist({ ...cart, items: lines.map((line, i) => (i === editing ? entry : line)) });
       setPanel('cart');
     }
+  }
+  function showPaymentOptions() {
+    const group = paymentGroup.current;
+    if (!group) return;
+    group.querySelector('input')?.focus({ preventScroll: true });
+    group.scrollIntoView({
+      block: 'center',
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        ? 'instant'
+        : 'smooth',
+    });
   }
   function changeQuantity(index: number, quantity: number) {
     if (frozen || quantity > 20) return;
@@ -308,14 +360,57 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
     panel === 'product' && item
       ? name(item)
       : panel === 'receipt'
-        ? t('Sipariş kaydedildi', 'Order recorded')
+        ? lines.length
+          ? t('Son siparişim', 'Last order')
+          : t('Sipariş kaydedildi', 'Order recorded')
         : t('Sepetim', 'My bag');
   return (
     <>
-      {children({ onSelect: (p) => select(p), onCart: openCart, count, totalMinor })}
+      {children({
+        onSelect: (p) => select(p),
+        onQuickAdd: (p) => add(p),
+        quantities,
+        onCart: openCart,
+        count,
+        totalMinor,
+      })}
       <span className={s.sr} role="status">
-        {status}
+        {added && addedProduct
+          ? t(
+              added.quantity + ' × ' + name(addedProduct) + ' sepete eklendi.',
+              added.quantity + ' × ' + name(addedProduct) + ' added to bag.',
+            )
+          : undone
+            ? t('Ekleme geri alındı.', 'Addition undone.')
+            : ''}
       </span>
+      {added && addedProduct && !panel && (
+        <div
+          className={s.toast}
+          data-testid="added-item"
+          lang={lang}
+          onMouseEnter={() => setKeepUndo(true)}
+          onMouseLeave={(e) => {
+            if (!e.currentTarget.contains(document.activeElement)) setKeepUndo(false);
+          }}
+          onFocus={() => setKeepUndo(true)}
+          onBlur={() => setKeepUndo(false)}
+        >
+          <span className={s.tick}>
+            <Check size={15} aria-hidden="true" />
+          </span>
+          <span className={s.addedName}>
+            <strong>
+              {added.quantity} × {name(addedProduct)}
+            </strong>
+            <small>{t('Sepete eklendi', 'Added to bag')}</small>
+          </span>
+          <button type="button" data-testid="undo-add" onClick={undo}>
+            <Undo2 size={16} />
+            {t('Geri al', 'Undo')}
+          </button>
+        </div>
+      )}
       <dialog
         className={s.dialog}
         ref={dialog}
@@ -370,6 +465,20 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
                     <p className={s.warning}>{t('Şu anda tükendi.', 'Sold out.')}</p>
                   )}
                 </>
+              )}
+              {panel === 'cart' && receipt && (
+                <button
+                  type="button"
+                  className={s.lastReceipt}
+                  data-testid="last-receipt"
+                  disabled={busy}
+                  onClick={() => setPanel('receipt')}
+                >
+                  <ReceiptText size={17} />
+                  {t('Son siparişim', 'Last order')}
+                  <span>#{receipt.id.slice(0, 8).toUpperCase()}</span>
+                  <ChevronRight size={17} />
+                </button>
               )}
               {panel === 'cart' &&
                 (!lines.length ? (
@@ -435,7 +544,7 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
                       </p>
                     )}
                     {noteField(false)}
-                    <fieldset className={s.payments} disabled={frozen}>
+                    <fieldset ref={paymentGroup} className={s.payments} disabled={frozen}>
                       <legend>{t('Ödeme yöntemi', 'Payment method')}</legend>
                       {(pending ? [pending.body.payment] : data.policy.methods).map((m) => {
                         const Icon = methods[m].icon;
@@ -453,7 +562,7 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
                           </label>
                         );
                       })}
-                      {!payment && (
+                      {!payment && !needsChoice && (
                         <p role="alert">
                           {t('Bu konumda siparişler kapalı.', 'Ordering is unavailable here.')}
                         </p>
@@ -555,21 +664,36 @@ function ShoppingAtPoint({ data, code, lang, children }: Props) {
                       type="button"
                       className={s.primary}
                       data-testid="submit-order"
-                      disabled={busy || !payment || (!pending && soldOut) || problem === 'unknown'}
-                      onClick={submit}
+                      disabled={
+                        busy ||
+                        (!payment && !needsChoice) ||
+                        (!pending && soldOut) ||
+                        problem === 'unknown'
+                      }
+                      onClick={needsChoice ? showPaymentOptions : submit}
                     >
                       {busy
                         ? t('Gönderiliyor…', 'Submitting…')
                         : pending
                           ? t('Tekrar dene', 'Retry')
-                          : t('Sipariş ver', 'Place order')}
+                          : needsChoice
+                            ? t('Ödeme yöntemi seç', 'Choose payment')
+                            : t('Sipariş ver', 'Place order')}
                       <b>{price(totalMinor)}</b>
                     </button>
                   )}
                 </>
               ) : (
-                <button className={s.primary} onClick={close}>
-                  {t('Menüye dön', 'Back to menu')}
+                <button
+                  className={s.primary}
+                  data-testid={
+                    panel === 'receipt' && lines.length ? 'back-to-cart' : 'back-to-menu'
+                  }
+                  onClick={panel === 'receipt' && lines.length ? openCart : close}
+                >
+                  {panel === 'receipt' && lines.length
+                    ? t('Sepetime dön', 'Back to bag')
+                    : t('Menüye dön', 'Back to menu')}
                   <ChevronRight size={17} />
                 </button>
               )}

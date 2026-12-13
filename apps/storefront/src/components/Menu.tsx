@@ -6,7 +6,11 @@ import {
   ChevronLeft,
   ChevronRight,
   Globe2,
-  LayoutGrid,
+  ArrowRight,
+  Coffee,
+  CupSoda,
+  CakeSlice,
+  Utensils,
   MapPin,
   Plus,
   Search,
@@ -15,6 +19,7 @@ import {
 } from 'lucide-react';
 import type { Lang, MenuData, Product } from '../types';
 import { imageFor } from '../visuals';
+import CategoryIndex from './CategoryIndex';
 import styles from './Menu.module.css';
 
 interface MenuProps {
@@ -22,12 +27,14 @@ interface MenuProps {
   lang: Lang;
   onLangChange: (l: Lang) => void;
   onSelect: (p: Product) => void;
+  quantities: ReadonlyMap<string, number>;
+  onQuickAdd: (p: Product) => void;
   count: number;
   totalMinor: number;
   onCart: () => void;
 }
 
-const picks = ['iced-latte', 'klasik-burger', 'tiramisu', 'karisik-pizza'];
+const picks = ['iced-latte', 'frambuazli-cheesecake', 'cappuccino', 'cevizli-brownie'];
 
 function normalize(value: string) {
   return value.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replaceAll('ı', 'i').trim();
@@ -72,6 +79,8 @@ export default function Menu({
   lang,
   onLangChange,
   onSelect,
+  onQuickAdd,
+  quantities,
   count,
   totalMinor,
   onCart,
@@ -103,7 +112,12 @@ export default function Menu({
       : picks
           .map((id) => data.items.find((item) => item.id === id))
           .filter((item): item is Product => !!item?.available && !!imageFor(item.id));
-  const sections = data.categories
+  const priority = ['sicak-kahveler', 'soguk-kahveler', 'tatlilar', 'kampanyalar', 'kahvalti'];
+  const rank = (id: string) => (priority.includes(id) ? priority.indexOf(id) : priority.length);
+  const categories = isLuwi
+    ? [...data.categories].sort((a, b) => rank(a.id) - rank(b.id))
+    : data.categories;
+  const sections = categories
     .filter((category) => !categoryId || category.id === categoryId)
     .map((category) => {
       const categoryMatch = normalize(category.name + ' ' + category.nameEn).includes(term);
@@ -126,35 +140,68 @@ export default function Menu({
       window.scrollBy({ top: offset, behavior: 'instant' });
     }
   };
+  function chooseCategory(id: string) {
+    setQuery('');
+    setCategoryId(id);
+    const bar = rail.current;
+    const tab = bar?.children[categories.findIndex((c) => c.id === id) + 1];
+    if (bar && tab instanceof HTMLElement) {
+      bar.scrollBy({
+        left:
+          tab.getBoundingClientRect().left -
+          bar.getBoundingClientRect().left +
+          (tab.clientWidth - bar.clientWidth) / 2,
+      });
+    }
+    requestAnimationFrame(() => {
+      const bottom = hero.current?.getBoundingClientRect().bottom;
+      if (bottom !== undefined) window.scrollBy({ top: bottom, behavior: 'instant' });
+    });
+  }
   function productButton(product: Product, large = false) {
+    const quantity = quantities.get(product.id);
     const src = isLuwi ? imageFor(product.id) : undefined;
     return (
-      <button
-        key={product.id}
-        type="button"
-        data-testid={'product-' + product.id}
-        className={large ? styles.pick : styles.item}
-        onClick={() => onSelect(product)}
-        disabled={!product.available}
-        aria-haspopup="dialog"
-      >
-        {src && (
-          <span className={styles.photo}>
-            <img src={src} loading={large ? 'eager' : 'lazy'} alt="" draggable={false} />
+      <article key={product.id} className={large ? styles.pick : styles.item}>
+        <button
+          type="button"
+          data-testid={'product-' + product.id}
+          className={styles.detail}
+          onClick={() => onSelect(product)}
+          disabled={!product.available}
+          aria-haspopup="dialog"
+        >
+          {src && (
+            <span className={styles.photo}>
+              <img src={src} loading={large ? 'eager' : 'lazy'} alt="" draggable={false} />
+            </span>
+          )}
+          <span className={styles.details}>
+            <span className={styles.productName}>{nameOf(product)}</span>
+            <span className={styles.price}>{price(product.priceMinor)}</span>
           </span>
-        )}
-        <span className={styles.details}>
-          <span className={styles.productName}>{nameOf(product)}</span>
-          <span className={styles.price}>{price(product.priceMinor)}</span>
-        </span>
+        </button>
         {product.available ? (
-          <span className={styles.plus}>
-            <Plus aria-hidden="true" size={20} strokeWidth={1.75} />
-          </span>
+          <button
+            type="button"
+            data-testid={'quick-add-' + product.id}
+            aria-label={
+              tr ? nameOf(product) + ' sepete ekle' : 'Add ' + nameOf(product) + ' to bag'
+            }
+            onClick={() => onQuickAdd(product)}
+            data-active={quantity || undefined}
+            aria-description={
+              quantity ? (tr ? 'Sepette ' + quantity + ' adet' : quantity + ' in bag') : undefined
+            }
+            className={styles.plus}
+          >
+            {quantity}
+            <Plus aria-hidden="true" size={20} strokeWidth={2} />
+          </button>
         ) : (
           <span className={styles.sold}>{tr ? 'Kapalı' : 'Unavailable'}</span>
         )}
-      </button>
+      </article>
     );
   }
 
@@ -162,6 +209,11 @@ export default function Menu({
     <div className={styles.menu} lang={lang}>
       <header className={styles.header} ref={top}>
         {isLuwi ? <Wordmark /> : <strong>{data.venue}</strong>}
+        <div className={styles.location}>
+          <MapPin size={17} aria-hidden="true" />
+          <span>{point}</span>
+          <small>Demo</small>
+        </div>
         <div className={styles.actions}>
           <button
             type="button"
@@ -187,18 +239,28 @@ export default function Menu({
         </div>
       </header>
       <div className={styles.hero} ref={hero}>
-        {isLuwi && <img alt="" src="/hero.webp" fetchPriority="high" draggable={false} />}
+        {isLuwi && <img alt="" src="/house.webp" fetchPriority="high" />}
         <div className={styles.copy}>
           <div className={styles.eyebrow}>{data.venue}</div>
-          <h1>{tr ? 'Hoş geldiniz' : 'Welcome'}</h1>
-          <div className={styles.location}>
-            <MapPin size={17} aria-hidden="true" />
-            {point}
-            <small>DEMO</small>
-          </div>
+          <h1>{isLuwi ? (tr ? 'Kahve molası' : 'Coffee break') : tr ? 'Menü' : 'Menu'}</h1>
+          {isLuwi && categories.some((c) => c.id === 'sicak-kahveler') && (
+            <button
+              className={styles.explore}
+              type="button"
+              onClick={() => chooseCategory('sicak-kahveler')}
+            >
+              {tr ? 'Sıcak kahveleri keşfet' : 'Explore hot coffees'} <ArrowRight size={17} />
+            </button>
+          )}
         </div>
       </div>
       <div className={styles.toolbar}>
+        <CategoryIndex
+          data={{ ...data, categories }}
+          lang={lang}
+          active={categoryId}
+          onChoose={chooseCategory}
+        />
         <div className={styles.search}>
           <Search aria-hidden="true" size={19} />
           <input
@@ -206,7 +268,7 @@ export default function Menu({
             data-testid="search"
             type="search"
             aria-label={tr ? 'Menüde ara' : 'Search menu'}
-            placeholder={tr ? 'Menüde ara' : 'Search menu'}
+            placeholder={tr ? 'Ne aramıştınız?' : 'Search the menu'}
             value={query}
             onChange={(event) => {
               setQuery(event.target.value);
@@ -239,29 +301,18 @@ export default function Menu({
             <ChevronLeft size={18} aria-hidden="true" />
           </button>
           <div className={styles.scroller} ref={rail}>
-            {[{ id: '', name: 'Tümü', nameEn: 'All' }, ...data.categories].map((category) => (
+            {[{ id: '', name: 'Tümü', nameEn: 'All' }, ...categories].map((category) => (
               <button
                 type="button"
                 key={category.id}
                 className={styles.tab}
                 aria-pressed={categoryId === category.id}
-                onClick={(event) => {
-                  setQuery('');
-                  setCategoryId(category.id);
-                  const row = rail.current;
-                  if (row) {
-                    const tab = event.currentTarget.getBoundingClientRect();
-                    row.scrollBy({
-                      left:
-                        tab.left -
-                        row.getBoundingClientRect().left +
-                        (tab.width - row.clientWidth) / 2,
-                    });
-                  }
-                  revealSections();
-                }}
+                onClick={() => chooseCategory(category.id)}
               >
-                {!category.id && <LayoutGrid aria-hidden="true" size={16} />}
+                {category.id === 'sicak-kahveler' && <Coffee size={17} aria-hidden />}
+                {category.id === 'soguk-kahveler' && <CupSoda size={17} aria-hidden />}
+                {category.id === 'tatlilar' && <CakeSlice size={17} aria-hidden />}
+                {category.id === 'kahvalti' && <Utensils size={17} aria-hidden />}
                 {nameOf(category)}
               </button>
             ))}

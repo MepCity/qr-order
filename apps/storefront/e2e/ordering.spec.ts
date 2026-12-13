@@ -125,10 +125,13 @@ test('Aynı ürün kimliği farklı işletmenin görselini yüklemez', async ({ 
   page.on('request', (r) => {
     if (r.resourceType() !== 'image') return;
     const url = decodeURIComponent(r.url());
-    if (url.includes('/luwi/') || url.includes('/hero.webp')) photos.push(url);
+    if (url.includes('/luwi/') || url.includes('/hero.webp') || url.includes('/house.webp'))
+      photos.push(url);
   });
   await addLatte(page, 'diger-1');
-  await expect(page.locator('img[src*="luwi"], img[src*="hero.webp"]')).toHaveCount(0);
+  await expect(
+    page.locator('img[src*="luwi"], img[src*="hero.webp"], img[src*="house.webp"]'),
+  ).toHaveCount(0);
   expect(photos).toEqual([]);
   await addLatte(page, 'salon-12');
   await expect.poll(() => photos.some((url) => url.includes('/luwi/iced-latte.webp'))).toBe(true);
@@ -181,17 +184,13 @@ test('Sunucu kaydettikten sonra bağlantı koparsa tekrar aynı siparişi dönd�
 test('Menü bağlantısı geri geldiğinde aynı QR sayfasından yeniden denenebilir', async ({
   page,
 }) => {
-  await page.route(
-    '**/api/v1/points/salon-12/menu',
-    (route) => route.abort('internetdisconnected'),
-    {
-      times: 1,
-    },
-  );
+  const menuRoute = '**/api/v1/points/salon-12/menu';
+  await page.route(menuRoute, (route) => route.abort('internetdisconnected'));
   await page.goto('/salon-12');
   const error = page.getByTestId('point-error');
   await expect(error).toContainText('Menüye ulaşılamıyor');
   await expect(page.getByTestId('open-cart')).toHaveCount(0);
+  await page.unroute(menuRoute);
   await error.getByRole('button', { name: 'Tekrar dene' }).click();
   await expect(page.getByTestId('product-iced-latte')).toBeVisible();
   await expect(page.getByText('Salon • Masa 12', { exact: false })).toBeVisible();

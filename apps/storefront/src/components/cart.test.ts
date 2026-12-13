@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   attemptFor,
+  addProduct,
+  chosenMethod,
+  undoAddition,
   emptyCart,
   makeItem,
   readCart,
@@ -123,5 +126,67 @@ describe('shopping bag', () => {
       message: 'PRICE_CHANGED',
     });
     await expect(sendOrder('oda-204', 'demo', pending)).rejects.toThrow('NO_RECEIPT');
+  });
+});
+
+describe('quick add and undo', () => {
+  it('adds exactly one unmodified line and restores the prior bag without merging notes', () => {
+    const next = addProduct(cart, latte);
+    expect(next.items).toEqual([...cart.items, makeItem(latte, 1, '')]);
+    expect(totals(next.items)).toEqual({ count: 4, totalMinor: 72000 });
+    expect(undoAddition(next, next.items.at(-1)!)).toEqual(cart);
+  });
+  it('never undoes a newer item or modifies a pending order', () => {
+    const first = addProduct(cart, latte, 3, 'Farklı not');
+    const second = addProduct(first, latte);
+    const previous = first.items.at(-1)!;
+    expect(undoAddition(second, previous)).toBe(second);
+    const frozen = { ...first, pending: attemptFor(first, 'PAY_LATER', 2) };
+    expect(undoAddition(frozen, previous)).toBe(frozen);
+    expect(addProduct(frozen, latte)).toBe(frozen);
+  });
+  it('respects the stock and line-count restrictions', () => {
+    expect(addProduct(cart, { ...latte, available: false })).toBe(cart);
+    const full = { ...cart, items: Array.from({ length: 40 }, () => makeItem(latte, 1, '')) };
+    expect(addProduct(full, latte)).toBe(full);
+  });
+  it('keeps the previous receipt available while a new order is drafted or undone', () => {
+    installSession();
+    const previous: Cart = {
+      ...emptyCart(),
+      token: 'test',
+      receipt: {
+        id: 'ref',
+        state: 'AWAITING_STAFF',
+        note: 'old order',
+        items: [],
+        totalMinor: 18000,
+        policy: { method: 'PAY_LATER' },
+      },
+    };
+    const draft = addProduct(previous, latte);
+    saveCart('salon-12', draft);
+    const restored = readCart('salon-12');
+    expect(restored.receipt).toEqual(previous.receipt);
+    expect(restored.items).toEqual([makeItem(latte, 1, '')]);
+    expect(undoAddition(restored, restored.items[0]!)).toEqual(previous);
+  });
+});
+
+describe('payment selection', () => {
+  it('requires explicit intent when more than one method is available', () => {
+    expect(chosenMethod(cart, [])).toBeUndefined();
+    expect(chosenMethod(cart, ['PAY_LATER'])).toBe('PAY_LATER');
+    expect(chosenMethod(cart, ['ONLINE', 'ROOM_CHARGE'])).toBeUndefined();
+    expect(chosenMethod({ ...cart, method: 'ROOM_CHARGE' }, ['ONLINE', 'ROOM_CHARGE'])).toBe(
+      'ROOM_CHARGE',
+    );
+    expect(
+      chosenMethod({ ...cart, method: 'PAY_LATER' }, ['ONLINE', 'ROOM_CHARGE']),
+    ).toBeUndefined();
+  });
+  it('replays the previous payment even if a refreshed menu differs', () => {
+    const pending = attemptFor(cart, 'ROOM_CHARGE', 2);
+    expect(chosenMethod({ ...cart, pending }, ['ONLINE'])).toBe('ROOM_CHARGE');
   });
 });

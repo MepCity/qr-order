@@ -47,6 +47,31 @@ export function makeItem(product: Product, quantity: number, note: string): Cart
   };
 }
 
+export function chosenMethod(cart: Cart, methods: readonly Method[]): Method | undefined {
+  if (cart.pending) return cart.pending.body.payment;
+  if (cart.method && methods.includes(cart.method)) return cart.method;
+  return methods.length === 1 ? methods[0] : undefined;
+}
+
+export function addProduct(cart: Cart, product: Product, quantity = 1, note = ''): Cart {
+  if (
+    cart.pending ||
+    !product.available ||
+    cart.items.length >= 40 ||
+    !Number.isInteger(quantity) ||
+    quantity < 1 ||
+    quantity > 20
+  )
+    return cart;
+  return { ...cart, items: [...cart.items, makeItem(product, quantity, note)] };
+}
+
+/** Only reverse the exact addition still at the end of this draft. */
+export function undoAddition(cart: Cart, added: CartItem): Cart {
+  if (cart.pending || cart.items.at(-1) !== added) return cart;
+  return { ...cart, items: cart.items.slice(0, -1) };
+}
+
 export function totals(items: CartItem[]) {
   return items.reduce(
     (sum, item) => ({
