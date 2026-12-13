@@ -36,7 +36,7 @@ export async function guestMenu(db: PoolClient, p: Point, choice: LocaleChoice) 
     mode: 'DEMO',
     brand: p.brand,
     branch: { name: p.branch.name },
-    point: { label: p.label, kind: p.kind },
+    point: { label: text(p.label), kind: p.kind },
     currency: p.branch.currency,
     timeZone: p.branch.timeZone,
     locale,

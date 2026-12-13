@@ -1,15 +1,14 @@
-import { QrCode } from 'lucide-react';
+import StaticNotice from '../components/StaticNotice';
+import { guessUi, translate } from '../i18n/messages';
+import { requestPreferences } from '../i18n/request';
 
-export const metadata = { title: 'QR menü' };
+export async function generateMetadata() {
+  return { title: translate(guessUi(await requestPreferences()), 'page.landing.documentTitle') };
+}
 
 // Neutral entry point: no venue, no table and no ordering until a point's QR code is scanned.
-export default function Home() {
+export default async function Home() {
   return (
-    <main className="pointState" data-testid="landing">
-      <QrCode size={40} aria-hidden="true" />
-      <h1>Menü için QR kodunu okutun</h1>
-      <p>Masanızdaki veya odanızdaki QR kodu telefonunuzun kamerasıyla okutun.</p>
-      <p lang="en">Scan the QR code at your table or in your room to open the menu.</p>
-    </main>
+    <StaticNotice page="landing" testId="landing" primary={guessUi(await requestPreferences())} />
   );
 }

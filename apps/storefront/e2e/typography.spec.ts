@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { switchLanguage } from './language';
 import { at } from './points';
 
 // Range rectangles measure rendered text, including wrapped flex labels without their own element.
@@ -79,7 +80,7 @@ for (const lang of ['tr', 'en']) {
         const product = page.getByTestId('product-karisik-tost-tabagi-fincan-cay');
         await expect(product).toBeVisible();
         if (lang === 'en' && (await page.locator('html').getAttribute('lang')) !== 'en') {
-          await page.getByTestId('language').click();
+          await switchLanguage(page);
         }
         await expect(page.locator('html')).toHaveAttribute('lang', lang);
         const verify = (tag: string, roots = 'dialog[open]') =>

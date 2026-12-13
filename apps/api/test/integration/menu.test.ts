@@ -160,16 +160,20 @@ describe('menu', () => {
     const en = await menu(cafe, '?locale=en');
     expect(en.locale).toBe('en');
     expect(name(en)).toEqual(['Hot Coffees', 'Hot Chocolate']);
+    // The point label is localised like the menu names.
+    expect(en.point).toEqual({ label: 'Indoor • Table 12', kind: 'TABLE' });
     expect((await menu(cafe, '', { 'Accept-Language': 'en-GB,en;q=0.8' })).locale).toBe('en');
     expect((await menu(cafe, '?locale=tr', { 'Accept-Language': 'en' })).locale).toBe('tr');
     const german = await menu(cafe, '?locale=de', { 'Accept-Language': 'de-DE' });
     expect(german.locale).toBe('tr');
     expect(name(german)).toEqual(['Sıcak Kahveler', 'Sıcak Çikolata']);
+    expect(german.point.label).toBe('Salon • Masa 12');
     expect((await request(cafe, 'menu?locale=%3Cx%3E')).status).toBe(400);
     // A name missing in the requested locale falls back to the branch default.
     const v = await fixture(api, {
       locales: ['tr', 'en'],
       products: [{ id: 'tea', price: 5000, name: { tr: 'Çay' } }],
+      morePoints: ['yan'],
     });
     const mixed = await menu(v.token, '?locale=en');
     expect([mixed.locale, mixed.sections[0].name, mixed.sections[0].items[0].name]).toEqual([
@@ -177,6 +181,10 @@ describe('menu', () => {
       'Coffee',
       'Çay',
     ]);
+    expect(mixed.point.label).toBe('Table');
+    // A label without the requested locale falls back to the branch default.
+    const yan = await menu(v.tokens.yan ?? '', '?locale=en');
+    expect(yan.point.label).toBe('yan');
   });
 
   it('binds the most specific menu: point, then area, then branch', async () => {
@@ -256,7 +264,7 @@ describe('archived rows', () => {
     await archive('UPDATE menus SET archived_at = now() WHERE id = $1', [v.menuId]);
     expect((await menu(v.token)).ordering).toEqual({ open: false, reason: 'NO_MENU' });
     const yan = v.tokens.yan ?? '';
-    await archive("UPDATE service_points SET archived_at = now() WHERE label = 'yan'", []);
+    await archive("UPDATE service_points SET archived_at = now() WHERE label ->> 'tr' = 'yan'", []);
     expect((await request(yan, 'menu')).data).toEqual(unknownBody);
     expect((await request(yan, 'sessions', 'POST')).data).toEqual(unknownBody);
     await archive('UPDATE areas SET archived_at = now() WHERE id = $1', [v.areaId]);

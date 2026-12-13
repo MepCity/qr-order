@@ -1,6 +1,11 @@
 import { imageFor } from './luwi.js';
 
-type Label = Readonly<Record<'tr' | 'en', string>>;
+/**
+ * Brand copy keyed by language tag, like LocalizedText in @qr/domain. The storefront picks the
+ * content language, then its primary language, then `en`, then any entry; a brand may cover only
+ * some of a branch's languages.
+ */
+export type Label = Readonly<Record<string, string>>;
 
 // Only presentation values belong here. Prices, availability and payment options
 // must always come from the point's API response.
@@ -8,17 +13,17 @@ export interface GuestTheme {
   readonly key: string;
   readonly wordmark?: { name: string; subtitle: string; accessibleName: string };
   readonly cover?: string;
-  readonly title: Label;
+  /** Hero heading; without it the storefront's own word for "Menu" is used. */
+  readonly title?: Label;
   readonly link?: { categoryId: string; label: Label };
-  readonly selection: Label;
+  /** Heading of the featured picks; without it the storefront's own word is used. */
+  readonly selection?: Label;
   readonly featured: readonly string[];
   readonly photoFor: (id: string) => string | undefined;
 }
 
 const standard: GuestTheme = {
   key: 'default',
-  title: { tr: 'Menü', en: 'Menu' },
-  selection: { tr: 'Seçki', en: 'Picks' },
   featured: [],
   photoFor: () => undefined,
 };

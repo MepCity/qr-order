@@ -12,6 +12,7 @@ import {
   isPaymentMethod,
   isTaxRateBp,
   isTimeZone,
+  localize,
   missingLocales,
   resolveSettings,
   type Currency,
@@ -131,7 +132,8 @@ export interface AreaDefinition {
 export interface PointDefinition {
   /** Stable human alias used by the seed output, tests and demo links (e.g. `salon-12`). */
   readonly alias: string;
-  readonly label: string;
+  /** Shown to guests in their language, e.g. `{ tr: 'Masa 12', en: 'Table 12' }`. */
+  readonly label: LocalizedText;
   readonly kind: ServicePointKind;
   readonly menu?: string;
   readonly settings?: SettingsDocument;
@@ -147,6 +149,7 @@ export interface WrittenPoint {
   readonly tenantId: string;
   readonly branchId: string;
   readonly areaId: string | null;
+  /** The label in the branch default locale, for seed records and demo output. */
   readonly label: string;
   readonly linkId: string;
   readonly token: string;
@@ -334,6 +337,9 @@ export function checkTenantDefinition(definition: TenantDefinition): string[] {
         aliases.add(point.alias);
         if (!(SERVICE_POINT_KINDS as readonly string[]).includes(point.kind))
           issues.push(`point ${point.alias}: unknown kind`);
+        if (!isLocalizedText(point.label)) issues.push(`point ${point.alias}: invalid label`);
+        else if (missingLocales(point.label, [branch.defaultLocale]).length)
+          issues.push(`point ${point.alias}: label has no ${branch.defaultLocale} text`);
       }
       for (const key of reachableMenus(branch)) {
         const menu = menus.get(key);
@@ -605,7 +611,7 @@ export async function writeTenant(
           await client.query(
             `INSERT INTO service_points (tenant_id, id, branch_id, area_id, kind, label)
              VALUES ($1, $2, $3, $4, $5, $6)`,
-            [tenantId, pointId, branchId, areaId, point.kind, point.label],
+            [tenantId, pointId, branchId, areaId, point.kind, JSON.stringify(point.label)],
           );
           await bindMenu(client, tenantId, 'POINT', pointId, point.menu && menus[point.menu]);
           if (point.settings)
@@ -628,7 +634,7 @@ export async function writeTenant(
             tenantId,
             branchId,
             areaId,
-            label: point.label,
+            label: localize(point.label, branch.defaultLocale, branch.defaultLocale),
             linkId: link.id,
             token: link.token,
             visitMode: mode,

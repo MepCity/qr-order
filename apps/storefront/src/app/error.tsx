@@ -1,5 +1,7 @@
 'use client';
-import { QrCode } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import StaticNotice, { everyLanguage } from '../components/StaticNotice';
+import { UI_LOCALES, resolveUi, translate } from '../i18n/messages';
 
 export default function ErrorPage({
   reset,
@@ -7,15 +9,18 @@ export default function ErrorPage({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  // The document language is the guest's (layout, Storefront); read after mount, so the server
+  // and the first client render agree.
+  const [primary, setPrimary] = useState(UI_LOCALES[0] ?? 'en');
+  useEffect(() => {
+    const lang = document.documentElement.lang;
+    if (lang) setPrimary(resolveUi(lang));
+  }, []);
   return (
-    <main className="pointState" data-testid="page-error">
-      <QrCode size={40} aria-hidden="true" />
-      <h1>Bir sorun oluştu</h1>
-      <p>Sayfa yüklenemedi. Tekrar deneyin veya QR kodu yeniden okutun.</p>
-      <p lang="en">Something went wrong. Try again or scan the QR code again.</p>
+    <StaticNotice page="error" testId="page-error" primary={primary}>
       <button type="button" onClick={reset}>
-        Tekrar dene · Try again
+        {everyLanguage(primary, (locale) => translate(locale, 'action.retry'))}
       </button>
-    </main>
+    </StaticNotice>
   );
 }

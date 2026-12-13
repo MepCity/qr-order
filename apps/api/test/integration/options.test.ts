@@ -339,9 +339,27 @@ describe('ordering with options', () => {
         note: '',
         // Group order, then choice order, whatever order the guest sent.
         selections: [
-          { groupName: 'Pişirme derecesi', choiceName: 'Orta pişmiş', priceDeltaMinor: 0 },
-          { groupName: 'Çıkarılacak malzeme', choiceName: 'Soğansız', priceDeltaMinor: 0 },
-          { groupName: 'Çıkarılacak malzeme', choiceName: 'Turşusuz', priceDeltaMinor: 0 },
+          {
+            groupId: 'pisirme-derecesi',
+            choiceId: 'orta',
+            groupName: 'Pişirme derecesi',
+            choiceName: 'Orta pişmiş',
+            priceDeltaMinor: 0,
+          },
+          {
+            groupId: 'cikarilacak-malzeme',
+            choiceId: 'sogan',
+            groupName: 'Çıkarılacak malzeme',
+            choiceName: 'Soğansız',
+            priceDeltaMinor: 0,
+          },
+          {
+            groupId: 'cikarilacak-malzeme',
+            choiceId: 'tursu',
+            groupName: 'Çıkarılacak malzeme',
+            choiceName: 'Turşusuz',
+            priceDeltaMinor: 0,
+          },
         ],
       },
     ]);
@@ -378,8 +396,20 @@ describe('ordering with options', () => {
       },
     ]);
     expect(coffee.data.items[0].selections).toEqual([
-      { groupName: 'Süt seçimi', choiceName: 'Soya sütü', priceDeltaMinor: 5000 },
-      { groupName: 'Ek shot', choiceName: 'Çift shot', priceDeltaMinor: 6000 },
+      {
+        groupId: 'sut-secimi',
+        choiceId: 'soya',
+        groupName: 'Süt seçimi',
+        choiceName: 'Soya sütü',
+        priceDeltaMinor: 5000,
+      },
+      {
+        groupId: 'ek-shot',
+        choiceId: 'cift',
+        groupName: 'Ek shot',
+        choiceName: 'Çift shot',
+        priceDeltaMinor: 6000,
+      },
     ]);
   });
 
@@ -410,8 +440,20 @@ describe('ordering with options', () => {
     );
     expect(r.status).toBe(201);
     expect(r.data.items[0].selections).toEqual([
-      { groupName: 'Burger seçimi', choiceName: 'Meksikan Burger', priceDeltaMinor: 2000 },
-      { groupName: 'İçecek seçimi', choiceName: 'Ev Yapımı Limonata', priceDeltaMinor: 3000 },
+      {
+        groupId: 'set-burger',
+        choiceId: 'meksikan',
+        groupName: 'Burger seçimi',
+        choiceName: 'Meksikan Burger',
+        priceDeltaMinor: 2000,
+      },
+      {
+        groupId: 'set-icecek',
+        choiceId: 'limonata',
+        groupName: 'İçecek seçimi',
+        choiceName: 'Ev Yapımı Limonata',
+        priceDeltaMinor: 3000,
+      },
     ]);
     const { rows } = await owned(
       api,
@@ -637,7 +679,13 @@ describe('ordering with options', () => {
     const { data: receipt } = await request(v.token, 'orders/' + r.data.id, 'GET', g);
     expect(receipt).toEqual(r.data);
     expect(receipt.items[0].selections).toEqual([
-      { groupName: 'İçecek', choiceName: 'Limonata', priceDeltaMinor: 3000 },
+      {
+        groupId: 'icecek',
+        choiceId: 'limonata',
+        groupName: 'İçecek',
+        choiceName: 'Limonata',
+        priceDeltaMinor: 3000,
+      },
     ]);
     const { rows } = await owned(
       api,

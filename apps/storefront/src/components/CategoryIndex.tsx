@@ -28,13 +28,13 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import type { Lang, MenuData } from '../types';
-import { localName } from './formatting';
+import type { I18n } from '../i18n';
+import type { MenuData } from '../types';
 import s from '@qr/guest-theme/CategoryIndex.module.css';
 
 interface Props {
   data: MenuData;
-  lang: Lang;
+  i18n: I18n;
   active: string;
   onChoose: (id: string) => void;
 }
@@ -63,13 +63,13 @@ const icons: Record<string, LucideIcon> = {
   mesrubatlar: GlassWater,
 };
 
-export default function CategoryIndex({ data, lang, active, onChoose }: Props) {
+export default function CategoryIndex({ data, i18n, active, onChoose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   const uid = useId();
-  const tr = lang === 'tr';
-  const title = tr ? 'Kategoriler' : 'Categories';
-  const categories = [{ id: '', name: 'Tümü', nameEn: 'All' }, ...data.categories];
+  const { t } = i18n;
+  const title = t('menu.categories');
+  const categories = [{ id: '', name: t('menu.allCategories') }, ...data.categories];
   const counts = new Map<string, number>();
   for (const item of data.items)
     counts.set(item.categoryId, (counts.get(item.categoryId) ?? 0) + 1);
@@ -95,7 +95,7 @@ export default function CategoryIndex({ data, lang, active, onChoose }: Props) {
         ref={dialog}
         className={s.dialog}
         aria-labelledby={uid}
-        lang={lang}
+        lang={i18n.ui}
         onClick={(event) => {
           if (event.target === event.currentTarget) event.currentTarget.close();
         }}
@@ -106,16 +106,15 @@ export default function CategoryIndex({ data, lang, active, onChoose }: Props) {
             <button
               type="button"
               className={s.close}
-              aria-label={tr ? 'Kapat' : 'Close'}
+              aria-label={t('action.close')}
               onClick={() => dialog.current?.close()}
             >
               <X size={21} aria-hidden="true" />
             </button>
           </div>
           <div className={s.grid} ref={grid}>
-            {categories.map(({ id, name, nameEn }) => {
+            {categories.map(({ id, name: label }) => {
               const Icon = (Object.hasOwn(icons, id) ? icons[id] : undefined) ?? UtensilsCrossed;
-              const label = localName({ name, nameEn }, lang);
               const count = id ? (counts.get(id) ?? 0) : data.items.length;
               const descId = uid + '-' + id;
               return (
@@ -126,6 +125,8 @@ export default function CategoryIndex({ data, lang, active, onChoose }: Props) {
                   aria-pressed={active === id}
                   data-testid={'category-' + (id || 'all')}
                   aria-label={label}
+                  // A category is named in the menu's language; "All" and the count are interface.
+                  lang={id ? i18n.locale : undefined}
                   aria-describedby={descId}
                   onClick={() => {
                     dialog.current?.close();
@@ -135,8 +136,8 @@ export default function CategoryIndex({ data, lang, active, onChoose }: Props) {
                   <Icon size={21} strokeWidth={1.65} aria-hidden="true" />
                   <span className={s.text}>
                     {label}
-                    <small id={descId}>
-                      {count} {tr ? 'ürün' : count === 1 ? 'item' : 'items'}
+                    <small id={descId} lang={i18n.ui}>
+                      {t('menu.categoryCount', { count })}
                     </small>
                   </span>
                   {active === id && <Check className={s.check} size={16} aria-hidden="true" />}

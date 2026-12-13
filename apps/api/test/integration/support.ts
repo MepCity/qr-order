@@ -226,7 +226,7 @@ export async function fixture(api: Api, options: FixtureOptions = {}): Promise<F
                 name: 'Salon',
                 points: ['masa', ...(options.morePoints ?? [])].map((alias) => ({
                   alias,
-                  label: alias === 'masa' ? 'Masa' : alias,
+                  label: alias === 'masa' ? { tr: 'Masa', en: 'Table' } : { tr: alias },
                   kind: 'TABLE' as const,
                 })),
               },

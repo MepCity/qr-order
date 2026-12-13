@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { switchLanguage } from './language';
 import { api, at } from './points';
 
 const itemNote = 'Az buz, şekersiz';
@@ -149,7 +150,7 @@ test('Aynı ürün kimliği farklı işletmenin görselini yüklemez', async ({ 
 
 test('Dil değiştirildiğinde sepet korunur ve arama sonuçları güncellenir', async ({ page }) => {
   await addLatte(page, 'salon-12');
-  await page.getByTestId('language').click();
+  await switchLanguage(page);
   const search = page.getByTestId('search');
   await expect(search).toHaveAccessibleName('Search menu');
   await search.fill('zz-urun-yok-zz');

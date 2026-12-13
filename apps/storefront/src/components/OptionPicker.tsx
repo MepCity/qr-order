@@ -1,7 +1,7 @@
 'use client';
 import { useId } from 'react';
-import type { Lang, OptionGroup } from '../types';
-import { formatPrice, localName } from './formatting';
+import type { I18n } from '../i18n';
+import type { OptionGroup } from '../types';
 import { missingGroups, togglePick, type Picks } from './options';
 import s from '@qr/guest-theme/Shopping.module.css';
 
@@ -9,7 +9,7 @@ interface Props {
   groups: readonly OptionGroup[];
   picks: Picks;
   onChange: (picks: Picks) => void;
-  lang: Lang;
+  i18n: I18n;
   disabled: boolean;
   /** Groups whose earlier choice the menu or the server no longer accepts. */
   refused: readonly string[];
@@ -26,13 +26,13 @@ export default function OptionPicker({
   groups,
   picks,
   onChange,
-  lang,
+  i18n,
   disabled,
   refused,
   showMissing,
 }: Props) {
   const id = useId();
-  const t = (tr: string, en: string) => (lang === 'tr' ? tr : en);
+  const { t } = i18n;
   const missing = new Set(missingGroups(groups, picks).map((g) => g.id));
   return (
     <div className={s.options} data-testid="option-groups">
@@ -43,23 +43,17 @@ export default function OptionPicker({
         const full = !single && chosen.length >= group.max;
         const rule = single
           ? required
-            ? t('Zorunlu, 1 seçin', 'Required, choose 1')
-            : t('İsteğe bağlı', 'Optional')
+            ? t('options.requiredOne')
+            : t('options.optional')
           : required
-            ? t(
-                'Zorunlu, en az ' + group.min + ', en fazla ' + group.max,
-                'Required, at least ' + group.min + ', up to ' + group.max,
-              )
-            : t('İsteğe bağlı, en fazla ' + group.max, 'Optional, up to ' + group.max);
+            ? t('options.requiredRange', { min: group.min, max: group.max })
+            : t('options.optionalUpTo', { max: group.max });
         const error =
           // Until the guest touches the group again (picksFrom leaves it out).
           refused.includes(group.id) && picks[group.id] === undefined
-            ? t(
-                'Önceki seçiminiz artık geçerli değil. Yeniden seçin.',
-                'Your earlier choice is no longer available. Choose again.',
-              )
+            ? t('options.refused')
             : showMissing && missing.has(group.id)
-              ? t('Sepete eklemek için seçim yapın.', 'Make a choice to add this to your bag.')
+              ? t('options.missing')
               : undefined;
         const countId = id + '-count-' + g;
         const errorId = id + '-error-' + g;
@@ -80,7 +74,7 @@ export default function OptionPicker({
           >
             {/* The rule is part of the legend, so it is read with the group's name everywhere. */}
             <legend>
-              {localName(group, lang)}
+              <span lang={i18n.locale}>{group.name}</span>
               {required && (
                 <span className={s.required} aria-hidden="true">
                   *
@@ -90,10 +84,7 @@ export default function OptionPicker({
             </legend>
             {!single && (
               <p className={s.count} id={countId}>
-                {t(
-                  chosen.length + '/' + group.max + ' seçildi',
-                  chosen.length + '/' + group.max + ' selected',
-                )}
+                {t('options.selected', { count: chosen.length, max: group.max })}
               </p>
             )}
             {error && (
@@ -109,7 +100,7 @@ export default function OptionPicker({
                   checked={chosen.length === 0}
                   onChange={() => onChange(togglePick(picks, group, null, true))}
                 />
-                <span className={s.choiceName}>{t('Yok', 'None')}</span>
+                <span className={s.choiceName}>{t('options.none')}</span>
               </label>
             )}
             {group.choices.map((choice) => {
@@ -134,16 +125,16 @@ export default function OptionPicker({
                     }
                   />
                   <span className={s.choiceName}>
-                    {localName(choice, lang)}
+                    <span lang={i18n.locale}>{choice.name}</span>
                     {!choice.available && (
                       <small>
                         {' · '}
-                        {t('Şu an yok', 'Not available')}
+                        {t('options.notAvailable')}
                       </small>
                     )}
                   </span>
                   {choice.priceDeltaMinor > 0 && (
-                    <span className={s.delta}>+{formatPrice(choice.priceDeltaMinor, lang)}</span>
+                    <span className={s.delta}>+{i18n.money(choice.priceDeltaMinor)}</span>
                   )}
                 </label>
               );

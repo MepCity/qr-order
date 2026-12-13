@@ -36,7 +36,12 @@ const valid: TenantDefinition = {
           locales: ['tr', 'en'],
           defaultLocale: 'tr',
           menu: 'main',
-          areas: [{ name: 'Salon', points: [{ alias: 'masa-1', label: 'Masa 1', kind: 'TABLE' }] }],
+          areas: [
+            {
+              name: 'Salon',
+              points: [{ alias: 'masa-1', label: { tr: 'Masa 1', en: 'Table 1' }, kind: 'TABLE' }],
+            },
+          ],
         },
       ],
     },
@@ -78,7 +83,7 @@ describe('checkTenantDefinition', () => {
               areas: [
                 {
                   name: 'Salon',
-                  points: [{ alias: 'masa-1', label: 'M', kind: 'TABLE', menu: 'main' }],
+                  points: [{ alias: 'masa-1', label: { en: 'M' }, kind: 'TABLE', menu: 'main' }],
                 },
               ],
             },
@@ -94,6 +99,16 @@ describe('checkTenantDefinition', () => {
     [withBranch({ currency: 'XAU' }), 'unsupported currency'],
     [withBranch({ defaultLocale: 'de' }), 'default locale'],
     [withBranch({ menu: 'missing' }), 'unknown menu missing'],
+    [
+      withBranch({ areas: [{ name: 'S', points: [{ alias: 'm', label: {}, kind: 'TABLE' }] }] }),
+      'point m: invalid label',
+    ],
+    [
+      withBranch({
+        areas: [{ name: 'S', points: [{ alias: 'm', label: { en: 'Table' }, kind: 'TABLE' }] }],
+      }),
+      'point m: label has no tr text',
+    ],
     [{ ...valid, products: [...valid.products, valid.products[0]!] }, 'duplicate id'],
     [{ ...valid, products: [{ ...valid.products[0]!, taxRateBp: 10001 }] }, 'tax rate'],
     [{ ...valid, products: [{ ...valid.products[0]!, station: 'bar' }] }, 'invalid station'],
@@ -110,8 +125,8 @@ describe('checkTenantDefinition', () => {
           {
             name: 'A',
             points: [
-              { alias: 'x', label: 'X', kind: 'BOAT' },
-              { alias: 'x', label: 'Y', kind: 'TABLE' },
+              { alias: 'x', label: { tr: 'X' }, kind: 'BOAT' },
+              { alias: 'x', label: { tr: 'Y' }, kind: 'TABLE' },
             ],
           },
         ],

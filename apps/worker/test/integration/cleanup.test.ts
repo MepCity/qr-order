@@ -53,7 +53,7 @@ const definition = (points: number): TenantDefinition => ({
               name: 'Salon',
               points: Array.from({ length: points }, (_, i) => ({
                 alias: 'p' + i,
-                label: 'Masa ' + i,
+                label: { tr: 'Masa ' + i },
                 kind: 'TABLE' as const,
               })),
             },

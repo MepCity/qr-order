@@ -1,5 +1,6 @@
 import type { MenuData, Method, Product } from '../types';
 import {
+  OPTION_ID,
   normalizeSelections,
   selectionKey,
   selectionProblem,
@@ -26,6 +27,9 @@ export type Basket = {
 };
 
 export interface ReceiptSelection {
+  /** Ids of the group and choice; absent from receipts of an older API. */
+  groupId?: string;
+  choiceId?: string;
   groupName: string;
   choiceName: string;
   priceDeltaMinor: number;
@@ -270,9 +274,18 @@ function isReceiptLine(value: unknown): boolean {
     Array.isArray(selections) &&
     selections.every((entry: unknown) => {
       if (!entry || typeof entry !== 'object') return false;
-      const { groupName, choiceName, priceDeltaMinor } = entry as Record<string, unknown>;
+      const { groupId, choiceId, groupName, choiceName, priceDeltaMinor } = entry as Record<
+        string,
+        unknown
+      >;
+      const id = (value: unknown) =>
+        value === undefined || (typeof value === 'string' && OPTION_ID.test(value));
       return (
-        typeof groupName === 'string' && typeof choiceName === 'string' && isInt(priceDeltaMinor)
+        id(groupId) &&
+        id(choiceId) &&
+        typeof groupName === 'string' &&
+        typeof choiceName === 'string' &&
+        isInt(priceDeltaMinor)
       );
     })
   );

@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type Page, type Route } from '@playwright/test';
+import { switchLanguage } from './language';
 import { api, at, slot, token } from './points';
 
 const ordersPath = '**' + api('salon-12', 'orders');
@@ -293,8 +294,8 @@ test('429 menüde sınırlı ve gecikmeli yeniden denenir, sonra yoğunluk mesaj
   await page.goto(at('bahce-7'));
   const problem = page.getByTestId('point-error');
   await expect(problem).toContainText('çok yoğunuz', { timeout: 15_000 });
-  // Two locales, each tried once and retried at most twice.
-  expect(limited).toBeLessThanOrEqual(6);
+  // Only the guest's locale is fetched: tried once and retried at most twice.
+  expect(limited).toBeLessThanOrEqual(3);
   const settled = limited;
   await page.waitForTimeout(1000);
   expect(limited).toBe(settled);
@@ -398,11 +399,11 @@ test('Dil değişiminde sepetteki ürünler, notlar ve tutar korunur', async ({ 
     await page.getByTestId('close-sheet').click();
   };
   await check('Klasik Burger', 'Sepetim');
-  await page.getByTestId('language').click();
+  await switchLanguage(page);
   await check('Classic Burger', 'My bag');
   await page.reload();
   await check('Classic Burger', 'My bag');
-  await page.getByTestId('language').click();
+  await switchLanguage(page);
   await check('Klasik Burger', 'Sepetim');
 });
 

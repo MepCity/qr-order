@@ -186,7 +186,7 @@ export function togglePick(
 export const missingGroups = (groups: readonly OptionGroup[], picks: Picks) =>
   groups.filter((g) => (picks[g.id]?.length ?? 0) < g.min);
 
-/** One chosen option with the names the menu uses today, for the basket line. */
+/** One chosen option with the names the menu uses today (in its language), for the basket line. */
 export type ChosenLabel = {
   groupId: string;
   choiceId: string;
@@ -198,7 +198,6 @@ export type ChosenLabel = {
 export function chosenLabels(
   product: Product | undefined,
   selections: readonly Selection[],
-  name: (entry: { name: string; nameEn: string }) => string,
 ): ChosenLabel[] {
   const groups = product?.optionGroups ?? [];
   // Shown in the product's group and choice order; anything the menu no longer has goes last.
@@ -222,8 +221,8 @@ export function chosenLabels(
           return {
             groupId,
             choiceId: id,
-            group: group ? name(group) : groupId,
-            choice: choice ? name(choice) : id,
+            group: group ? group.name : groupId,
+            choice: choice ? choice.name : id,
             deltaMinor: choice?.priceDeltaMinor ?? 0,
           };
         });

@@ -4,8 +4,8 @@ import type { MenuData, Product } from '../types';
 export function normalize(value: string) {
   return value.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replaceAll('ı', 'i').trim();
 }
-const terms = (value: { name: string; nameEn: string }) =>
-  normalize(value.name + ' ' + value.nameEn);
+/** Search runs over the names in the menu's language; switching language searches the new names. */
+const terms = (value: { name: string }) => normalize(value.name);
 
 // The index lives for the lifetime of one menu response. Never cache by product
 // ID globally since the same ID can carry different prices across tenants.

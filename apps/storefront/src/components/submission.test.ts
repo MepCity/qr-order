@@ -26,7 +26,6 @@ import { classifyFailure, lineIssues, releasePending, withoutPending } from './s
 const latte = {
   id: 'iced-latte',
   name: 'Buzlu Latte',
-  nameEn: 'Iced Latte',
   categoryId: 'iced',
   available: true,
   priceMinor: 18000,

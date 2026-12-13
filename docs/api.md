@@ -41,7 +41,7 @@ Web istemcisi menü yüklemesinde 429 alırsa `Retry-After` süresine uyarak en 
 
 ## Menü yanıtı
 
-`GET /menu?locale=en` veya `Accept-Language` başlığıyla dil seçilir. Şubenin sunmadığı dilde şubenin varsayılan dili kullanılır. Bir adın seçilen dilde karşılığı yoksa varsayılan dildeki ad gelir.
+`GET /menu?locale=en` veya `Accept-Language` başlığıyla dil seçilir. Şubenin sunmadığı dilde şubenin varsayılan dili kullanılır. Bir adın seçilen dilde karşılığı yoksa varsayılan dildeki ad gelir. Bölüm, ürün, seçenek adları ve nokta etiketi (`point.label`) seçilen dilde gelir; `locales` şubenin sunduğu dillerdir, misafir arayüzünün dil seçicisi bunları listeler ([ceviri-katmani.md](ceviri-katmani.md)).
 
 ```json
 {
@@ -169,14 +169,20 @@ Her satırda adet 1–20, turda 1–40 satır, not başına en çok 300 Unicode 
       "unitMinor": 23000,
       "note": "Az buzlu",
       "selections": [
-        { "groupName": "Süt seçimi", "choiceName": "Yulaf sütü", "priceDeltaMinor": 5000 }
+        {
+          "groupId": "sut-secimi",
+          "choiceId": "yulaf",
+          "groupName": "Süt seçimi",
+          "choiceName": "Yulaf sütü",
+          "priceDeltaMinor": 5000
+        }
       ]
     }
   ]
 }
 ```
 
-`unitMinor` seçenekler dahildir. `selections` her satırda bulunur (seçimsiz satırda boş dizi), ürünün grup sırasıyla, sonra seçenek sırasıyla; adlar ve farklar sipariş anının kopyasıdır.
+`unitMinor` seçenekler dahildir. `selections` her satırda bulunur (seçimsiz satırda boş dizi), ürünün grup sırasıyla, sonra seçenek sırasıyla; adlar ve farklar sipariş anının kopyasıdır. Adlar şubenin varsayılan dilindedir; `groupId` ve `choiceId` istemcinin aynı seçeneği misafirin dilindeki güncel adla göstermesini sağlar.
 
 ## Hatalar
 

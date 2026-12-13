@@ -157,7 +157,13 @@ BEGIN
     RAISE EXCEPTION 'round needs a live guest session of its visit'
       USING ERRCODE = 'check_violation', CONSTRAINT = 'rounds_live_guest';
   END IF;
-  SELECT p.branch_id, p.area_id, p.label, b.currency INTO place
+  -- The label is copied in the branch default locale, else its first entry by code unit order,
+  -- as localize() in @qr/domain picks it (hence COLLATE "C", whatever the database collation).
+  SELECT p.branch_id, p.area_id, b.currency,
+         coalesce(p.label ->> b.default_locale,
+                  (SELECT e.value FROM jsonb_each_text(p.label) AS e
+                   ORDER BY e.key COLLATE "C" LIMIT 1)) AS label
+    INTO place
   FROM public.service_points AS p
   JOIN public.branches AS b ON (b.tenant_id, b.id) = (p.tenant_id, p.branch_id)
   JOIN public.brands AS br ON (br.tenant_id, br.id) = (b.tenant_id, b.brand_id)

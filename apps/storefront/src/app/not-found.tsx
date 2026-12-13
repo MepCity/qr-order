@@ -1,14 +1,18 @@
-import { QrCode } from 'lucide-react';
+import StaticNotice, { everyLanguage } from '../components/StaticNotice';
+import { FALLBACK_UI, guessUi, translate } from '../i18n/messages';
+import { requestPreferences } from '../i18n/request';
 
-export const metadata = { title: 'Sayfa bulunamadı · QR' };
+// not-found takes no generateMetadata, so the title names the page in every catalog.
+export const metadata = {
+  title: everyLanguage(FALLBACK_UI, (locale) => translate(locale, 'page.notFound.title')) + ' · QR',
+};
 
-export default function NotFound() {
+export default async function NotFound() {
   return (
-    <main className="pointState" data-testid="not-found">
-      <QrCode size={40} aria-hidden="true" />
-      <h1>Sayfa bulunamadı</h1>
-      <p>Menüye ulaşmak için masanızdaki veya odanızdaki QR kodu yeniden okutun.</p>
-      <p lang="en">Page not found. Scan the QR code at your table or in your room again.</p>
-    </main>
+    <StaticNotice
+      page="notFound"
+      testId="not-found"
+      primary={guessUi(await requestPreferences())}
+    />
   );
 }

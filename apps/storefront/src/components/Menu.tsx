@@ -1,7 +1,5 @@
 'use client';
-import { formatPrice, localName, pointLabel } from './formatting';
-
-import { useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import {
   ArrowUp,
   ChevronLeft,
@@ -18,7 +16,9 @@ import {
   ShoppingBag,
   X,
 } from 'lucide-react';
-import type { Lang, MenuData, Product } from '../types';
+import type { I18n } from '../i18n';
+import { primaryLanguage } from '../i18n/locale';
+import type { MenuData, Product } from '../types';
 import { indexMenu, normalize } from './menuIndex';
 import { requiresChoice } from './options';
 import type { GuestTheme } from '@qr/guest-theme';
@@ -27,8 +27,13 @@ import styles from '@qr/guest-theme/Menu.module.css';
 
 interface MenuProps {
   data: MenuData;
-  lang: Lang;
-  onLangChange: (l: Lang) => void;
+  i18n: I18n;
+  /** The locale being fetched for a language switch, while it is. */
+  switching: string | undefined;
+  switchFailed: boolean;
+  /** The locale of the last completed switch, announced once in that language. */
+  announced: string | undefined;
+  onLocaleChange: (locale: string) => void;
   onSelect: (p: Product) => void;
   quantities: ReadonlyMap<string, number>;
   onQuickAdd: (p: Product) => void;
@@ -71,10 +76,55 @@ function Star() {
   );
 }
 
+/**
+ * The branch's languages, each named in itself. A native select keeps it one control for any
+ * number of languages, with the platform's own picker on phones; only the short code shows. It
+ * stays enabled while a language loads: arrow keys commit every step on some platforms, so each
+ * change is a new request and the latest wins (Storefront), and focus never leaves the control.
+ */
+function LanguageSwitch({
+  data,
+  i18n,
+  switching,
+  onChange,
+}: {
+  data: MenuData;
+  i18n: I18n;
+  switching: string | undefined;
+  onChange: (locale: string) => void;
+}) {
+  if (data.locales.length < 2) return null;
+  const current = data.locale;
+  const twins = data.locales.filter((l) => primaryLanguage(l) === primaryLanguage(current));
+  const code = (twins.length > 1 ? current : primaryLanguage(current)).toUpperCase();
+  return (
+    <label className={styles.language} data-busy={switching ? '' : undefined}>
+      <Globe2 aria-hidden="true" size={18} />
+      <span aria-hidden="true">{code}</span>
+      <select
+        data-testid="language"
+        aria-label={i18n.t('language.label')}
+        value={switching ?? current}
+        aria-busy={switching ? true : undefined}
+        onChange={(event) => onChange(event.currentTarget.value)}
+      >
+        {data.locales.map((locale) => (
+          <option key={locale} value={locale} lang={locale}>
+            {i18n.languageName(locale)}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 export default function Menu({
   data,
-  lang,
-  onLangChange,
+  i18n,
+  switching,
+  switchFailed,
+  announced,
+  onLocaleChange,
   onSelect,
   onQuickAdd,
   quantities,
@@ -82,9 +132,13 @@ export default function Menu({
   totalMinor,
   onCart,
 }: MenuProps) {
-  const tr = lang === 'tr';
+  const { t, money: price } = i18n;
+  const searchLabel = useId();
   const { theme, categories, select } = useMemo(() => indexMenu(data), [data]);
   const link = theme.link;
+  const title = theme.title && i18n.pick(theme.title);
+  const selection = theme.selection && i18n.pick(theme.selection);
+  const linkLabel = link && i18n.pick(link.label);
   const orderedMenu = useMemo(() => ({ ...data, categories }), [data, categories]);
   const [query, setQuery] = useState('');
   const [categoryId, setCategoryId] = useState('');
@@ -92,9 +146,6 @@ export default function Menu({
   const hero = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const top = useRef<HTMLElement>(null);
-  const nameOf = (entry: { name: string; nameEn: string }) => localName(entry, lang);
-  const price = (minor: number) => formatPrice(minor, lang);
-  const point = pointLabel(data.point, lang);
   const term = normalize(query);
   const { featured, sections } = useMemo(
     () => select(categoryId, term),
@@ -140,7 +191,7 @@ export default function Menu({
           onClick={() => onSelect(product)}
           // Sold-out items stay focusable so their details can be read; ordering is disabled inside.
           data-unavailable={product.available ? undefined : ''}
-          aria-description={product.available ? undefined : tr ? 'Tükendi' : 'Sold out'}
+          aria-description={product.available ? undefined : t('product.soldOut')}
           aria-haspopup="dialog"
         >
           {src && (
@@ -149,7 +200,9 @@ export default function Menu({
             </span>
           )}
           <span className={styles.details}>
-            <span className={styles.productName}>{nameOf(product)}</span>
+            <span className={styles.productName} lang={i18n.locale}>
+              {product.name}
+            </span>
             <span className={styles.price}>{price(product.priceMinor)}</span>
           </span>
         </button>
@@ -157,73 +210,77 @@ export default function Menu({
           <button
             type="button"
             data-testid={'quick-add-' + product.id}
-            aria-label={
-              tr ? nameOf(product) + ' sepete ekle' : 'Add ' + nameOf(product) + ' to bag'
-            }
+            aria-label={t('product.quickAdd', { name: product.name })}
             onClick={() => onQuickAdd(product)}
             // A required option opens the product dialog instead of adding at once.
             aria-haspopup={requiresChoice(product) ? 'dialog' : undefined}
             data-active={quantity || undefined}
-            aria-description={
-              quantity ? (tr ? 'Sepette ' + quantity + ' adet' : quantity + ' in bag') : undefined
-            }
+            aria-description={quantity ? t('product.inBag', { count: quantity }) : undefined}
             className={styles.plus}
           >
             {quantity}
             <Plus aria-hidden="true" size={20} strokeWidth={2} />
           </button>
         ) : (
-          <span className={styles.sold}>{tr ? 'Kapalı' : 'Unavailable'}</span>
+          <span className={styles.sold}>{t('product.closed')}</span>
         )}
       </article>
     );
   }
 
   return (
-    <div className={styles.menu} lang={lang}>
+    // Interface language on the container; content nodes carry the menu's own language.
+    <div className={styles.menu} lang={i18n.ui}>
+      <span className={styles.sr} role="status" data-testid="language-status">
+        {announced ? t('language.changed', { language: i18n.languageName(announced) }) : ''}
+      </span>
       <header className={styles.header} ref={top}>
-        {theme.wordmark ? <Wordmark logo={theme.wordmark} /> : <strong>{data.venue}</strong>}
+        {theme.wordmark ? (
+          <Wordmark logo={theme.wordmark} />
+        ) : (
+          <strong lang={data.defaultLocale}>{data.venue}</strong>
+        )}
         <div className={styles.location}>
           <MapPin size={17} aria-hidden="true" />
-          <span>{point}</span>
-          {data.mode === 'DEMO' && <small>Demo</small>}
+          <span data-testid="point" lang={i18n.locale}>
+            {data.point}
+          </span>
+          {data.mode === 'DEMO' && <small>{t('menu.demo')}</small>}
         </div>
         <div className={styles.actions}>
-          <button
-            type="button"
-            className={styles.language}
-            data-testid="language"
-            onClick={() => onLangChange(tr ? 'en' : 'tr')}
-            aria-label={tr ? 'Switch to English' : 'Türkçeye geç'}
-          >
-            <Globe2 aria-hidden="true" size={18} />
-            {tr ? 'EN' : 'TR'}
-          </button>
+          <LanguageSwitch data={data} i18n={i18n} switching={switching} onChange={onLocaleChange} />
           <button
             type="button"
             data-testid="open-cart"
             className={styles.cart}
             onClick={onCart}
-            aria-label={(tr ? 'Sepetim' : 'My bag') + ', ' + count}
+            aria-label={t('menu.openBag', { count })}
           >
             <ShoppingBag aria-hidden="true" size={18} />
-            <span>{tr ? 'Sepetim' : 'My bag'}</span>
-            <b>{count}</b>
+            <span>{t('bag.title')}</span>
+            <b>{i18n.number(count)}</b>
           </button>
         </div>
       </header>
+      {switchFailed && (
+        <p className={styles.notice} role="alert" data-testid="language-failed">
+          {t('language.failed')}
+        </p>
+      )}
       <div className={styles.hero} ref={hero}>
         {theme.cover && <img alt="" src={theme.cover} fetchPriority="high" />}
         <div className={styles.copy}>
-          <div className={styles.eyebrow}>{data.venue}</div>
-          <h1>{theme.title[lang]}</h1>
+          <div className={styles.eyebrow} lang={data.defaultLocale}>
+            {data.venue}
+          </div>
+          {title ? <h1 lang={title.lang}>{title.text}</h1> : <h1>{t('menu.title')}</h1>}
           {link && categories.some((c) => c.id === link.categoryId) && (
             <button
               className={styles.explore}
               type="button"
               onClick={() => chooseCategory(link.categoryId)}
             >
-              {link.label[lang]} <ArrowRight size={17} />
+              <span lang={linkLabel?.lang}>{linkLabel?.text}</span> <ArrowRight size={17} />
             </button>
           )}
         </div>
@@ -231,18 +288,24 @@ export default function Menu({
       <div className={styles.toolbar}>
         <CategoryIndex
           data={orderedMenu}
-          lang={lang}
+          i18n={i18n}
           active={categoryId}
           onChoose={chooseCategory}
         />
         <div className={styles.search}>
+          <span id={searchLabel} hidden>
+            {t('menu.search')}
+          </span>
           <Search aria-hidden="true" size={19} />
           <input
             ref={search}
             data-testid="search"
             type="search"
-            aria-label={tr ? 'Menüde ara' : 'Search menu'}
-            placeholder={tr ? 'Menüde ara' : 'Search menu'}
+            // The typed query is in the menu's language; the name comes from the interface text.
+            // The placeholder cannot carry its own language and is read in the input's.
+            lang={i18n.locale}
+            aria-labelledby={searchLabel}
+            placeholder={t('menu.search')}
             value={query}
             onChange={(event) => {
               setQuery(event.target.value);
@@ -254,7 +317,7 @@ export default function Menu({
           {query && (
             <button
               type="button"
-              aria-label={tr ? 'Aramayı temizle' : 'Clear search'}
+              aria-label={t('menu.clearSearch')}
               onClick={() => {
                 setQuery('');
                 search.current?.focus();
@@ -265,17 +328,17 @@ export default function Menu({
             </button>
           )}
         </div>
-        <nav className={styles.categories} aria-label={tr ? 'Kategoriler' : 'Categories'}>
+        <nav className={styles.categories} aria-label={t('menu.categories')}>
           <button
             className={styles.prev}
             type="button"
-            aria-label={tr ? 'Önceki kategoriler' : 'Previous categories'}
+            aria-label={t('menu.previousCategories')}
             onClick={() => shift(-1)}
           >
             <ChevronLeft size={18} aria-hidden="true" />
           </button>
           <div className={styles.scroller} ref={rail}>
-            {[{ id: '', name: 'Tümü', nameEn: 'All' }, ...categories].map((category) => (
+            {[{ id: '', name: t('menu.allCategories') }, ...categories].map((category) => (
               <button
                 type="button"
                 key={category.id}
@@ -287,14 +350,14 @@ export default function Menu({
                 {category.id === 'soguk-kahveler' && <CupSoda size={17} aria-hidden />}
                 {category.id === 'tatlilar' && <CakeSlice size={17} aria-hidden />}
                 {category.id === 'kahvalti' && <Utensils size={17} aria-hidden />}
-                {nameOf(category)}
+                {category.id ? <span lang={i18n.locale}>{category.name}</span> : category.name}
               </button>
             ))}
           </div>
           <button
             className={styles.next}
             type="button"
-            aria-label={tr ? 'Sonraki kategoriler' : 'Next categories'}
+            aria-label={t('menu.nextCategories')}
             onClick={() => shift(1)}
           >
             <ChevronRight size={18} aria-hidden="true" />
@@ -304,27 +367,29 @@ export default function Menu({
       <main className={styles.results}>
         {!!term && (
           <p className={styles.summary} role="status">
-            {sections.reduce((n, s) => n + s.items.length, 0)} {tr ? 'sonuç' : 'results'}
+            {t('menu.results', { count: sections.reduce((n, s) => n + s.items.length, 0) })}
           </p>
         )}
         {featured.length > 0 && (
           <section>
             <h2 className={styles.heading}>
               <Star />
-              {theme.selection[lang]}
+              {selection ? <span lang={selection.lang}>{selection.text}</span> : t('menu.picks')}
             </h2>
             <div className={styles.picks}>{featured.map((item) => productButton(item, true))}</div>
           </section>
         )}
         {sections.map(({ category, items }) => (
           <section key={category.id}>
-            <h2 className={styles.heading}>{nameOf(category)}</h2>
+            <h2 className={styles.heading} lang={i18n.locale}>
+              {category.name}
+            </h2>
             <div className={styles.list}>{items.map((item) => productButton(item))}</div>
           </section>
         ))}
         {!sections.length && !featured.length && (
           <div className={styles.empty}>
-            <h2>{tr ? 'Ürün bulunamadı' : 'No items found'}</h2>
+            <h2>{t('menu.empty')}</h2>
             <button
               type="button"
               onClick={() => {
@@ -334,22 +399,22 @@ export default function Menu({
                 revealSections();
               }}
             >
-              {tr ? 'Tüm menüyü göster' : 'Show full menu'}
+              {t('menu.showAll')}
             </button>
           </div>
         )}
       </main>
       <footer className={styles.end}>
-        <span>{data.venue}</span>
+        <span lang={data.defaultLocale}>{data.venue}</span>
         <button type="button" onClick={() => top.current?.scrollIntoView()}>
           <ArrowUp size={16} aria-hidden="true" />
-          {tr ? 'Başa dön' : 'Back to top'}
+          {t('menu.backToTop')}
         </button>
       </footer>
       {count > 0 && (
         <button type="button" className={styles.floating} data-testid="view-cart" onClick={onCart}>
-          <b>{count}</b>
-          <span>{tr ? 'Sepeti görüntüle' : 'View bag'}</span>
+          <b>{i18n.number(count)}</b>
+          <span>{t('menu.viewBag')}</span>
           <strong>{price(totalMinor)}</strong>
         </button>
       )}

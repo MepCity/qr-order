@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { formatMoney } from '../src/i18n/format';
 import { api, at } from './points';
 
 const isOrder = (url: string) => new URL(url).pathname === api('salon-12', 'orders');
@@ -83,7 +84,8 @@ async function placeOrder(page: Page) {
   return response;
 }
 
-const tl = (minor: number) => new Intl.NumberFormat('tr-TR').format(minor / 100) + ' ₺';
+/** A price as the Turkish storefront shows it (src/i18n/format.ts), e.g. `₺230`. */
+const tl = (minor: number) => formatMoney(minor, 'TRY', 'tr');
 
 test('Ücretli süt seçimiyle kahve doğru fiyatla eklenir, kaydedilir ve fişte görünür', async ({
   page,
@@ -106,7 +108,7 @@ test('Ücretli süt seçimiyle kahve doğru fiyatla eklenir, kaydedilir ve fişt
   await page.getByTestId('view-cart').click();
   const line = page.getByTestId('line-iced-latte');
   await expect(line.getByRole('list', { name: 'Seçenekler' })).toHaveText(
-    'Süt seçimi: Yulaf sütü (+50 ₺)',
+    'Süt seçimi: Yulaf sütü (+₺50)',
   );
   await expect(line).toContainText(tl(2 * (base + 5000)));
   await page.getByTestId('payment-PAY_LATER').click();
@@ -132,7 +134,7 @@ test('Ücretli süt seçimiyle kahve doğru fiyatla eklenir, kaydedilir ve fişt
     ],
   });
   const receipt = page.getByTestId('receipt');
-  await expect(receipt).toContainText('Süt seçimi: Yulaf sütü (+50 ₺)');
+  await expect(receipt).toContainText('Süt seçimi: Yulaf sütü (+₺50)');
   await expect(receipt).toContainText(tl(2 * (base + 5000)));
 });
 
@@ -250,7 +252,7 @@ test('Önceden kapalı set menüler seçimleriyle uçtan uca sipariş edilir', a
 
   await page.getByTestId('search').fill('burger çeşitleri');
   await page.getByTestId('quick-add-burger-cesitleri-icecek').click();
-  await expect(page.getByTestId('missing-options')).toContainText('Burger seçimi, İçecek seçimi');
+  await expect(page.getByTestId('missing-options')).toContainText('Burger seçimi ve İçecek seçimi');
   await choice(page, 'set-burger', 'meksikan').click();
   await expect(page.getByTestId('missing-options')).toHaveText('Seçim gerekli: İçecek seçimi');
   await choice(page, 'set-icecek', 'kola').click();
@@ -281,8 +283,8 @@ test('Önceden kapalı set menüler seçimleriyle uçtan uca sipariş edilir', a
   ]);
   expect((await response.json()).totalMinor).toBe(cajun + burgers + 5000);
   const receipt = page.getByTestId('receipt');
-  await expect(receipt).toContainText('İçecek seçimi: Ev Yapımı Limonata (+30 ₺)');
-  await expect(receipt).toContainText('Burger seçimi: Meksikan Burger (+20 ₺)');
+  await expect(receipt).toContainText('İçecek seçimi: Ev Yapımı Limonata (+₺30)');
+  await expect(receipt).toContainText('Burger seçimi: Meksikan Burger (+₺20)');
   await expect(receipt).toContainText('İçecek seçimi: Coca Cola');
 });
 
@@ -384,7 +386,7 @@ test('PRICE_CHANGED menüyü yeniden getirir; kabul edilen fiyat sonraki 429’d
   await page.getByTestId('quick-add-iced-latte').click();
   await page.getByTestId('view-cart').click();
   await page.getByTestId('payment-PAY_LATER').click();
-  // Oat milk now costs 10 ₺ more on the server.
+  // Oat milk now costs ₺10 more on the server.
   const restoreMenu = await patchMenu(page, 'salon-12', (item) => {
     for (const group of item.optionGroups)
       for (const option of group.choices) if (option.id === 'yulaf') option.priceDeltaMinor = 6000;
@@ -420,7 +422,7 @@ test('PRICE_CHANGED menüyü yeniden getirir; kabul edilen fiyat sonraki 429’d
   await expect(page.getByTestId('accept-prices')).toHaveCount(0);
   await expect(page.getByTestId('submit-order')).toContainText(tl(2 * base + 6000));
 
-  // The real server still charges 50 ₺: its answer brings the real menu back in.
+  // The real server still charges ₺50: its answer brings the real menu back in.
   await restoreMenu();
   const back = menuRefetch(page);
   const second = await placeOrder(page);
@@ -528,7 +530,7 @@ test('Sonradan eklenen zorunlu grup gösterilir ve seçilmeden gönderilemez', a
   await expect(page.getByTestId('item-price')).toContainText(tl(base + 2000));
   await page.getByTestId('add-item').click();
   await expect(line).not.toHaveAttribute('data-issue');
-  await expect(line).toContainText('Boyut: Büyük (+20 ₺)');
+  await expect(line).toContainText('Boyut: Büyük (+₺20)');
   // The real API does not know the group; this answer stands for a server that does.
   let sent: unknown;
   await page.route(ordersPath, async (route) => {
@@ -649,7 +651,7 @@ test('Seçim paneli dar ekranlarda taşmaz, gruplar ve seçenekler adlandırılm
     const dialog = page.getByRole('dialog', { name: 'Burger Çeşitleri + İçecek' });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole('radiogroup', { name: 'Burger seçimi' })).toBeVisible();
-    await expect(dialog.getByRole('radio', { name: /Meksikan Burger.*\+20/ })).toBeVisible();
+    await expect(dialog.getByRole('radio', { name: /Meksikan Burger.*\+₺20/ })).toBeVisible();
     await choice(page, 'set-icecek', 'limonata').click();
     await fitsViewport(page);
     const overflowing = await dialog.evaluate((root) =>

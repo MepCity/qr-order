@@ -1,6 +1,4 @@
 'use client';
-import { formatPrice, localName, pointLabel } from './formatting';
-
 import { useMemo, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowLeft,
@@ -21,7 +19,8 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import type { MenuData, Product, Lang } from '../types';
+import type { I18n } from '../i18n';
+import type { MenuData, Method, Product } from '../types';
 import { guestTheme } from '@qr/guest-theme';
 import {
   addLine,
@@ -42,6 +41,8 @@ import {
 } from './cart';
 import { lineState } from './lineState';
 import OptionPicker from './OptionPicker';
+import Pieces from './Pieces';
+import { receiptLabels, type Labelled } from './receiptLabels';
 import {
   chosenLabels,
   missingGroups,
@@ -70,7 +71,7 @@ interface Props {
   code: string;
   /** Storage key of the point (storageSlot.ts). */
   slot: string;
-  lang: Lang;
+  i18n: I18n;
   /** Fetches the menu again in place (Storefront); false when it could not be fetched. */
   refreshMenu: () => Promise<boolean>;
   children: (props: {
@@ -83,12 +84,12 @@ interface Props {
   }) => ReactNode;
 }
 
-const methods = {
-  PAY_LATER: { icon: ReceiptText, tr: 'Masadan kalkarken öde', en: 'Pay at the end' },
-  ONLINE: { icon: CreditCard, tr: 'Şimdi öde', en: 'Pay now' },
-  ROOM_CHARGE: { icon: DoorOpen, tr: 'Oda hesabına yaz', en: 'Charge to room' },
-  ON_DELIVERY: { icon: Truck, tr: 'Teslimatta öde', en: 'Pay on delivery' },
-};
+const methodIcons = {
+  PAY_LATER: ReceiptText,
+  ONLINE: CreditCard,
+  ROOM_CHARGE: DoorOpen,
+  ON_DELIVERY: Truck,
+} satisfies Record<Method, unknown>;
 
 type Panel = 'cart' | 'product' | 'receipt' | null;
 
@@ -96,10 +97,27 @@ export default function Shopping(props: Props) {
   return <ShoppingAtPoint key={props.code} {...props} />;
 }
 
-function ShoppingAtPoint({ data, code, slot, lang, refreshMenu, children }: Props) {
-  const t = (tr: string, en: string) => (lang === 'tr' ? tr : en);
-  const price = (minor: number) => formatPrice(minor, lang);
-  const name = (entry: { name: string; nameEn: string }) => localName(entry, lang);
+function ShoppingAtPoint({ data, code, slot, i18n, refreshMenu, children }: Props) {
+  const { t, money: price } = i18n;
+  /** "Group: Choice (+price)" from the catalog, each name marked with its own language. */
+  const optionLine = (group: Labelled, choice: Labelled, deltaMinor: number, currency?: string) => {
+    const params = {
+      group: <span lang={group.lang}>{group.text}</span>,
+      choice: <span lang={choice.lang}>{choice.text}</span>,
+    };
+    return (
+      <Pieces
+        parts={
+          deltaMinor > 0
+            ? i18n.parts<ReactNode>('options.lineWithDelta', {
+                ...params,
+                price: price(deltaMinor, currency),
+              })
+            : i18n.parts<ReactNode>('options.line', params)
+        }
+      />
+    );
+  };
   const products = useMemo(() => new Map(data.items.map((p) => [p.id, p])), [data.items]);
   const [cart, setCart] = useState<Cart>(emptyCart);
   // Async handlers read the latest persisted cart here, not the render they started in.
@@ -151,63 +169,6 @@ function ShoppingAtPoint({ data, code, slot, lang, refreshMenu, children }: Prop
   const demo = data.mode === 'DEMO';
   const { photoFor } = guestTheme(data.brand);
   const photo = item && photoFor(item.id);
-  const point = pointLabel(data.point, lang);
-  const issues: Record<Problem, string> = {
-    shared: t(
-      'Bu noktadan gönderilen bir siparişin yanıtı henüz alınmadı. Çift sipariş olmaması için aynı siparişi tekrar deneyin.',
-      'An order sent from this spot is still unconfirmed. Retry that same order to avoid a duplicate.',
-    ),
-    review: t(
-      'Bazı ürünlerin fiyatı veya durumu değişti. İşaretli satırları kontrol edin.',
-      'Some items changed price or availability. Review the marked lines.',
-    ),
-    options: t(
-      'Bazı seçenekler artık geçerli değil. İşaretli satırları düzenleyip yeniden seçin.',
-      'Some options are no longer available. Edit the marked lines and choose again.',
-    ),
-    limit: t(
-      'Sipariş tutarı üst sınırı aşıyor. Bazı ürünleri çıkarın.',
-      'The order total is over the limit. Remove some items.',
-    ),
-    lost: t(
-      'Oturum sona erdi ve önceki siparişinizin ulaşıp ulaşmadığı doğrulanamadı. Yeniden göndermeden önce personele sorun.',
-      'Your session ended and we could not confirm whether your previous order arrived. Check with staff before sending it again.',
-    ),
-    released: t(
-      'Sepetiniz taslak olarak duruyor. Önceki sipariş personele ulaştıysa yeniden göndermeyin.',
-      'Your bag is kept as a draft. If staff already received the previous order, do not send it again.',
-    ),
-    offline: t('Bağlantınızı kontrol edip tekrar deneyin.', 'Check your connection and try again.'),
-    retry: t(
-      'Yanıt alınamadı. Aynı siparişi güvenle tekrar deneyin.',
-      'No response yet. Retry the same order safely.',
-    ),
-    busy: t(
-      'Şu anda çok yoğunuz. Birkaç saniye sonra tekrar deneyin.',
-      'We are very busy right now. Try again in a few seconds.',
-    ),
-    session: t(
-      'Oturum sona erdi. Yeni oturum için tekrar deneyin.',
-      'Session expired. Try again to start a new session.',
-    ),
-    closed: t('Bu konum şu anda sipariş almıyor.', 'Orders are closed for this location.'),
-    storage: t(
-      'Güvenli sipariş için tarayıcıda site verilerine izin verin.',
-      'Allow site storage in your browser to place an order safely.',
-    ),
-    recheck: t(
-      'Menü veya ödeme koşulları değişti. Menüyü yenileyip sepetinizi kontrol edin.',
-      'Menu or payment options changed. Refresh and review your bag.',
-    ),
-    invalid: t(
-      'Sipariş bilgilerini ve tutarı kontrol edin.',
-      'Check the order details and amount.',
-    ),
-    unknown: t(
-      'Önceki siparişinizin ulaşıp ulaşmadığı doğrulanamadı. Yeniden göndermeden önce personele sorun.',
-      'We could not confirm whether your previous order arrived. Check with staff before sending it again.',
-    ),
-  };
 
   useEffect(() => {
     const own = readCart(slot);
@@ -471,7 +432,7 @@ function ShoppingAtPoint({ data, code, slot, lang, refreshMenu, children }: Prop
       <div className={s.stepper} role="group" aria-label={label}>
         <button
           type="button"
-          aria-label={remove ? t('Sepetten kaldır', 'Remove item') : t('Azalt', 'Decrease')}
+          aria-label={remove ? t('bag.remove') : t('bag.decrease')}
           onClick={() => update(value - 1)}
           disabled={frozen || (!canRemove && value === 1)}
         >
@@ -480,7 +441,7 @@ function ShoppingAtPoint({ data, code, slot, lang, refreshMenu, children }: Prop
         <span aria-live="polite">{value}</span>
         <button
           type="button"
-          aria-label={t('Artır', 'Increase')}
+          aria-label={t('bag.increase')}
           disabled={frozen || value === 20}
           onClick={() => update(value + 1)}
         >
@@ -496,8 +457,7 @@ function ShoppingAtPoint({ data, code, slot, lang, refreshMenu, children }: Prop
     return (
       <label className={s.note}>
         <span>
-          {isItem ? t('Ürün notu', 'Item note') : t('Sipariş notu', 'Order note')}{' '}
-          <small>{t('İsteğe bağlı', 'Optional')}</small>
+          {isItem ? t('note.item') : t('note.order')} <small>{t('note.optional')}</small>
         </span>
         <textarea
           data-testid={isItem ? 'item-note' : 'order-note'}
@@ -505,27 +465,27 @@ function ShoppingAtPoint({ data, code, slot, lang, refreshMenu, children }: Prop
           rows={2}
           value={value}
           disabled={frozen}
-          placeholder={
-            isItem
-              ? t('Örn. Daha az şekerli olsun.', 'E.g. Less sugar, please.')
-              : t('Örn. Hepsi birlikte gelsin.', 'E.g. Please serve everything together.')
-          }
+          placeholder={isItem ? t('note.itemPlaceholder') : t('note.orderPlaceholder')}
           onChange={(e) =>
             isItem ? setNote(e.target.value) : persist({ ...cart, note: e.target.value })
           }
         />
-        {value.length > 240 && <small>{value.length}/300</small>}
+        {value.length > 240 && (
+          <small>
+            {i18n.number(value.length)}/{i18n.number(300)}
+          </small>
+        )}
       </label>
     );
   }
   const title =
     panel === 'product' && item
-      ? name(item)
+      ? item.name
       : panel === 'receipt'
         ? lines.length
-          ? t('Son siparişim', 'Last order')
-          : t('Sipariş kaydedildi', 'Order recorded')
-        : t('Sepetim', 'My bag');
+          ? t('receipt.last')
+          : t('receipt.recorded')
+        : t('bag.title');
   return (
     <>
       {children({
@@ -536,21 +496,18 @@ function ShoppingAtPoint({ data, code, slot, lang, refreshMenu, children }: Prop
         count,
         totalMinor,
       })}
-      <span className={s.sr} role="status">
+      <span className={s.sr} role="status" lang={i18n.ui}>
         {added && addedProduct
-          ? t(
-              added.quantity + ' × ' + name(addedProduct) + ' sepete eklendi.',
-              added.quantity + ' × ' + name(addedProduct) + ' added to bag.',
-            )
+          ? t('bag.addedStatus', { quantity: added.quantity, name: addedProduct.name })
           : undone
-            ? t('Ekleme geri alındı.', 'Addition undone.')
+            ? t('bag.undone')
             : ''}
       </span>
       {added && addedProduct && !panel && (
         <div
           className={s.toast}
           data-testid="added-item"
-          lang={lang}
+          lang={i18n.ui}
           onMouseEnter={() => setKeepUndo(true)}
           onMouseLeave={(e) => {
             if (!e.currentTarget.contains(document.activeElement)) setKeepUndo(false);
@@ -563,13 +520,14 @@ function ShoppingAtPoint({ data, code, slot, lang, refreshMenu, children }: Prop
           </span>
           <span className={s.addedName}>
             <strong>
-              {added.quantity}&nbsp;×&nbsp;{name(addedProduct)}
+              {i18n.number(added.quantity)}&nbsp;×&nbsp;
+              <span lang={i18n.locale}>{addedProduct.name}</span>
             </strong>
-            <small>{t('Sepete eklendi', 'Added to bag')}</small>
+            <small>{t('bag.added')}</small>
           </span>
           <button type="button" data-testid="undo-add" onClick={undo}>
             <Undo2 size={16} />
-            {t('Geri al', 'Undo')}
+            {t('bag.undo')}
           </button>
         </div>
       )}
@@ -586,7 +544,8 @@ function ShoppingAtPoint({ data, code, slot, lang, refreshMenu, children }: Prop
         }}
       >
         {panel && (
-          <div className={s.sheet} lang={lang}>
+          // Interface language on the sheet; names inside carry the menu's own language.
+          <div className={s.sheet} lang={i18n.ui}>
             <div className={s.top}>
               {panel === 'cart' && (
                 <h2 id="shopping-title" tabIndex={-1} ref={heading}>
@@ -596,18 +555,18 @@ function ShoppingAtPoint({ data, code, slot, lang, refreshMenu, children }: Prop
               {panel === 'product' && editing !== undefined ? (
                 <button className={s.back} onClick={openCart}>
                   <ArrowLeft size={17} />
-                  {t('Sepet', 'Bag')}
+                  {t('bag.back')}
                 </button>
               ) : (
-                <span>
+                <span lang={i18n.locale}>
                   <MapPin size={15} />
-                  {point}
+                  {data.point}
                 </span>
               )}
               <button
                 type="button"
                 data-testid="close-sheet"
-                aria-label={t('Kapat', 'Close')}
+                aria-label={t('action.close')}
                 disabled={busy}
                 onClick={close}
               >
@@ -622,7 +581,12 @@ function ShoppingAtPoint({ data, code, slot, lang, refreshMenu, children }: Prop
                 <CircleCheck className={s.check} size={42} strokeWidth={1.5} />
               )}
               {panel !== 'cart' && (
-                <h2 id="shopping-title" tabIndex={-1} ref={heading}>
+                <h2
+                  id="shopping-title"
+                  tabIndex={-1}
+                  ref={heading}
+                  lang={panel === 'product' ? i18n.locale : undefined}
+                >
                   {title}
                 </h2>
               )}
@@ -631,8 +595,7 @@ function ShoppingAtPoint({ data, code, slot, lang, refreshMenu, children }: Prop
                   <div className={s.meta}>{price(item.priceMinor)}</div>
                   {item.optionGroups.length > 0 && (
                     <p className={s.unitPrice} aria-live="polite" data-testid="item-price">
-                      {t('Seçimlerinizle birim fiyat: ', 'Unit price with your choices: ') +
-                        price(unitMinor)}
+                      {t('product.unitPrice', { price: price(unitMinor) })}
                     </p>
                   )}
                   {item.optionGroups.length > 0 && (
@@ -640,28 +603,27 @@ function ShoppingAtPoint({ data, code, slot, lang, refreshMenu, children }: Prop
                       groups={item.optionGroups}
                       picks={picks}
                       onChange={(next) => setPicks(next)}
-                      lang={lang}
+                      i18n={i18n}
                       disabled={frozen || !item.available}
                       refused={refused}
                       showMissing={showMissing}
                     />
                   )}
                   {noteField(true)}
-                  {!item.available && (
-                    <p className={s.warning}>{t('Şu anda tükendi.', 'Sold out.')}</p>
-                  )}
+                  {!item.available && <p className={s.warning}>{t('product.soldOutNow')}</p>}
                 </>
               )}
               {panel === 'cart' && receipt && (
                 <button
                   type="button"
                   className={s.lastReceipt}
+
                   data-testid="last-receipt"
                   disabled={busy}
                   onClick={() => setPanel('receipt')}
                 >
                   <ReceiptText size={17} />
-                  {t('Son siparişim', 'Last order')}
+                  {t('receipt.last')}
                   <span>#{receipt.id.slice(0, 8).toUpperCase()}</span>
                   <ChevronRight size={17} />
                 </button>
@@ -670,16 +632,16 @@ function ShoppingAtPoint({ data, code, slot, lang, refreshMenu, children }: Prop
                 (!lines.length ? (
                   <div className={s.empty}>
                     <ShoppingBag size={34} />
-                    <p>{t('Sepetiniz henüz boş.', 'Your bag is empty.')}</p>
+                    <p>{t('bag.empty')}</p>
                   </div>
                 ) : (
                   <>
                     {lines.map((line, i) => {
                       const p = products.get(line.productId);
-                      const label = p ? name(p) : line.productId;
+                      const label = p ? p.name : line.productId;
                       const img = p && photoFor(p.id);
                       const state = states[i] ?? { kind: 'ok' };
-                      const chosen = chosenLabels(p, line.selections, name);
+                      const chosen = chosenLabels(p, line.selections);
                       return (
                         <div
                           key={lineKey(line)}
@@ -696,20 +658,22 @@ function ShoppingAtPoint({ data, code, slot, lang, refreshMenu, children }: Prop
                           )}
                           <div className={s.body}>
                             <div className={s.spread}>
-                              <strong>{label}</strong>
+                              <strong lang={p ? i18n.locale : undefined}>{label}</strong>
                               <b>{price(line.expectedUnitMinor * line.quantity)}</b>
                             </div>
                             {chosen.length > 0 && (
                               <ul
                                 className={s.chosen}
-                                aria-label={t('Seçenekler', 'Options')}
+                                aria-label={t('bag.options')}
                                 data-testid="chosen-options"
                               >
                                 {chosen.map((option) => (
                                   <li key={option.groupId + ':' + option.choiceId}>
-                                    {option.group}: {option.choice}
-                                    {option.deltaMinor > 0 &&
-                                      ' (+' + price(option.deltaMinor) + ')'}
+                                    {optionLine(
+                                      { text: option.group, lang: i18n.locale },
+                                      { text: option.choice, lang: i18n.locale },
+                                      option.deltaMinor,
+                                    )}
                                   </li>
                                 ))}
                               </ul>
@@ -717,20 +681,12 @@ function ShoppingAtPoint({ data, code, slot, lang, refreshMenu, children }: Prop
                             {line.note && <div className={s.lineNote}>{line.note}</div>}
                             {!pending &&
                               (state.kind === 'unavailable' ? (
-                                <span className={s.warning}>
-                                  {t('Tükendi. Sepetten kaldırın.', 'Sold out. Remove this item.')}
-                                </span>
+                                <span className={s.warning}>{t('bag.lineSoldOut')}</span>
                               ) : state.kind === 'selection' ? (
-                                <span className={s.warning}>
-                                  {t(
-                                    'Seçenekler artık geçerli değil. Düzenleyip yeniden seçin.',
-                                    'These options are no longer available. Edit to choose again.',
-                                  )}
-                                </span>
+                                <span className={s.warning}>{t('bag.lineReselect')}</span>
                               ) : state.kind === 'price' ? (
                                 <span className={s.warning}>
-                                  {t('Yeni birim fiyatı ', 'New unit price ') +
-                                    price(state.currentUnitMinor)}
+                                  {t('bag.lineNewPrice', { price: price(state.currentUnitMinor) })}
                                 </span>
                               ) : null)}
                             <div className={s.spread}>
@@ -742,7 +698,7 @@ function ShoppingAtPoint({ data, code, slot, lang, refreshMenu, children }: Prop
                                   data-testid="edit-line"
                                 >
                                   <Pencil size={14} />
-                                  {t('Düzenle', 'Edit')}
+                                  {t('bag.edit')}
                                 </button>
                               )}
                               {stepper(line.quantity, (q) => changeQuantity(i, q), label, true)}
@@ -751,19 +707,12 @@ function ShoppingAtPoint({ data, code, slot, lang, refreshMenu, children }: Prop
                         </div>
                       );
                     })}
-                    {lines.length >= 40 && (
-                      <p>
-                        {t(
-                          'Bir siparişte en fazla 40 satır olabilir.',
-                          'Up to 40 lines per order.',
-                        )}
-                      </p>
-                    )}
+                    {lines.length >= 40 && <p>{t('bag.lineLimit', { max: 40 })}</p>}
                     {noteField(false)}
                     <fieldset ref={paymentGroup} className={s.payments} disabled={frozen}>
-                      <legend>{t('Ödeme yöntemi', 'Payment method')}</legend>
+                      <legend>{t('payment.legend')}</legend>
                       {(pending ? [pending.body.payment] : data.policy.methods).map((m) => {
-                        const Icon = methods[m].icon;
+                        const Icon = methodIcons[m];
                         return (
                           <label key={m} data-testid={'payment-' + m}>
                             <input
@@ -773,16 +722,12 @@ function ShoppingAtPoint({ data, code, slot, lang, refreshMenu, children }: Prop
                               onChange={() => persist({ ...cart, method: m })}
                             />
                             <Icon size={19} />
-                            {methods[m][lang]}
+                            {t(`payment.${m}`)}
                             <span>{payment === m && <Check size={13} />}</span>
                           </label>
                         );
                       })}
-                      {!payment && !needsChoice && (
-                        <p role="alert">
-                          {t('Bu konumda siparişler kapalı.', 'Ordering is unavailable here.')}
-                        </p>
-                      )}
+                      {!payment && !needsChoice && <p role="alert">{t('payment.closed')}</p>}
                     </fieldset>
                   </>
                 ))}
@@ -790,54 +735,44 @@ function ShoppingAtPoint({ data, code, slot, lang, refreshMenu, children }: Prop
                 <section data-testid="receipt" className={s.receipt}>
                   <div className={s.meta}>
                     <span>#{receipt.id.slice(0, 8).toUpperCase()}</span>{' '}
-                    {methods[receipt.method]?.[lang]}
+                    {t(`payment.${receipt.method}`)}
                   </div>
-                  <p className={s.state}>
-                    {receipt.state === 'AWAITING_PAYMENT'
-                      ? t('Ödeme bekleniyor', 'Awaiting payment')
-                      : receipt.state === 'AWAITING_ROOM_APPROVAL'
-                        ? t('Resepsiyon onayı bekleniyor', 'Awaiting reception approval')
-                        : t('Personel onayı bekleniyor', 'Awaiting staff approval')}
-                  </p>
-                  {receipt.items.map((line, i) => (
-                    <div key={i + ':' + line.productId} className={s.summary}>
-                      <div className={s.spread}>
-                        <strong>
-                          {line.quantity}&nbsp;×&nbsp;
-                          {localName(
-                            { name: line.name, nameEn: products.get(line.productId)?.nameEn },
-                            lang,
-                          )}
-                        </strong>
-                        <b>{price(line.quantity * line.unitMinor)}</b>
+                  <p className={s.state}>{t(`receipt.${receipt.state}`)}</p>
+                  {receipt.items.map((line, i) => {
+                    const labels = receiptLabels(line, products.get(line.productId), data);
+                    return (
+                      <div key={i + ':' + line.productId} className={s.summary}>
+                        <div className={s.spread}>
+                          <strong>
+                            {i18n.number(line.quantity)}&nbsp;×&nbsp;
+                            <span lang={labels.name.lang}>{labels.name.text}</span>
+                          </strong>
+                          <b>{price(line.quantity * line.unitMinor, receipt.currency)}</b>
+                        </div>
+                        {labels.options.length > 0 && (
+                          <ul className={s.chosen} aria-label={t('bag.options')}>
+                            {labels.options.map((option) => (
+                              <li key={option.key}>
+                                {optionLine(
+                                  option.group,
+                                  option.choice,
+                                  option.deltaMinor,
+                                  receipt.currency,
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        {line.note && <div className={s.lineNote}>{line.note}</div>}
                       </div>
-                      {Array.isArray(line.selections) && line.selections.length > 0 && (
-                        <ul className={s.chosen} aria-label={t('Seçenekler', 'Options')}>
-                          {line.selections.map((option, j) => (
-                            <li key={j}>
-                              {option.groupName}: {option.choiceName}
-                              {option.priceDeltaMinor > 0 &&
-                                ' (+' + price(option.priceDeltaMinor) + ')'}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                      {line.note && <div className={s.lineNote}>{line.note}</div>}
-                    </div>
-                  ))}
+                    );
+                  })}
                   {receipt.note && <p className={s.lineNote}>{receipt.note}</p>}
                   <div className={s.spread}>
-                    <strong>{t('Toplam', 'Total')}</strong>
-                    <b>{price(receipt.totalMinor)}</b>
+                    <strong>{t('receipt.total')}</strong>
+                    <b>{price(receipt.totalMinor, receipt.currency)}</b>
                   </div>
-                  {demo && (
-                    <p className={s.disclaimer}>
-                      {t(
-                        'Demo kaydıdır. Tahsilat yapılmadı, oda hesabına ücret yazılmadı.',
-                        'Demo only. No payment or room charge was made.',
-                      )}
-                    </p>
-                  )}
+                  {demo && <p className={s.disclaimer}>{t('receipt.demo')}</p>}
                 </section>
               )}
             </div>
@@ -851,14 +786,13 @@ function ShoppingAtPoint({ data, code, slot, lang, refreshMenu, children }: Prop
                       role="status"
                       data-testid="missing-options"
                     >
-                      {(showMissing
-                        ? t('Sepete eklemeden önce seçin: ', 'Choose before adding: ')
-                        : t('Seçim gerekli: ', 'Choose: ')) +
-                        missing.map((group) => name(group)).join(', ')}
+                      {t(showMissing ? 'product.chooseBeforeAdding' : 'product.choose', {
+                        groups: i18n.list(missing.map((group) => group.name)),
+                      })}
                     </p>
                   )}
                   <div className={s.actions}>
-                    {stepper(qty, setQty, t('Adet', 'Quantity'))}
+                    {stepper(qty, setQty, t('product.quantity'))}
                     <button
                       className={s.primary}
                       data-testid="add-item"
@@ -870,26 +804,17 @@ function ShoppingAtPoint({ data, code, slot, lang, refreshMenu, children }: Prop
                       }
                       onClick={saveItem}
                     >
-                      {editing !== undefined
-                        ? t('Güncelle', 'Update')
-                        : t('Sepete ekle', 'Add to bag')}
+                      {editing !== undefined ? t('product.update') : t('product.add')}
                       <b>{price(unitMinor * qty)}</b>
                     </button>
                   </div>
                 </>
               ) : panel === 'cart' && lines.length > 0 ? (
                 <>
-                  {demo && (
-                    <p className={s.demoNotice}>
-                      {t(
-                        'Demo siparişi. Ödeme alınmaz ve sipariş mutfağa gönderilmez.',
-                        'Demo only. No payment will be taken or order sent to the kitchen.',
-                      )}
-                    </p>
-                  )}
+                  {demo && <p className={s.demoNotice}>{t('bag.demo')}</p>}
                   {problem && (
                     <p className={s.warning} role="alert" data-testid="order-problem">
-                      {issues[problem]}
+                      {t(`problem.${problem}`)}
                     </p>
                   )}
                   {unverified ? (
@@ -900,11 +825,11 @@ function ShoppingAtPoint({ data, code, slot, lang, refreshMenu, children }: Prop
                       disabled={busy}
                       onClick={keepAsDraft}
                     >
-                      {t('Sepeti taslak olarak tut', 'Keep bag as draft')}
+                      {t('bag.keepDraft')}
                     </button>
                   ) : problem === 'recheck' ? (
                     <button className={s.primary} onClick={() => location.reload()}>
-                      {t('Menüyü yenile', 'Refresh menu')}
+                      {t('bag.refreshMenu')}
                     </button>
                   ) : changed && !soldOut && !reselect && !pending ? (
                     <button
@@ -912,7 +837,7 @@ function ShoppingAtPoint({ data, code, slot, lang, refreshMenu, children }: Prop
                       data-testid="accept-prices"
                       onClick={acceptPrices}
                     >
-                      {t('Yeni fiyatları kabul et', 'Accept new prices')}
+                      {t('bag.acceptPrices')}
                     </button>
                   ) : (
                     <button
@@ -925,14 +850,14 @@ function ShoppingAtPoint({ data, code, slot, lang, refreshMenu, children }: Prop
                       onClick={needsChoice ? showPaymentOptions : submit}
                     >
                       {busy
-                        ? t('Gönderiliyor…', 'Submitting…')
+                        ? t('bag.submitting')
                         : pending
-                          ? t('Tekrar dene', 'Retry')
+                          ? t('bag.retry')
                           : needsChoice
-                            ? t('Ödeme yöntemi seç', 'Choose payment')
+                            ? t('bag.choosePayment')
                             : problem === 'released'
-                              ? t('Yeni sipariş olarak gönder', 'Send as a new order')
-                              : t('Sipariş ver', 'Place order')}
+                              ? t('bag.sendAsNew')
+                              : t('bag.placeOrder')}
                       <b>{price(totalMinor)}</b>
                     </button>
                   )}
@@ -945,9 +870,7 @@ function ShoppingAtPoint({ data, code, slot, lang, refreshMenu, children }: Prop
                   }
                   onClick={panel === 'receipt' && lines.length ? openCart : close}
                 >
-                  {panel === 'receipt' && lines.length
-                    ? t('Sepetime dön', 'Back to bag')
-                    : t('Menüye dön', 'Back to menu')}
+                  {panel === 'receipt' && lines.length ? t('bag.backToBag') : t('bag.backToMenu')}
                   <ChevronRight size={17} />
                 </button>
               )}

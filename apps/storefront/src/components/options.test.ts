@@ -13,7 +13,7 @@ import {
   type Cart,
 } from './cart';
 import { lineState } from './lineState';
-import { toMenuData, type ApiMenu } from './menuData';
+import { isApiMenu, toMenuData, type ApiMenu } from './menuData';
 import {
   chosenLabels,
   missingGroups,
@@ -35,14 +35,12 @@ import { classifyFailure, issuesByLine, lineIssues } from './submission';
 const choice = (id: string, priceDeltaMinor = 0, available = true) => ({
   id,
   name: id,
-  nameEn: id.toUpperCase(),
   priceDeltaMinor,
   available,
 });
 const milk: OptionGroup = {
   id: 'sut-secimi',
   name: 'Süt seçimi',
-  nameEn: 'Milk',
   min: 0,
   max: 1,
   choices: [choice('laktozsuz'), choice('yulaf', 5000), choice('badem', 5000, false)],
@@ -50,7 +48,6 @@ const milk: OptionGroup = {
 const shot: OptionGroup = {
   id: 'ek-shot',
   name: 'Ek shot',
-  nameEn: 'Extra shot',
   min: 0,
   max: 1,
   choices: [choice('tek', 4000), choice('cift', 6000)],
@@ -58,7 +55,6 @@ const shot: OptionGroup = {
 const doneness: OptionGroup = {
   id: 'pisirme-derecesi',
   name: 'Pişirme derecesi',
-  nameEn: 'Doneness',
   min: 1,
   max: 1,
   choices: [choice('az'), choice('orta'), choice('iyi')],
@@ -66,7 +62,6 @@ const doneness: OptionGroup = {
 const leaveOut: OptionGroup = {
   id: 'cikarilacak-malzeme',
   name: 'Çıkarılacak malzeme',
-  nameEn: 'Leave out',
   min: 0,
   max: 2,
   choices: [choice('sogan'), choice('tursu'), choice('domates')],
@@ -74,7 +69,6 @@ const leaveOut: OptionGroup = {
 const latte: Product = {
   id: 'latte',
   name: 'Latte',
-  nameEn: 'Latte',
   categoryId: 'sicak',
   priceMinor: 18000,
   available: true,
@@ -83,7 +77,6 @@ const latte: Product = {
 const burger: Product = {
   id: 'klasik-burger',
   name: 'Klasik Burger',
-  nameEn: 'Classic Burger',
   categoryId: 'burger',
   priceMinor: 37000,
   available: true,
@@ -231,24 +224,36 @@ describe('selection rules', () => {
   });
 
   it('labels a line with today’s names in menu order', () => {
-    const name = (entry: { name: string; nameEn: string }) => entry.nameEn;
-    expect(chosenLabels(latte, oatDouble, name)).toEqual([
+    expect(chosenLabels(latte, oatDouble)).toEqual([
       {
         groupId: 'sut-secimi',
         choiceId: 'yulaf',
-        group: 'Milk',
-        choice: 'YULAF',
+        group: 'Süt seçimi',
+        choice: 'yulaf',
         deltaMinor: 5000,
       },
       {
         groupId: 'ek-shot',
         choiceId: 'cift',
-        group: 'Extra shot',
-        choice: 'CIFT',
+        group: 'Ek shot',
+        choice: 'cift',
         deltaMinor: 6000,
       },
     ]);
-    expect(chosenLabels(undefined, oat, name)).toEqual([
+    // The same line in another language: only the menu's names change, the line does not.
+    const english: Product = {
+      ...latte,
+      optionGroups: latte.optionGroups.map((group) => ({
+        ...group,
+        name: group.id === 'sut-secimi' ? 'Milk' : 'Extra shot',
+        choices: group.choices.map((c) => ({ ...c, name: c.id.toUpperCase() })),
+      })),
+    };
+    expect(chosenLabels(english, oatDouble).map((l) => l.group + ': ' + l.choice)).toEqual([
+      'Milk: YULAF',
+      'Extra shot: CIFT',
+    ]);
+    expect(chosenLabels(undefined, oat)).toEqual([
       {
         groupId: 'sut-secimi',
         choiceId: 'yulaf',
@@ -598,30 +603,37 @@ describe('menu option groups', () => {
     ...extra,
   });
 
-  it('maps groups with English names and keeps products without groups', () => {
+  it('maps one localised response, groups included, and keeps products without groups', () => {
     const data = toMenuData(
-      menu([item({ optionGroups: [group('Süt seçimi', 'Yulaf sütü')] }), item({ id: 'su' })]),
       menu([item({ optionGroups: [group('Milk', 'Oat milk')] }), item({ id: 'su' })], 'en'),
     );
+    expect(data).toMatchObject({
+      locale: 'en',
+      locales: ['tr', 'en'],
+      defaultLocale: 'tr',
+      currency: 'TRY',
+      point: 'Salon • Masa 12',
+      categories: [{ id: 'kahve', name: 'Coffee' }],
+    });
     expect(data.items[0]?.optionGroups).toEqual([
       {
         id: 'sut-secimi',
-        name: 'Süt seçimi',
-        nameEn: 'Milk',
+        name: 'Milk',
         min: 1,
         max: 1,
-        choices: [
-          {
-            id: 'yulaf',
-            name: 'Yulaf sütü',
-            nameEn: 'Oat milk',
-            priceDeltaMinor: 5000,
-            available: true,
-          },
-        ],
+        choices: [{ id: 'yulaf', name: 'Oat milk', priceDeltaMinor: 5000, available: true }],
       },
     ]);
     expect(data.items[1]).toMatchObject({ available: true, optionGroups: [] });
+  });
+
+  it('rejects a menu without a usable locale list or currency code', () => {
+    const good = menu([]);
+    expect(isApiMenu(good)).toBe(true);
+    expect(isApiMenu({ ...good, locales: 'tr' })).toBe(false);
+    expect(isApiMenu({ ...good, locales: ['tr', 'not a tag'] })).toBe(false);
+    expect(isApiMenu({ ...good, defaultLocale: undefined })).toBe(false);
+    expect(isApiMenu({ ...good, currency: '₺' })).toBe(false);
   });
 
   it('does not sell a product whose groups are malformed or cannot be satisfied', () => {

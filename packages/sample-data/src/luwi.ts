@@ -151,18 +151,32 @@ export const luwi: TenantDefinition = {
             {
               name: 'Salon',
               settings: methods('PAY_LATER'),
-              points: [{ alias: 'salon-12', label: 'Salon • Masa 12', kind: 'TABLE' }],
+              points: [
+                {
+                  alias: 'salon-12',
+                  label: { tr: 'Salon • Masa 12', en: 'Indoor • Table 12' },
+                  kind: 'TABLE',
+                },
+              ],
             },
             {
               name: 'Bahçe',
               settings: methods('ONLINE'),
-              points: [{ alias: 'bahce-7', label: 'Bahçe • Masa 7', kind: 'TABLE' }],
+              points: [
+                {
+                  alias: 'bahce-7',
+                  label: { tr: 'Bahçe • Masa 7', en: 'Garden • Table 7' },
+                  kind: 'TABLE',
+                },
+              ],
             },
             {
               // Rooms of the Livinton Hotel above the branch.
               name: 'Otel',
               settings: { ...methods('ONLINE', 'ROOM_CHARGE'), visit: { mode: 'STAFF' } },
-              points: [{ alias: 'oda-204', label: 'Oda 204', kind: 'ROOM' }],
+              points: [
+                { alias: 'oda-204', label: { tr: 'Oda 204', en: 'Room 204' }, kind: 'ROOM' },
+              ],
             },
           ],
         },
@@ -174,7 +188,9 @@ export const luwi: TenantDefinition = {
             {
               name: 'Salon',
               settings: methods('PAY_LATER'),
-              points: [{ alias: 'kadikoy-5', label: 'Masa 5', kind: 'TABLE' }],
+              points: [
+                { alias: 'kadikoy-5', label: { tr: 'Masa 5', en: 'Table 5' }, kind: 'TABLE' },
+              ],
             },
           ],
         },

@@ -1,4 +1,5 @@
 import type { MenuData, Method, OptionGroup, Product } from '../types';
+import { isLocale } from '../i18n/locale';
 import { MAX_GROUPS_PER_LINE, OPTION_ID, orderable } from './options';
 
 /** QR token as printed: 128 random bits, base64url, 22 characters. */
@@ -54,7 +55,12 @@ export function isApiMenu(value: unknown): value is ApiMenu {
     isObject(point) &&
     typeof point.label === 'string' &&
     typeof value.currency === 'string' &&
-    typeof value.locale === 'string' &&
+    /^[A-Z]{3}$/.test(value.currency) &&
+    isLocale(value.locale) &&
+    Array.isArray(value.locales) &&
+    value.locales.length <= 50 &&
+    value.locales.every(isLocale) &&
+    isLocale(value.defaultLocale) &&
     isObject(ordering) &&
     typeof ordering.open === 'boolean' &&
     isObject(settings) &&
@@ -110,38 +116,19 @@ function optionGroups(value: unknown): ApiOptionGroup[] | undefined {
   return value.every(isOptionGroup) ? value : undefined;
 }
 
-/**
- * Builds the storefront's menu from the branch-default response and, when the branch offers
- * English, the English one. Prices, availability and settings always come from `primary`.
- */
-export function toMenuData(primary: ApiMenu, english?: ApiMenu): MenuData {
-  const englishNames = new Map<string, string>();
-  if (english?.locale === 'en')
-    for (const section of english.sections) {
-      englishNames.set('section:' + section.id, section.name);
-      for (const item of section.items) {
-        englishNames.set(item.id, item.name);
-        // Groups and choices are tenant-wide, so their ids name them across products.
-        for (const group of optionGroups(item.optionGroups) ?? []) {
-          englishNames.set('group:' + group.id, group.name);
-          for (const choice of group.choices)
-            englishNames.set('choice:' + group.id + ':' + choice.id, choice.name);
-        }
-      }
-    }
-  const items: Product[] = primary.sections.flatMap((section) =>
+/** The storefront's menu from one localised response; names are those of `api.locale`. */
+export function toMenuData(api: ApiMenu): MenuData {
+  const items: Product[] = api.sections.flatMap((section) =>
     section.items.map((item) => {
       const groups = optionGroups(item.optionGroups);
       const offered: OptionGroup[] = (groups ?? []).map((group) => ({
         id: group.id,
         name: group.name,
-        nameEn: englishNames.get('group:' + group.id) ?? group.name,
         min: group.min,
         max: group.max,
         choices: group.choices.map((choice) => ({
           id: choice.id,
           name: choice.name,
-          nameEn: englishNames.get('choice:' + group.id + ':' + choice.id) ?? choice.name,
           priceDeltaMinor: choice.priceDeltaMinor,
           available: choice.available,
         })),
@@ -150,7 +137,6 @@ export function toMenuData(primary: ApiMenu, english?: ApiMenu): MenuData {
         id: item.id,
         categoryId: section.id,
         name: item.name,
-        nameEn: englishNames.get(item.id) ?? item.name,
         priceMinor: item.priceMinor,
         // The API already does this; checked again so a required group can never be skipped.
         available: item.available && groups !== undefined && orderable(offered),
@@ -158,22 +144,22 @@ export function toMenuData(primary: ApiMenu, english?: ApiMenu): MenuData {
       };
     }),
   );
+  const locales = api.locales.includes(api.locale) ? api.locales : [api.locale, ...api.locales];
   return {
-    ...(primary.mode === undefined ? {} : { mode: primary.mode }),
-    venue: primary.brand.name + ' · ' + primary.branch.name,
-    brand: primary.brand.theme,
-    point: primary.point.label,
-    currency: primary.currency,
+    ...(api.mode === undefined ? {} : { mode: api.mode }),
+    venue: api.brand.name + ' · ' + api.branch.name,
+    brand: api.brand.theme,
+    point: api.point.label,
+    currency: api.currency,
+    locale: api.locale,
+    locales,
+    defaultLocale: api.defaultLocale,
     policy: {
-      methods: primary.ordering.open ? primary.settings.payment.methods : [],
-      version: primary.settings.version,
+      methods: api.ordering.open ? api.settings.payment.methods : [],
+      version: api.settings.version,
     },
-    notes: primary.settings.ordering.notes,
-    categories: primary.sections.map((section) => ({
-      id: section.id,
-      name: section.name,
-      nameEn: englishNames.get('section:' + section.id) ?? section.name,
-    })),
+    notes: api.settings.ordering.notes,
+    categories: api.sections.map((section) => ({ id: section.id, name: section.name })),
     items,
   };
 }

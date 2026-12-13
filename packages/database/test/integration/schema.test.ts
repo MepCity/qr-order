@@ -65,11 +65,14 @@ const definition = (name: string): TenantDefinition => ({
           defaultLocale: 'tr',
           menu: 'main',
           areas: [
-            { name: 'Salon', points: [{ alias: name + '-1', label: 'Masa 1', kind: 'TABLE' }] },
+            {
+              name: 'Salon',
+              points: [{ alias: name + '-1', label: { tr: 'Masa 1' }, kind: 'TABLE' }],
+            },
             {
               name: 'Bahçe',
               settings: { payment: { methods: ['ONLINE'] } },
-              points: [{ alias: name + '-2', label: 'Bahçe 2', kind: 'TABLE' }],
+              points: [{ alias: name + '-2', label: { tr: 'Bahçe 2' }, kind: 'TABLE' }],
             },
           ],
         },
@@ -281,7 +284,7 @@ describe('cross-tenant references', () => {
     expect(
       await attempt(
         t,
-        "INSERT INTO service_points (tenant_id, id, branch_id, kind, label) VALUES ($1, $2, $3, 'TABLE', 'x')",
+        `INSERT INTO service_points (tenant_id, id, branch_id, kind, label) VALUES ($1, $2, $3, 'TABLE', '{"tr":"x"}')`,
         [t, randomUUID(), theirs.branchId],
       ),
     ).toBe(fk);
@@ -357,7 +360,7 @@ describe('cross-tenant references', () => {
         `WITH b AS (INSERT INTO branches (tenant_id, id, brand_id, name, currency, time_zone, locales, default_locale)
            SELECT tenant_id, $2, brand_id, 'İkinci', 'TRY', 'Europe/Istanbul', '{tr}', 'tr' FROM branches WHERE id = $3 RETURNING id)
          INSERT INTO service_points (tenant_id, id, branch_id, area_id, kind, label)
-         SELECT $1, $4, b.id, $5, 'TABLE', 'x' FROM b`,
+         SELECT $1, $4, b.id, $5, 'TABLE', '{"tr":"x"}' FROM b`,
         [t, otherBranch, mine.branchId, randomUUID(), mine.areaId],
       ),
     ).toBe(fk);
@@ -1034,7 +1037,9 @@ describe('rounds at the database', () => {
               ...branch!,
               name: 'Şube 2',
               currency: 'EUR',
-              areas: [{ name: 'Salon', points: [{ alias: 'c-x', label: 'X 1', kind: 'TABLE' }] }],
+              areas: [
+                { name: 'Salon', points: [{ alias: 'c-x', label: { tr: 'X 1' }, kind: 'TABLE' }] },
+              ],
             },
           ],
         },
@@ -1175,6 +1180,28 @@ describe('rounds at the database', () => {
         },
       },
     ]);
+  });
+
+  it('copies the point label in the branch default locale, else its first entry', async () => {
+    const relabel = (label: object) =>
+      withTenant(owner, c.tenantId, () =>
+        owner.query('UPDATE service_points SET label = $1 WHERE id = $2', [
+          JSON.stringify(label),
+          point().id,
+        ]),
+      );
+    try {
+      await relabel({ en: 'Table 1', tr: 'Salon 1' });
+      expect((await stored((await submit()).id!)).round.point_label).toBe('Salon 1');
+      await relabel({ en: 'Table 1', de: 'Tisch 1' });
+      expect((await stored((await submit()).id!)).round.point_label).toBe('Tisch 1');
+      // Code unit order, as localize() sorts: '-' comes before 'g', so en-GB precedes eng, while
+      // a linguistic collation that ignores punctuation would put eng first.
+      await relabel({ eng: 'English 1', 'en-GB': 'British 1' });
+      expect((await stored((await submit()).id!)).round.point_label).toBe('British 1');
+    } finally {
+      await relabel({ tr: 'Masa 1' });
+    }
   });
 
   it('cannot choose branch, area, label or currency: no grant for them', async () => {

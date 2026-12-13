@@ -88,8 +88,9 @@ CREATE TABLE service_points (
   -- Only the format is checked here; known kinds live in SERVICE_POINT_KINDS (@qr/domain) so a
   -- new kind needs no schema change.
   kind text NOT NULL CHECK (kind ~ '^[A-Z][A-Z_]{1,31}$'),
-  -- Display only. The QR token, not the label, identifies the point.
-  label text NOT NULL CHECK (btrim(label) <> ''),
+  -- Display only, per language like menu names (`{"tr": "Masa 12", "en": "Table 12"}`). The QR
+  -- token, not the label, identifies the point. Rounds copy it in the branch default locale.
+  label jsonb NOT NULL CHECK (is_localized_text(label)),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   archived_at timestamptz CHECK (archived_at >= created_at),

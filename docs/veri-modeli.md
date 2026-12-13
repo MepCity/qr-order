@@ -12,14 +12,14 @@ Durum: B1 (şema, roller, geçişler, ayarlar, menü, QR anahtarları, örnek ve
 
 ## Hiyerarşi
 
-| Tablo            | Luwi örneği                   | Not                                                                        |
-| ---------------- | ----------------------------- | -------------------------------------------------------------------------- |
-| `tenants`        | Aramis Group (müşteri hesabı) | Veri ayrımının sınırı. Tüm tablolarda `tenant_id` bulunur.                 |
-| `brands`         | Luwi House Coffee, Livinton   | Görsel kimlik ve görünen ad. Tema verisi burada tutulur.                   |
-| `branches`       | Ataşehir, Kadıköy             | Saat dilimi, para birimi, sunulan diller.                                  |
-| `areas`          | Salon, Bahçe, Otel, Workinton | Şubenin altında. Tür alanı serbest metin değil, alan kuralları listesidir. |
-| `service_points` | Masa 12, Oda 204              | `kind`: `TABLE`, `ROOM`, `PICKUP`, `DESK`. Etiket yalnız gösterim içindir. |
-| `qr_links`       | Masa 12'nin basılı QR'ı       | Anahtarın yalnız SHA-256 özeti saklanır. İptal ve yenileme desteklenir.    |
+| Tablo            | Luwi örneği                   | Not                                                                            |
+| ---------------- | ----------------------------- | ------------------------------------------------------------------------------ |
+| `tenants`        | Aramis Group (müşteri hesabı) | Veri ayrımının sınırı. Tüm tablolarda `tenant_id` bulunur.                     |
+| `brands`         | Luwi House Coffee, Livinton   | Görsel kimlik ve görünen ad. Tema verisi burada tutulur.                       |
+| `branches`       | Ataşehir, Kadıköy             | Saat dilimi, para birimi, sunulan diller.                                      |
+| `areas`          | Salon, Bahçe, Otel, Workinton | Şubenin altında. Tür alanı serbest metin değil, alan kuralları listesidir.     |
+| `service_points` | Masa 12, Oda 204              | `kind`: `TABLE`, `ROOM`, `PICKUP`, `DESK`. Etiket çok dilli, gösterim içindir. |
+| `qr_links`       | Masa 12'nin basılı QR'ı       | Anahtarın yalnız SHA-256 özeti saklanır. İptal ve yenileme desteklenir.        |
 
 Kafe ile otelin aynı tüzel kişi olup olmadığı bilinmiyor. Ayrıysa iki ayrı `tenant` olarak kurulur ve oda hesabı, işletmeler arası bir bağlantı olarak H aşamasında ele alınır. Model iki durumu da karşılar.
 
@@ -111,7 +111,7 @@ Sayısal sınırlar `@qr/domain` içindeki `OPTION_LIMITS`’tedir: ürün baş�
 
 Tüm yabancı anahtarlar işletmeyi içerir (`(tenant_id, …)`), bu yüzden başka işletmenin grubu, seçeneği, menüsü veya ürünü hiçbir tabloda kullanılamaz. Her yabancı anahtarın dizini vardır.
 
-Çok dilli metinler `{ "tr": "…", "en": "…" }` biçiminde `jsonb` tutulur; şubenin varsayılan dili zorunludur. `name` / `name_en` sütun çifti kalkar, üçüncü dil şema değişikliği gerektirmez.
+Çok dilli metinler `{ "tr": "…", "en": "…" }` biçiminde `jsonb` tutulur; şubenin varsayılan dili zorunludur. `name` / `name_en` sütun çifti kalkar, üçüncü dil şema değişikliği gerektirmez. Servis noktası etiketi (`service_points.label`) de böyledir (`{ "tr": "Salon • Masa 12", "en": "Indoor • Table 12" }`); misafir menüsü onu ürün adları gibi yerelleştirir, sipariş turu (`rounds.point_label`) şubenin varsayılan dilindeki metni, yoksa ilk girdiyi kopyalar. Alan adı (`areas.name`) misafire gösterilmediği için düz metin kalır.
 
 Vergi oranı baz puan olarak tamsayıdır (ör. `1000` = %10).
 

@@ -93,8 +93,47 @@
   gap: 9px;
   min-height: 44px;
 }
+/* A native select covers the visible code, so the platform's own picker opens on any device. */
 .menu .language {
+  position: relative;
   padding: 0 6px;
+  cursor: pointer;
+}
+.language select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  /* 16px keeps mobile Safari from zooming into the page when the picker opens. */
+  font-size: 1rem;
+}
+.menu .language:has(select:focus-visible) {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+.menu .language[data-busy] {
+  opacity: 0.55;
+  cursor: progress;
+}
+/* Read by screen readers only (the language switch announcement). */
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.notice {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #f1e7d7;
+  font-size: 0.875rem;
+  text-align: center;
 }
 .menu .cart {
   border-radius: 100px;

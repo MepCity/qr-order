@@ -3,6 +3,7 @@ import {
   isPaymentMethod,
   type PaymentMethod,
   type SettingsLevel,
+  type LocalizedText,
   type StoredSettingsLayer,
 } from '@qr/domain';
 import type { PoolClient } from 'pg';
@@ -12,7 +13,8 @@ import { notFound } from './errors.js';
 export interface Point {
   readonly tenantId: string;
   readonly id: string;
-  readonly label: string;
+  /** Per language; the guest menu localises it like menu names. */
+  readonly label: LocalizedText;
   readonly kind: string;
   readonly areaId: string | null;
   readonly branchId: string;
@@ -38,7 +40,7 @@ export interface Point {
 interface PointRow {
   tenant_id: string;
   id: string;
-  label: string;
+  label: LocalizedText;
   kind: string;
   area_id: string | null;
   branch_id: string;

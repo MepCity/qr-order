@@ -189,7 +189,7 @@ describe('resolved settings', () => {
       }),
     });
     // A later rename of the point does not rewrite history.
-    await owned(api, v.tenant, "UPDATE service_points SET label = 'Yeni' WHERE id = $1", [
+    await owned(api, v.tenant, `UPDATE service_points SET label = '{"tr": "Yeni"}' WHERE id = $1`, [
       v.pointId,
     ]);
     const again = await owned(api, v.tenant, 'SELECT point_label FROM rounds WHERE id = $1', [

@@ -54,7 +54,10 @@ export const ornek: TenantDefinition = {
           defaultLocale: 'tr',
           menu: 'merkez',
           areas: [
-            { name: 'Salon', points: [{ alias: 'diger-1', label: 'Masa 1', kind: 'TABLE' }] },
+            {
+              name: 'Salon',
+              points: [{ alias: 'diger-1', label: { tr: 'Masa 1', en: 'Table 1' }, kind: 'TABLE' }],
+            },
           ],
         },
       ],

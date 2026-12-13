@@ -93,6 +93,9 @@ interface ReceiptHead {
   createdAt: Date;
 }
 interface ReceiptSelection {
+  /** Ids of the group and choice, so a client can show today's name in the guest's language. */
+  groupId: string;
+  choiceId: string;
   groupName: string;
   choiceName: string;
   priceDeltaMinor: number;
@@ -124,7 +127,8 @@ export async function receipt(
   const lines = await db.query<ReceiptLine>(
     `SELECT l.product_id AS "productId", l.name, l.quantity, l.unit_minor AS "unitMinor", l.note,
             coalesce(
-              (SELECT jsonb_agg(jsonb_build_object('groupName', s.group_name,
+              (SELECT jsonb_agg(jsonb_build_object('groupId', s.group_id,
+                        'choiceId', s.choice_id, 'groupName', s.group_name,
                         'choiceName', s.choice_name, 'priceDeltaMinor', s.price_delta_minor)
                       ORDER BY s.position)
                FROM line_selections s

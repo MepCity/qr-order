@@ -18,7 +18,6 @@ import type { Cart } from './cart';
 const latte = {
   id: 'iced-latte',
   name: 'Buzlu Latte',
-  nameEn: 'Iced Latte',
   categoryId: 'iced',
   available: true,
   priceMinor: 18000,
@@ -57,6 +56,18 @@ describe('shopping bag', () => {
     expect(readCart('oda-204')).toEqual(emptyCart());
     installSession();
     expect(readCart('salon-12')).toEqual(emptyCart());
+  });
+
+  it('stores lines and attempts by id only, so a language switch never leaves a stale name', () => {
+    const memory = installSession();
+    saveCart('salon-12', cart);
+    const raw = [...memory.values()].join('');
+    expect(raw).not.toContain(latte.name);
+    const fields = ['expectedUnitMinor', 'note', 'productId', 'quantity', 'selections'];
+    for (const line of JSON.parse(raw).items) expect(Object.keys(line).sort()).toEqual(fields);
+    const attempt = attemptFor(cart, 'PAY_LATER', 'a'.repeat(32));
+    expect(JSON.stringify(attempt)).not.toContain(latte.name);
+    for (const line of attempt.body.items) expect(Object.keys(line).sort()).toEqual(fields);
   });
 
   it('handles unavailable or malformed tab storage', () => {
