@@ -11,3 +11,15 @@ Kullanıcı bu projede alt ajanlarla iş bölümünü varsayılan çalışma bi�
 ## Görsel ve işitsel içerik
 
 Özgün görsel, video ve ses için yerleşik üretim araçlarını ve Higgsfield bağlantısını değerlendirin. Üç boyutlu sahne veya hareketli grafik gerektiğinde Blender ve After Effects için mevcut MCP bağlantılarını kontrol edin. Yeni kurulum ve ücretli işlem öncesinde kapsam ve maliyeti netleştirin. Ürün fotoğraflarında sunumun gerçeğe uygunluğunu, kullanım haklarını ve mobil yükleme maliyetini denetleyin. Hareketi azaltma tercihine uyun.
+
+## Başka bir makinede veya oturumda devralma
+
+Bu depo birden çok makinede ve oturumda sürdürülür. Devralan oturum şunlara uyar:
+
+- Önce `docs/durum.md` okunur; sıradaki iş ve açık kalemler oradadır. Tasarım belgeleri `docs/` altındadır.
+- Kullanıcı geliştirmenin yönetimini ana ajana bıraktı: aşamalar sırayla, onay beklemeden ilerler. Hız değil kalite önceliklidir. Tasarım (F aşaması) en sona bırakılır.
+- Alt ajan modeli: büyük görevler için Opus (orta çaba), küçük görevler için Sonnet (orta çaba).
+- Her uygulama görevinden sonra ana ajan `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm format:check`, `pnpm verify`, `pnpm verify:e2e` komutlarını kendisi çalıştırır, sonra ayrı bir salt okunur ajana bağımsız inceleme yaptırır ve bulguları `docs/teknik-borc.md` içine işler.
+- Commit mesajı tek satırdır (ör. `fix(api): ...`). Commit ve PR metinlerinde yapay zekâ imzası, `Co-Authored-By` satırı veya benzeri yer almaz.
+- Çalışma `main` dalında yürür. Doğrulanmış her adım `origin` (`MepCity/qr-order`) deposuna gönderilir. İşe başlamadan önce `git pull --ff-only` yapılır; aynı anda iki makinede düzenleme yapılmaz.
+- Gereksinimler: Node 24–26, pnpm 10, Docker (testler tek kullanımlık PostgreSQL açar), Google Chrome (tarayıcı testleri).
