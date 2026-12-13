@@ -18,31 +18,34 @@ Hedef basit bir ilk sürüm değil, müşteriyle görüşmeden büyük oranda ta
 - Commit mesajı tek satır, kısa ve açıklayıcıdır. Yapay zekâ imzası eklenmez.
 - Müşteriyle henüz teknik görüşme yapılmadı. Müşteriye özgü her şey ayar veya bağlantı olarak kurulur, gerçek sağlayıcı yokken simülatör kullanılır. Simülatörde çalışan bağlantı canlıya hazır diye raporlanmaz.
 
-## Bugünkü durum (commit `c0d78d6`)
+## Bugünkü durum (commit `da14464`)
 
-Çalışan: Türkçe ve İngilizce misafir menüsü (Luwi Ataşehir, 20 kategori, 147 fiyatlı satır), ürün penceresi, satır ve sipariş notları, nokta kapsamlı sepet, bağlantı kopmasında güvenli tekrar, sunucuda fiyat ve kural doğrulaması, ürün seçenekleri ve seçimli set menü (seçim paneli, menüye özel fiyat farkı ve satış durumu, sipariş anı kopyası), satır düzeyinde güvenlikle işletme ayrımı, PostgreSQL'e sipariş turu kaydı.
+Çalışan: şubenin dillerinde misafir menüsü (arayüz kataloğu Türkçe ve İngilizce; dil tarayıcıdan algılanır, seçim çerezde saklanır, para birimi veriden gelir) (Luwi Ataşehir, 20 kategori, 147 fiyatlı satır), ürün penceresi, satır ve sipariş notları, nokta kapsamlı sepet, bağlantı kopmasında güvenli tekrar, sunucuda fiyat ve kural doğrulaması, ürün seçenekleri ve seçimli set menü (seçim paneli, menüye özel fiyat farkı ve satış durumu, sipariş anı kopyası), satır düzeyinde güvenlikle işletme ayrımı, PostgreSQL'e sipariş turu kaydı.
 
-Yok: yönetim paneli, personel hesapları, mutfak ve bar ekranı, açık adisyon, tahsilat, oda hesabı, kasa ve yazarkasa bağlantısı, çeviri katmanı, sunucuda çizim.
+Yok: yönetim paneli, personel hesapları, mutfak ve bar ekranı, açık adisyon, tahsilat, oda hesabı, kasa ve yazarkasa bağlantısı, sunucuda çizim.
 
 Doğrulama (13 Aralık 2026, bu oturumda çalıştırıldı):
 
 | Komut               | Sonuç                                                                     |
 | ------------------- | ------------------------------------------------------------------------- |
-| `pnpm verify`       | 446 birim testi ve gerçek PostgreSQL üzerinde 149 entegrasyon testi geçti |
-| `pnpm verify:e2e`   | 110 tarayıcı testi geçti (telefon ve masaüstü), kendi açtığı ortamda      |
+| `pnpm verify`       | 486 birim testi ve gerçek PostgreSQL üzerinde 150 entegrasyon testi geçti |
+| `pnpm verify:e2e`   | 130 tarayıcı testi geçti (telefon ve masaüstü), kendi açtığı ortamda      |
 | `pnpm format:check` | Temiz                                                                     |
 
 Bağımsız denetim (`b9af130`) 4 kritik, 13 yüksek önemde bulgu çıkardı; A aşamasında 19 kalem kapandı. Hiçbiri yerel demoyu bozmaz, kritik olanlar herkese açık yayını engeller. Tam liste: [teknik-borc.md](teknik-borc.md).
 
 ## Belgeler
 
-| Belge                              | İçerik                                           |
-| ---------------------------------- | ------------------------------------------------ |
-| [kararlar.md](kararlar.md)         | Mimari kararlar ve gerekçeleri                   |
-| [yol-haritasi.md](yol-haritasi.md) | Aşamalar ve kabul ölçütleri                      |
-| [teknik-borc.md](teknik-borc.md)   | Denetim bulguları ve durumları                   |
-| [api.md](api.md)                   | Misafir API sözleşmesi                           |
-| `reports/`, `research_notes/`      | Pazar, mevzuat, entegrasyon ve rakip araştırması |
+| Belge                                      | İçerik                                           |
+| ------------------------------------------ | ------------------------------------------------ |
+| [kararlar.md](kararlar.md)                 | Mimari kararlar ve gerekçeleri                   |
+| [yol-haritasi.md](yol-haritasi.md)         | Aşamalar ve kabul ölçütleri                      |
+| [teknik-borc.md](teknik-borc.md)           | Denetim bulguları ve durumları                   |
+| [api.md](api.md)                           | Misafir API sözleşmesi                           |
+| [menu-secenekleri.md](menu-secenekleri.md) | Ürün seçenekleri ve set menü (C1)                |
+| [ceviri-katmani.md](ceviri-katmani.md)     | Çeviri katmanı (C2)                              |
+| [veri-modeli.md](veri-modeli.md)           | Veri modeli                                      |
+| `reports/`, `research_notes/`              | Pazar, mevzuat, entegrasyon ve rakip araştırması |
 
 Değişiklik geçmişi için `git log` esas alınır.
 
@@ -57,10 +60,12 @@ Değişiklik geçmişi için `git log` esas alınır.
 
 ## Sıradaki iş
 
-C aşaması sürüyor. C1 (ürün seçenekleri ve set menü) tamamlandı: arka uç ve misafir arayüzü ayrı ayrı bağımsız incelendi, bulgular düzeltildi.
+C aşaması sürüyor. C1 (ürün seçenekleri ve set menü) ve C2 (çeviri katmanı) tamamlandı; ikisi de bağımsız incelendi, bulgular düzeltildi.
 
-- **Son doğrulama (`c0d78d6`):** 446 birim, 149 entegrasyon, 110 tarayıcı testi geçti (4 tarayıcı testi mobil kopyası olduğu için atlanır).
+- **Son doğrulama (`da14464`):** 486 birim, 150 entegrasyon, 130 tarayıcı testi geçti (4 tarayıcı testi mobil kopyası olduğu için atlanır).
+- **Dikkat:** C1 ve C2 taban geçiş dosyalarını yerinde değiştirdi (karar 11). Başka makinedeki eski yerel veritabanı sağlama toplamı uyuşmazlığı verir; yeniden oluşturulmalıdır.
 - **C1 notları:** Luwi seçenek grupları ve fiyat farkları varsayımdır. Süt seçimi isteğe bağlıdır; tek ana ürünlü setlerde yalnız içecek grubu vardır. `priceMinor` seçeneksiz taban fiyattır. Sunucu reddinden sonra istemci menüyü yerinde yeniden çeker.
-- **Sırada:** C2 çeviri katmanı (U6), ardından C3 sunucuda çizim (U3) ve `Shopping.tsx` bölünmesi (U7). C1'den kalan T7, T8 ve T10 bu işlerle birlikte ele alınır.
+- **C2 notları:** Arayüz metinleri `apps/storefront/src/i18n` kataloglarındadır; bileşenlerde satır içi iki dilli ifade ve para simgesi bir testle yasaklıdır. Servis noktası adı çok dillidir. Türkçe fiyat biçimi `₺230` oldu. Dil seçimi `qr-locale` çerezindedir; sunucu sayfası çerezi ve `Accept-Language` başlığını okur.
+- **Sırada:** C3 sunucuda çizim (U3) ve `Shopping.tsx` bölünmesi (U7); T7, T8, L6 bu işle birlikte ele alınır. Ardından Q1 (mutasyon denemesi) ve C aşamasının kapanışı.
 - **Her aşamada:** uygulama, ana ajanın kendi doğrulaması, bağımsız inceleme, bulguların düzeltilmesi, belgelerin güncellenmesi, gönderim. Kurallar [AGENTS.md](../AGENTS.md) içindedir.
 - **Açık kalanlar:** [teknik-borc.md](teknik-borc.md) içinde durumu "Açık" olan kalemler.

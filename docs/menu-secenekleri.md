@@ -67,7 +67,7 @@ Sipariş kalemi `selections` taşır; `expectedUnitMinor` seçenekler dahil biri
 - Geçersiz seçim: 422 `INVALID_SELECTION`, `details.items[{ index, productId, groupId?, reason }]`. Nedenler: `UNKNOWN_GROUP`, `UNKNOWN_CHOICE`, `DUPLICATE`, `MIN_NOT_MET`, `MAX_EXCEEDED`, `CHOICE_UNAVAILABLE`.
 - Fiyat farkı değişmişse mevcut `PRICE_CHANGED` kullanılır; `currentUnitMinor` aynı seçimlerle güncel birim fiyattır.
 - İstek parmak izi `v3` olur ve seçimleri sıradan bağımsız, kurallı biçimde içerir. Aynı ürün farklı seçimlerle ayrı satırdır.
-- Fiş satırında `selections[{ groupName, choiceName, priceDeltaMinor }]` yer alır.
+- Fiş satırında `selections[{ groupId, choiceId, groupName, choiceName, priceDeltaMinor }]` yer alır.
 
 ## Misafir arayüzü
 
