@@ -2,12 +2,13 @@ import { QrCode } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { translate, type MessageKey } from '../i18n/messages';
 
-export type PointProblem = 'invalid' | 'unavailable' | 'busy';
+export type PointProblem = 'invalid' | 'unavailable' | 'busy' | 'tableBusy';
 
 const copy: Record<PointProblem, { title: MessageKey; body: MessageKey }> = {
   invalid: { title: 'point.invalid.title', body: 'point.invalid.body' },
   busy: { title: 'point.busy.title', body: 'point.busy.body' },
   unavailable: { title: 'point.unavailable.title', body: 'point.unavailable.body' },
+  tableBusy: { title: 'point.tableBusy.title', body: 'point.tableBusy.body' },
 };
 
 /**

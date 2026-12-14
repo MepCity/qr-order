@@ -1,9 +1,19 @@
 'use client';
-import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type { I18n } from '../i18n';
 import type { MenuData, Product } from '../types';
 import * as cartStore from './cart';
 import CartPanel from './CartPanel';
+import GuestOrdersPanel from './GuestOrdersPanel';
+import { GuestServiceBar } from './GuestServiceBar';
 import { lineState } from './lineState';
 import { missingGroups, prunePicks, requiresChoice, toSelections } from './options';
 import { adoptPending, readPending } from './pending';
@@ -11,7 +21,11 @@ import ProductPanel from './ProductPanel';
 import ReceiptPanel from './ReceiptPanel';
 import { AddedFeedback } from './ShoppingParts';
 import * as uiState from './shoppingState';
+import { withoutToken } from './submission';
 import { keepAsDraft, submitCart, type SubmitContext } from './submitFlow';
+import { useGuestRounds } from './useGuestRounds';
+import { useWaiterCall } from './useWaiterCall';
+import ops from './GuestOps.module.css';
 import s from '@qr/guest-theme/Shopping.module.css';
 
 export interface Props {
@@ -22,6 +36,8 @@ export interface Props {
   i18n: I18n;
   /** Fetches the menu again in place (Storefront); false when it could not be fetched. */
   refreshMenu: () => Promise<boolean>;
+  /** Called when joining the table fails with 409 TABLE_BUSY. */
+  onTableBusy?: () => void;
   children: (props: {
     onSelect: (p: Product) => void;
     onQuickAdd: (p: Product) => void;
@@ -29,6 +45,7 @@ export interface Props {
     count: number;
     totalMinor: number;
     quantities: ReadonlyMap<string, number>;
+    serviceBar: ReactNode;
   }) => ReactNode;
 }
 
@@ -36,7 +53,7 @@ export default function Shopping(props: Props) {
   return <ShoppingAtPoint key={props.code} {...props} />;
 }
 
-function ShoppingAtPoint({ data, code, slot, i18n, refreshMenu, children }: Props) {
+function ShoppingAtPoint({ data, code, slot, i18n, refreshMenu, onTableBusy, children }: Props) {
   const products = useMemo(() => new Map(data.items.map((p) => [p.id, p])), [data.items]);
   const [cart, setCart] = useState<cartStore.Cart>(cartStore.emptyCart);
   // Async handlers read the latest persisted cart here, not the render they started in.
@@ -109,12 +126,66 @@ function ShoppingAtPoint({ data, code, slot, i18n, refreshMenu, children }: Prop
     return () => window.clearTimeout(timer);
   }, [ui.added, ui.keepUndo]);
 
-  function persist(next: cartStore.Cart) {
-    const keyed = cartStore.withDraftKey(next);
-    latest.current = keyed;
-    setCart(keyed);
-    return cartStore.saveCart(slot, keyed);
-  }
+  const persist = useCallback(
+    (next: cartStore.Cart) => {
+      const keyed = cartStore.withDraftKey(next);
+      latest.current = keyed;
+      setCart(keyed);
+      return cartStore.saveCart(slot, keyed);
+    },
+    [slot],
+  );
+
+  const handleSessionEnded = useCallback(() => {
+    if (latest.current.token) persist(withoutToken(latest.current));
+  }, [persist]);
+
+  const handleTokenOpened = useCallback(
+    (token: string, expiresAt?: number) => {
+      const next: cartStore.Cart =
+        expiresAt !== undefined
+          ? { ...latest.current, token, tokenExpiresAt: expiresAt }
+          : { ...latest.current, token };
+      persist(next);
+    },
+    [persist],
+  );
+
+  const handleTableBusy = useCallback(() => {
+    onTableBusy?.();
+  }, [onTableBusy]);
+
+  const guestRounds = useGuestRounds({
+    code,
+    token: cart.token,
+    i18n,
+    onSessionEnded: handleSessionEnded,
+  });
+
+  const waiterCall = useWaiterCall({
+    code,
+    token: cart.token,
+    i18n,
+    onTokenOpened: handleTokenOpened,
+    onSessionEnded: handleSessionEnded,
+    onTableBusy: handleTableBusy,
+  });
+
+  const receiptId = cart.receipt?.id;
+  const refreshRoundsNow = guestRounds.refreshNow;
+  useEffect(() => {
+    if (receiptId && cart.token) refreshRoundsNow();
+  }, [receiptId, cart.token, refreshRoundsNow]);
+
+  useEffect(() => {
+    if (ui.problem === 'tableBusy') onTableBusy?.();
+  }, [ui.problem, onTableBusy]);
+
+  const liveRound = useMemo(
+    () => (cart.receipt ? guestRounds.rounds.find((r) => r.id === cart.receipt?.id) : undefined),
+    [cart.receipt, guestRounds.rounds],
+  );
+  const latestRound = guestRounds.rounds[guestRounds.rounds.length - 1];
   const flow = (): SubmitContext => ({
     slot,
     code,
@@ -193,7 +264,32 @@ function ShoppingAtPoint({ data, code, slot, i18n, refreshMenu, children }: Prop
         onCart: openCart,
         count,
         totalMinor,
+        serviceBar: (
+          <GuestServiceBar enabled={data.callWaiter === true} state={waiterCall} i18n={i18n} />
+        ),
       })}
+      <span className={ops.sr} role="status" aria-live="polite" data-testid="order-status-live">
+        {guestRounds.announcement}
+      </span>
+      {latestRound && !ui.panel && (
+        <div
+          className={`${ops.ordersDock ?? ''} ${count > 0 ? (ops.ordersDockRaised ?? '') : ''}`}
+          lang={i18n.ui}
+        >
+          <button
+            type="button"
+            className={ops.ordersPill}
+            onClick={() => dispatch({ type: 'OPEN_ORDERS' })}
+            data-testid="orders-pill"
+            data-latest-status={latestRound.status}
+          >
+            {i18n.t('orders.pill', {
+              count: guestRounds.rounds.length,
+              status: i18n.t(`orders.status.${latestRound.status}`),
+            })}
+          </button>
+        </div>
+      )}
       <AddedFeedback
         added={ui.added}
         product={ui.added && products.get(ui.added.line.productId)}
@@ -259,6 +355,10 @@ function ShoppingAtPoint({ data, code, slot, i18n, refreshMenu, children }: Prop
             {ui.panel === 'receipt' && cart.receipt && (
               <ReceiptPanel
                 receipt={cart.receipt}
+                liveRound={liveRound}
+                roundCount={guestRounds.rounds.length}
+                withdrawBusy={guestRounds.withdrawBusyId === cart.receipt.id}
+                withdrawMessage={guestRounds.withdrawMessage}
                 data={data}
                 products={products}
                 hasLines={lines.length > 0}
@@ -267,6 +367,21 @@ function ShoppingAtPoint({ data, code, slot, i18n, refreshMenu, children }: Prop
                 headingRef={heading}
                 onClose={close}
                 onBackToCart={openCart}
+                onOpenOrders={() => dispatch({ type: 'OPEN_ORDERS' })}
+                onWithdraw={guestRounds.withdraw}
+              />
+            )}
+            {ui.panel === 'orders' && (
+              <GuestOrdersPanel
+                rounds={guestRounds.rounds}
+                data={data}
+                busy={ui.busy}
+                withdrawBusyId={guestRounds.withdrawBusyId}
+                withdrawMessage={guestRounds.withdrawMessage}
+                i18n={i18n}
+                headingRef={heading}
+                onClose={close}
+                onWithdraw={guestRounds.withdraw}
               />
             )}
           </div>

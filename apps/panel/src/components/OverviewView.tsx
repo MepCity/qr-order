@@ -23,6 +23,11 @@ export function OverviewView() {
           </p>
         )}
         <div className={ui.inlineActions}>
+          {hasPermission('orders.read') && (
+            <Link href="/operasyon" className={`${ui.button} ${ui.primary}`}>
+              {i18n.t('nav.operations')}
+            </Link>
+          )}
           <Link href="/yapi" className={ui.button}>
             {i18n.t('nav.structure')}
           </Link>

@@ -31,6 +31,8 @@ export type MenuData = {
   policy: { methods: Method[]; version: string };
   /** Whether guests may add notes to lines and rounds at this point. */
   notes: boolean;
+  /** Whether the point offers waiter/bill calls (settings.service.callWaiter). */
+  callWaiter?: boolean;
   categories: Named[];
   items: Product[];
 };

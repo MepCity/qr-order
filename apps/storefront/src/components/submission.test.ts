@@ -125,6 +125,11 @@ describe('failure classification', () => {
       dropPending: true,
     });
     expect(classifyFailure(new ApiError(409, 'POINT_CLOSED'), first).problem).toBe('closed');
+    expect(classifyFailure(new ApiError(409, 'TABLE_BUSY'), first)).toEqual({
+      problem: 'tableBusy',
+      dropPending: true,
+      dropToken: true,
+    });
     expect(classifyFailure(new ApiError(409, 'ORDERING_CLOSED'), first)).toMatchObject({
       problem: 'closed',
       dropPending: true,

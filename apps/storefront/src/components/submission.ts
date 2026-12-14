@@ -21,7 +21,8 @@ export type Problem =
   | 'pendingElsewhere'
   | 'tooLarge'
   | 'currency'
-  | 'notes';
+  | 'notes'
+  | 'tableBusy';
 
 export type LineIssue = {
   productId: string;
@@ -203,6 +204,8 @@ export function classifyFailure(
   if (status === 409 && message === 'CURRENCY_CHANGED') return drop('currency');
   if (status === 422 && message === 'NOTES_DISABLED') return drop('notes');
   if (status === 409 && message === 'IN_PROGRESS') return keep('retry');
+  if (status === 409 && message === 'TABLE_BUSY')
+    return { problem: 'tableBusy', dropPending: true, dropToken: true };
   if (status === 409 && (message === 'POINT_CLOSED' || message === 'ORDERING_CLOSED'))
     return drop('closed');
   if (message === 'TOTAL_LIMIT' || message === 'SPEND_LIMIT') return drop('limit');

@@ -1,4 +1,4 @@
-import { CURRENCIES, ORDER_BODY_LIMIT_BYTES, utf8Length } from '@qr/domain';
+import { CURRENCIES, ORDER_BODY_LIMIT_BYTES, utf8Length, type RoundState } from '@qr/domain';
 import type { MenuData, Method, Product } from '../types';
 import {
   OPTION_ID,
@@ -41,7 +41,7 @@ export interface ReceiptSelection {
 
 export interface Receipt {
   id: string;
-  state: 'AWAITING_STAFF' | 'AWAITING_PAYMENT' | 'AWAITING_ROOM_APPROVAL';
+  state: RoundState;
   method: Method;
   currency: string;
   totalMinor: number;

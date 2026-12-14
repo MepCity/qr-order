@@ -114,7 +114,18 @@ describe('loadServerMenu', () => {
     expect(headers.get('x-qr-proxy-secret')).toBe(SECRET);
     expect(headers.get('x-qr-client-address')).toBe('192.0.2.7');
     expect(headers.has('cookie') || headers.has('referer')).toBe(false);
-    expect(result).toMatchObject({ kind: 'menu', data: { locale: 'en', point: 'Table 1' } });
+    expect(result).toMatchObject({
+      kind: 'menu',
+      data: { locale: 'en', point: 'Table 1', callWaiter: false },
+    });
+  });
+
+  it('exposes service.callWaiter when enabled by the point settings', async () => {
+    const enabled = menu('en');
+    enabled.settings.service = { callWaiter: true };
+    const { fetch } = api(json(enabled));
+    const result = await load(fetch);
+    expect(result).toMatchObject({ kind: 'menu', data: { callWaiter: true } });
   });
 
   it('asks for the stored choice explicitly', async () => {

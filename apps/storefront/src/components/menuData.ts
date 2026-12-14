@@ -16,7 +16,12 @@ export interface ApiMenu {
   locales: string[];
   defaultLocale: string;
   ordering: { open: boolean; reason?: string };
-  settings: { version: string; payment: { methods: Method[] }; ordering: { notes: boolean } };
+  settings: {
+    version: string;
+    payment: { methods: Method[] };
+    ordering: { notes: boolean };
+    service?: { callWaiter?: boolean };
+  };
   sections: {
     id: string;
     name: string;
@@ -159,6 +164,7 @@ export function toMenuData(api: ApiMenu): MenuData {
       version: api.settings.version,
     },
     notes: api.settings.ordering.notes,
+    callWaiter: api.settings.service?.callWaiter === true,
     categories: api.sections.map((section) => ({ id: section.id, name: section.name })),
     items,
   };

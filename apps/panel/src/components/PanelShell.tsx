@@ -115,29 +115,16 @@ export function PanelShell({ initialMe, children }: { initialMe: Me; children: R
   const navItems = useMemo(() => {
     const items: { href: string; label: string; match: (p: string) => boolean }[] = [
       { href: '/', label: i18n.t('nav.overview'), match: (p) => p === '/' },
-      { href: '/yapi', label: i18n.t('nav.structure'), match: (p) => p.startsWith('/yapi') },
-      { href: '/menu', label: i18n.t('nav.menu'), match: (p) => p.startsWith('/menu') },
-      { href: '/ayarlar', label: i18n.t('nav.settings'), match: (p) => p.startsWith('/ayarlar') },
     ];
-    if (hasPermission('staff.manage')) {
-      items.push({
-        href: '/personel',
-        label: i18n.t('nav.staff'),
-        match: (p) => p.startsWith('/personel'),
-      });
-    }
-    if (hasPermission('audit.read')) {
-      items.push({
-        href: '/denetim',
-        label: i18n.t('nav.audit'),
-        match: (p) => p.startsWith('/denetim'),
-      });
-    }
-    items.push({
-      href: '/hesap',
-      label: i18n.t('nav.account'),
-      match: (p) => p.startsWith('/hesap'),
-    });
+    const add = (href: string, key: Parameters<typeof i18n.t>[0]) =>
+      items.push({ href, label: i18n.t(key), match: (p) => p.startsWith(href) });
+    if (hasPermission('orders.read')) add('/operasyon', 'nav.operations');
+    add('/yapi', 'nav.structure');
+    add('/menu', 'nav.menu');
+    add('/ayarlar', 'nav.settings');
+    if (hasPermission('staff.manage')) add('/personel', 'nav.staff');
+    if (hasPermission('audit.read')) add('/denetim', 'nav.audit');
+    add('/hesap', 'nav.account');
     return items;
   }, [hasPermission, i18n]);
 
@@ -222,11 +209,13 @@ export function PanelShell({ initialMe, children }: { initialMe: Me; children: R
       </header>
       <main id="main-content" className={styles.main}>
         <ErrorBanner error={error} />
-        {me.tenant !== null && !canWriteAnything && (
-          <div className={`${styles.readOnly} no-print`} data-testid="read-only-banner">
-            {i18n.t('app.readOnlyBanner')}
-          </div>
-        )}
+        {me.tenant !== null &&
+          !canWriteAnything &&
+          !(pathname.startsWith('/operasyon') && hasPermission('orders.manage')) && (
+            <div className={`${styles.readOnly} no-print`} data-testid="read-only-banner">
+              {i18n.t('app.readOnlyBanner')}
+            </div>
+          )}
         {needsTenant ? (
           <TenantPickerCard
             memberships={me.memberships}

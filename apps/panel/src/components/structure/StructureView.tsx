@@ -12,6 +12,7 @@ import { BranchForm } from './BranchForm';
 import { BrandForm } from './BrandForm';
 import { PointForm } from './PointForm';
 import styles from './Structure.module.css';
+import { StructureTabs } from './StructureTabs';
 import { StructureTree, type StructureModalState } from './StructureTree';
 import { useStructureData } from './use-structure-data';
 
@@ -57,6 +58,7 @@ export function StructureView() {
         </div>
       </div>
 
+      <StructureTabs />
       <ErrorBanner error={error} />
 
       {modal?.kind === 'create-brand' && (

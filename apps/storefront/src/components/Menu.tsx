@@ -1,5 +1,5 @@
 'use client';
-import { useId, useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowUp,
   ChevronLeft,
@@ -40,6 +40,7 @@ interface MenuProps {
   count: number;
   totalMinor: number;
   onCart: () => void;
+  serviceBar?: ReactNode;
 }
 
 function Wordmark({ logo }: { logo: NonNullable<GuestTheme['wordmark']> }) {
@@ -135,6 +136,7 @@ export default function Menu({
   count,
   totalMinor,
   onCart,
+  serviceBar,
 }: MenuProps) {
   const { t, money: price } = i18n;
   const searchLabel = useId();
@@ -289,6 +291,7 @@ export default function Menu({
           )}
         </div>
       </div>
+      {serviceBar}
       <div className={styles.toolbar}>
         <CategoryIndex
           data={orderedMenu}

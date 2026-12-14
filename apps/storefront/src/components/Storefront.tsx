@@ -222,7 +222,14 @@ export default function Storefront({
       </PointNotice>
     );
   return (
-    <Shopping data={state.data} code={code} slot={state.slot} i18n={i18n} refreshMenu={refreshMenu}>
+    <Shopping
+      data={state.data}
+      code={code}
+      slot={state.slot}
+      i18n={i18n}
+      refreshMenu={refreshMenu}
+      onTableBusy={() => setState('tableBusy')}
+    >
       {(props) => (
         <Menu
           {...props}
