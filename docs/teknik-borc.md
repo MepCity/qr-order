@@ -265,6 +265,18 @@ Bağımsız Opus incelemesi E3'ü ve önceki düzeltme turlarını (borç P6, R6
 | V4  | D    | Bu kapanış düzeltmeleri ayrıca bağımsız incelenmedi (misafir çağrı okuma yolu dahil).                                                                                                         | G kapanış incelemesinin kapsamına alınır. | G     | Açık  |
 | V5  | O    | Operasyon ekranları gerçek cihazda (mutfak tableti, zayıf ağ) denenmedi; yalnız masaüstü Chrome ile 360 ve 1280 genişlikte otomatik test.                                                     | Pilot öncesi cihaz denemesi.              | I     | Açık  |
 
+## G1 tahsilat kuralları (`cda6400`, 14 Aralık 2026)
+
+Bağımsız Opus incelemesi kritik bulgu çıkarmadı; rol sınırları, işletme ayrımı ve fazla tahsilat koruması sağlam bulundu. İki yüksek bulgu (tutar uyuşmazlığında askıda kalan ödeme, ön ödemede süresiz meşgul masa) ve diğerleri commit öncesinde düzeltildi.
+
+| No  | Önem | Bulgu                                                                                                                                                                                                        | Çözüm                                                                         | Aşama | Durum |
+| --- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- | ----- | ----- |
+| W1  | O    | İnceleme sonrası düzeltmeler (kararlar 55–58) ayrıca bağımsız incelenmedi.                                                                                                                                   | G kapanış incelemesinin kapsamına alınır.                                     | G     | Açık  |
+| W2  | D    | Düzeltmelerde "önce başarısız test" sırası tutulmadı; yerine altı kasıtlı hata denendi ve her biri en az bir testi düşürdü.                                                                                  | Kapanış incelemesinde test yeterliliği yeniden değerlendirilir.               | G     | Açık  |
+| W3  | D    | Gün sonu raporunun `captures` alanı yalnız birim düzeyinde sınandı; rastgele koşu `ledger_day_orders` toplamını defterle karşılaştırıyor. Kapanış sonrası tahsil rastgele koşuda sayımla zorunlu tutulmuyor. | G2'de rapor ucu testleriyle kapatılır.                                        | G     | Açık  |
+| W4  | D    | Ödeme hata adlarının HTTP eşlemeleri (`payments_*`, `refunds_*`, `payment_accounts_*`) uçlarla birlikte G2'de gelir.                                                                                         | G2.                                                                           | G     | Açık  |
+| W5  | D    | Bir kez Chrome süreci çöktüğü için panel tarayıcı testi düştü (`Mach rendezvous failed`); yeniden koşuda geçti. Makinede aynı anda başka ağır iş çalışıyordu.                                                | Yinelenirse tarayıcı testlerine tek yeniden deneme eklenmesi değerlendirilir. | I     | Açık  |
+
 ## Dış denetim (`a91ada8`, 14 Aralık 2026)
 
 İkinci yapay zekânın bağımsız denetimi. Dört bulgu kendi testleriyle gösterildi; ilgili kod ana oturumca okunarak doğrulandı. C aşaması bu kalemler kapanmadan kapatılmaz.
