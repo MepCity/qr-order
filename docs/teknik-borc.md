@@ -101,7 +101,7 @@ Yeni veri modeli ayrı bir veritabanında denenerek incelendi. Kritik bulgu çı
 | S1  | O    | Vekilin istemci adresini ve sırrı API'ye ilettiği yalnız birim testiyle sınandı; yerel ortamda adres başına sınır web üzerinden gelen trafikte etkin değil. | Uçtan uca test; sunucuda çizimden önce zorunlu.          | C     | Kapandı (`dceb6e0`) |
 | S2  | D    | `/q/<anahtar>` adresi web katmanının erişim kayıtlarında ham anahtar bırakabilir.                                                                           | Web katmanında kayıt maskeleme, barındırma ayarı.        | I     | Açık                |
 | S3  | D    | Sağlama toplamı tek başına CR karakterini de LF'e çeviriyor; PgBouncer algılaması gerçek PgBouncer ile denenmedi.                                           | Geçiş dosyalarında CR yasağı; dağıtım provasında deneme. | I     | Açık                |
-| S4  | D    | Sipariş vermiş misafir oturumları süresiz saklanıyor.                                                                                                       | Saklama süresi ve anonimleştirme (KVKK).                 | E     | Açık                |
+| S4  | D    | Sipariş vermiş misafir oturumları süresiz saklanıyor.                                                                                                       | Saklama süresi ve anonimleştirme (KVKK).                 | E     | Kapandı (`517e729`) |
 
 ## B2 bağımsız incelemesi (`9b2742e`)
 
@@ -168,7 +168,7 @@ Kritik veya yüksek önemde bulgu yok. "Kapandı" kalemleri aynı commit içinde
 | R3  | D    | Kök ve nokta düzeni 1 saniyelik bütçede farklı karar verebiliyordu; ikinci dil isteğinin yeniden deneme hakkı kısalıyordu; fiyat biçimi eski tarayıcıda sunucudan farklı çıkabiliyordu.                                 | Karar istek başına bir kez verilir; seçenekler yalnız ilk isteğe; kesir basamağı açıkça seçilir. | C     | Kapandı (`6c4b20d`) |
 | R4  | D    | `notFound()` yanıtı JavaScript olmadan bildirimi göstermez (durum kodu ve `noindex` doğru). Menü 1 saniyeden geç gelirse JavaScript'siz tarayıcı yükleniyor bildiriminde kalır ve durum kodu 200 olur.                  | Next.js davranışı; tasarım aşamasında yeniden değerlendirilir.                                   | F     | Açık                |
 | R5  | D    | Tarayıcı testlerindeki hidrasyon denetimi üretim derlemesinde öznitelik farklarını yakalamaz. Sunucu tarafı menüyü değiştiren testler API ikizi üzerinden çalışır; güven zinciri yalnız `proxy-chain` testinde sınanır. | Geliştirme kipinde ek hidrasyon koşusu.                                                          | I     | Kapandı (`bff54d6`) |
-| R6  | D    | Vekil sırrı ve istemci adresi başlığı ayarlanmamışsa tüm misafirler tek hız sınırı kovasını paylaşır; artık her sayfa açılışı bu kovadan harcar. Kodlanmış anahtar yolu (`%41…`) yalnız `lang` tahminini etkiler.       | Üretim yapılandırmasında zorunlu ayar denetimi.                                                  | I     | Açık                |
+| R6  | D    | Vekil sırrı ve istemci adresi başlığı ayarlanmamışsa tüm misafirler tek hız sınırı kovasını paylaşır; artık her sayfa açılışı bu kovadan harcar. Kodlanmış anahtar yolu (`%41…`) yalnız `lang` tahminini etkiler.       | Üretim yapılandırmasında zorunlu ayar denetimi.                                                  | I     | Kapandı (`517e729`) |
 | R7  | D    | İlk HTML gerçek Luwi menüsüyle yaklaşık 200 KiB (sıkıştırılmış 18 KiB); ilk yükleme betiği 161 KiB (sıkıştırılmış).                                                                                                     | Tasarım aşamasında bütçe.                                                                        | F     | Açık                |
 
 ## C aşaması kapanışı (`3620b6e`, 14 Aralık 2026)
@@ -220,14 +220,14 @@ Bağımsız Opus incelemesi commit öncesinde yapıldı; K2 ve K3 yönetim kodun
 
 Bağımsız Opus incelemesi kritik bulgu çıkarmadı. Yüksek ve orta bulgular aynı commit içinde kapatıldı: panelin QR kodu bağımsız çözücüyle (jsQR) ve Chrome okuyucusuyla sınanır (önceki Chrome denetimi sessizce atlanıyordu), panel yerel kip dışında adres ve vekil ayarı olmadan açılmaz, güvenlik ve denetim kaydı testleri rota tablosundan üretilir, istek anahtarı girdi değişince yenilenir, davet tekrarı kimlikle aranır, sayfalama yarışı giderildi.
 
-| No  | Önem | Bulgu                                                                                                                 | Çözüm                                                                   | Aşama | Durum |
-| --- | ---- | --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ----- | ----- |
-| P1  | D    | Panelin yerel kip dışındaki açılış denetimi yalnız birim testiyle sınandı; gerçek `next start` denemesi yok.          | Dağıtım provasında denenir.                                             | I     | Açık  |
-| P2  | D    | Alan hatalarının çevirisi API ileti metnine dayanıyor; ileti değişirse genel iletiye düşer.                           | API alan hatalarına kod ekler.                                          | F     | Açık  |
-| P3  | D    | Oluşturma başarılı olup yanıt kaybolursa ve kullanıcı formu değiştirirse kayıt iki kez oluşabilir.                    | Kabul edilen sonuç; benzersizlik kuralları çoğu durumu 409 ile yakalar. | -     | Kabul |
-| P4  | D    | Denetim kaydında ayrılmış personelin adı görünmez (yalnız kimliği).                                                   | Ad denetim satırına kopyalanır.                                         | I     | Açık  |
-| P5  | D    | Panelin görünümü bilerek sade; marka ve tasarım yönü belirlenmedi.                                                    | F aşaması.                                                              | F     | Açık  |
-| P6  | D    | Bu kapanış düzeltmeleri ayrıca bağımsız incelemeden geçmedi (yeni veritabanı işlevi `identity.get_invitation` dahil). | E kapanış incelemesinin kapsamına alınır.                               | E     | Açık  |
+| No  | Önem | Bulgu                                                                                                                 | Çözüm                                                                   | Aşama | Durum               |
+| --- | ---- | --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ----- | ------------------- |
+| P1  | D    | Panelin yerel kip dışındaki açılış denetimi yalnız birim testiyle sınandı; gerçek `next start` denemesi yok.          | Dağıtım provasında denenir.                                             | I     | Açık                |
+| P2  | D    | Alan hatalarının çevirisi API ileti metnine dayanıyor; ileti değişirse genel iletiye düşer.                           | API alan hatalarına kod ekler.                                          | F     | Açık                |
+| P3  | D    | Oluşturma başarılı olup yanıt kaybolursa ve kullanıcı formu değiştirirse kayıt iki kez oluşabilir.                    | Kabul edilen sonuç; benzersizlik kuralları çoğu durumu 409 ile yakalar. | -     | Kabul               |
+| P4  | D    | Denetim kaydında ayrılmış personelin adı görünmez (yalnız kimliği).                                                   | Ad denetim satırına kopyalanır.                                         | I     | Açık                |
+| P5  | D    | Panelin görünümü bilerek sade; marka ve tasarım yönü belirlenmedi.                                                    | F aşaması.                                                              | F     | Açık                |
+| P6  | D    | Bu kapanış düzeltmeleri ayrıca bağımsız incelemeden geçmedi (yeni veritabanı işlevi `identity.get_invitation` dahil). | E kapanış incelemesinin kapsamına alınır.                               | E     | Kapandı (`517e729`) |
 
 ## E1 operasyon kuralları (`e9497ab`, 14 Aralık 2026)
 
@@ -240,18 +240,30 @@ Bağımsız Opus incelemesi commit öncesinde yapıldı, kritik bulgu çıkmadı
 | R3  | D    | `LISTEN qr_feed` her veritabanı rolüne şube kimliklerini ve etkinlik zamanını gösterir; PostgreSQL bunu kısıtlamaz.                                                    | Kabul; yük yalnız şube kimliği.                              | -         | Kabul               |
 | R4  | D    | Kısmi adet iptali, masa taşıma ve birleştirme, personelin misafir adına sipariş girmesi, onaylanmayan turun süre aşımıyla reddi, istasyon cihazı için ayrı kimlik yok. | Kapsam dışı bırakıldı (`docs/operasyon.md`).                 | E sonrası | Açık                |
 | R5  | D    | Garson çağırmayı noktada kapatan ayar (`service.callsEnabled`) tanımlı değil; çağrı her noktada açık.                                                                  | Ayar eklenir.                                                | E3        | Kapandı (`bff54d6`) |
-| R6  | D    | E1 düzeltmeleri ikinci kez bağımsız incelenmedi.                                                                                                                       | E4 kapanış incelemesinin kapsamında.                         | E4        | Açık                |
+| R6  | D    | E1 düzeltmeleri ikinci kez bağımsız incelenmedi.                                                                                                                       | E4 kapanış incelemesinin kapsamında.                         | E4        | Kapandı (`517e729`) |
 
 ## E2 operasyon uçları ve canlı akış (`bff54d6`, 14 Aralık 2026)
 
 Bağımsız Opus incelemesi commit öncesinde yapıldı, kritik bulgu çıkmadı; yüksek ve orta bulgular aynı commit içinde kapatıldı (akış oturumu canlı tutmaz ve oturum bitince hemen kopar, akış okumaları sınırlı kapıdan geçer, çağrı `service.callWaiter` ayarına bağlıdır, panel vekili üzerinden akış gerçek yığında sınanır). Borç R5 bu commit ile kapandı.
 
-| No  | Önem | Bulgu                                                                                                                          | Çözüm                                       | Aşama | Durum |
-| --- | ---- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------- | ----- | ----- |
-| S1  | O    | Akış sınırları (oturum 4, işletme 50, toplam 500, eşzamanlı okuma 3) süreç başınadır; birden çok API örneğinde N katına çıkar. | Ortak sayaç ya da örnek sayısına göre ayar. | I     | Açık  |
-| S2  | D    | Boşta süresi dolan oturumun akışı anında değil, en geç yaklaşık 70 saniyede kapanır.                                           | Kabul edilen sınır.                         | -     | Kabul |
-| S3  | D    | Dinleme bağlantısının gerçek ağ kopmasındaki davranışı (keepalive) canlı sınanmadı.                                            | Dağıtım provasında denenir.                 | I     | Açık  |
-| S4  | D    | E2 düzeltmeleri ikinci kez bağımsız incelenmedi (pasif oturum doğrulaması dahil).                                              | E4 kapanış incelemesinin kapsamında.        | E4    | Açık  |
+| No  | Önem | Bulgu                                                                                                                          | Çözüm                                       | Aşama | Durum               |
+| --- | ---- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------- | ----- | ------------------- |
+| S1  | O    | Akış sınırları (oturum 4, işletme 50, toplam 500, eşzamanlı okuma 3) süreç başınadır; birden çok API örneğinde N katına çıkar. | Ortak sayaç ya da örnek sayısına göre ayar. | I     | Açık                |
+| S2  | D    | Boşta süresi dolan oturumun akışı anında değil, en geç yaklaşık 70 saniyede kapanır.                                           | Kabul edilen sınır.                         | -     | Kabul               |
+| S3  | D    | Dinleme bağlantısının gerçek ağ kopmasındaki davranışı (keepalive) canlı sınanmadı.                                            | Dağıtım provasında denenir.                 | I     | Açık                |
+| S4  | D    | E2 düzeltmeleri ikinci kez bağımsız incelenmedi (pasif oturum doğrulaması dahil).                                              | E4 kapanış incelemesinin kapsamında.        | E4    | Kapandı (`517e729`) |
+
+## E aşaması kapanışı (`517e729`, 14 Aralık 2026)
+
+Bağımsız Opus incelemesi E3'ü ve önceki düzeltme turlarını (borç P6, R6, S4) kapsadı; kritik bulgu çıkmadı, güvenlik tarafı sorunsuz bulundu. İki yüksek bulgu (adisyon ayrıntısı yarışı, akışın hiç açılmaması) ve orta bulgular aynı commit içinde kapatıldı. P6, R6 ve S4 bu incelemeyle kapandı.
+
+| No  | Önem | Bulgu                                                                                                                                                                                         | Çözüm                                     | Aşama | Durum |
+| --- | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- | ----- | ----- |
+| V1  | D    | Çift dokunma kilidi operasyon ekranlarında düzeltildi; ürün, personel, istasyon tablosu ve QR kartı gibi yönetim ekranlarında eski kalıp duruyor (If-Match korur, yanıltıcı ileti çıkabilir). | Aynı kilit yardımcıya geçirilir.          | F     | Açık  |
+| V2  | D    | Tarayıcı testlerinde iki ekran boyutu sırayla koşuyor; paralel koşum ölçülmedi.                                                                                                               | Gerekirse ayrı işletmelerle paralel.      | I     | Açık  |
+| V3  | D    | Ekran geçişi testi, akış kaydının sunucuda eşzamansız serbest kalmasına rağmen oturum sınırının (4) altında kalmaya güveniyor; iki turda sorun çıkmadı.                                       | Titrerse sınır beklemesi eklenir.         | I     | Açık  |
+| V4  | D    | Bu kapanış düzeltmeleri ayrıca bağımsız incelenmedi (misafir çağrı okuma yolu dahil).                                                                                                         | G kapanış incelemesinin kapsamına alınır. | G     | Açık  |
+| V5  | O    | Operasyon ekranları gerçek cihazda (mutfak tableti, zayıf ağ) denenmedi; yalnız masaüstü Chrome ile 360 ve 1280 genişlikte otomatik test.                                                     | Pilot öncesi cihaz denemesi.              | I     | Açık  |
 
 ## Dış denetim (`a91ada8`, 14 Aralık 2026)
 
