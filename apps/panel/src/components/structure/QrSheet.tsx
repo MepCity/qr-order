@@ -2,16 +2,18 @@
 
 import { useMemo } from 'react';
 import { useI18n } from '../../i18n/context';
-import { encodeQrMatrix, qrToSvgPath } from '../../qr';
+import { MAX_QR_BYTES, QrCapacityError, encodeQrMatrix, qrToSvgPath } from '../../qr';
 import styles from './QrSheet.module.css';
 
 export function QrSheet({ label, url }: { label: string; url: string }) {
   const { i18n } = useI18n();
+  // Only an over-long link is an expected failure; anything else is a bug and must surface.
   const svg = useMemo(() => {
     try {
       return qrToSvgPath(encodeQrMatrix(url), 4);
-    } catch {
-      return null;
+    } catch (error) {
+      if (error instanceof QrCapacityError) return null;
+      throw error;
     }
   }, [url]);
 
@@ -19,6 +21,11 @@ export function QrSheet({ label, url }: { label: string; url: string }) {
     <div className={styles.sheet} data-testid="qr-sheet">
       <p className={styles.label}>{label}</p>
       <p className={styles.hint}>{i18n.t('qr.sheetScanHint')}</p>
+      {!svg && (
+        <p className={styles.hint} role="alert" data-testid="qr-encode-error">
+          {i18n.t('qr.encodeFailed', { max: MAX_QR_BYTES })}
+        </p>
+      )}
       {svg && (
         <svg
           className={styles.svg}

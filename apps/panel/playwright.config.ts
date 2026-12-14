@@ -8,6 +8,8 @@ const baseURL =
 export default defineConfig({
   testDir: './e2e',
   outputDir: './.local/playwright',
+  // Deletes the cached owner session (fixtures.ts) after the run.
+  globalTeardown: './e2e/global-teardown.ts',
   workers: 1,
   retries: 0,
   reporter: 'list',

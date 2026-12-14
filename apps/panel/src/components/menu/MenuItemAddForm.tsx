@@ -1,13 +1,13 @@
 'use client';
 
 import { localize, type Currency } from '@qr/domain';
-import { useRef, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useI18n } from '../../i18n/context';
 import { apiRequest } from '../../lib/client';
 import { fieldErrorsOf } from '../../lib/errors';
-import { createIdempotencyKey } from '../../lib/idempotency';
 import { majorToMinor } from '../../lib/money';
 import type { MenuItemDto, ProductDto } from '../../lib/types';
+import { useIdempotencyKey } from '../../lib/use-idempotency-key';
 import { ErrorBanner } from '../Feedback';
 import { SelectField, SubmitBar, TextField } from '../FormPrimitives';
 import ui from '../ui.module.css';
@@ -36,8 +36,8 @@ export function MenuItemAddForm({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>(undefined);
   const [localError, setLocalError] = useState<string | null>(null);
-  const idemKey = useRef(createIdempotencyKey());
-  const fields = fieldErrorsOf(error);
+  const idem = useIdempotencyKey();
+  const fields = fieldErrorsOf(error, i18n.t);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -51,14 +51,16 @@ export function MenuItemAddForm({
     }
     setPending(true);
     try {
+      const body = { productId, priceMinor: parsed.minor, available };
       await apiRequest<MenuItemDto>(`/menus/${menuId}/sections/${sectionId}/items`, {
         method: 'POST',
-        idempotencyKey: idemKey.current,
-        body: { productId, priceMinor: parsed.minor, available },
+        idempotencyKey: idem.keyFor(`/menus/${menuId}/sections/${sectionId}/items`, body),
+        body,
       });
-      idemKey.current = createIdempotencyKey();
+      idem.succeeded();
       await onAdded();
     } catch (err) {
+      idem.failed(err);
       setError(err);
     } finally {
       setPending(false);

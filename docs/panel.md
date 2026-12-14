@@ -22,7 +22,7 @@
 
 ## QR kod üretici (`src/qr/`)
 
-Harici bağımlılık eklenmeden ISO/IEC 18004 uyumlu (Bayt kipi, hata düzeltme düzeyi M, 1–10 sürümleri, maske ceza seçimi, 4 modül sessiz bölge) SVG yol üreticisi yazıldı. Birim testleri Reed-Solomon tablolarını standart vektörlerle, BCH/Golay biçim ve sürüm bilgilerini ve 1–10 sürümleri boyunca bağımsız çözücüyle gidiş-dönüş doğruluğunu sınar.
+Harici bağımlılık eklenmeden ISO/IEC 18004 uyumlu (Bayt kipi, hata düzeltme düzeyi M, 1–10 sürümleri, maske ceza seçimi, 4 modül sessiz bölge) SVG yol üreticisi yazıldı. Birim testleri Reed-Solomon tablolarını standart vektörlerle, BCH/Golay biçim ve sürüm bilgilerini ve 1–10 sürümleri boyunca gidiş-dönüş doğruluğunu sınar. Gidiş-dönüşün iki katmanı vardır: `src/qr/decode.test-helper.ts` projenin kendi yazdığı matris çözücüsüdür (aynı ekibin yazdığı için bağımsız sayılmaz); bağımsız kanıt `src/qr/qr-jsqr.test.ts`'tir: kodlayıcının matrisi testte piksele çevrilir (sessiz bölge ve ölçekle) ve üçüncü taraf `jsqr` (yalnız geliştirme bağımlılığı) ile okunur; 1–10 sürümlerinin kapasite sınırları, gerçekçi mağaza bağlantısı, çok baytlı UTF-8 ve 240 tohumlu rastgele yük birebir eşitlikle sınanır, kapasite aşımı türlü hata (`QrCapacityError`) verir ve QR çıktısı bunu katalog iletisiyle gösterir. Tarayıcı testi (`e2e/helpers.ts`) çizilen SVG'yi `data:` adresiyle (CSP değişmeden) Chrome'un `BarcodeDetector`'ına okutur; yalnız `BarcodeDetector` yoksa veya `qr_code` biçimini desteklemiyorsa nedeni not düşülerek atlanır, başka her hata testi düşürür.
 
 ## Çeviri ve para birimleri
 

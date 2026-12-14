@@ -368,6 +368,8 @@ async function runLocked(mode, e2e) {
   const webEnv = { ...buildEnv, QR_API_ORIGIN: apiOrigin };
   const panelEnv = {
     ...buildEnv,
+    // Plain http on loopback is accepted by the panel in local mode only (proxy-config.mjs).
+    QR_MODE: 'local',
     QR_API_ORIGIN: apiOrigin,
     QR_PANEL_ORIGIN: panelOrigin,
     QR_STOREFRONT_ORIGIN: webOrigin,

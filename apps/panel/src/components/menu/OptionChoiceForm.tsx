@@ -1,14 +1,14 @@
 'use client';
 
 import { localize, type Currency } from '@qr/domain';
-import { useRef, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useI18n } from '../../i18n/context';
 import { apiRequest } from '../../lib/client';
 import { AdminApiError, fieldErrorsOf } from '../../lib/errors';
 import type { FieldDiff } from '../../lib/etag';
-import { createIdempotencyKey } from '../../lib/idempotency';
 import { minorToMajorInput } from '../../lib/money';
 import type { OptionChoiceDto, ProductDto } from '../../lib/types';
+import { useIdempotencyKey } from '../../lib/use-idempotency-key';
 import { ConflictBanner, ErrorBanner } from '../Feedback';
 import { SelectField, SubmitBar, TextField } from '../FormPrimitives';
 import { LocalizedInputs } from '../LocalizedInputs';
@@ -37,7 +37,7 @@ export function OptionChoiceForm({
   const [slug, setSlug] = useState(choice?.id ?? '');
   const [name, setName] = useState<Record<string, string>>({ ...(choice?.name ?? {}) });
   const [deltaMajor, setDeltaMajor] = useState(
-    choice ? minorToMajorInput(choice.priceDeltaMinor) : '0.00',
+    minorToMajorInput(choice?.priceDeltaMinor ?? 0, currency),
   );
   const [productId, setProductId] = useState(choice?.productId ?? '');
   const [available, setAvailable] = useState(choice?.available ?? true);
@@ -45,8 +45,8 @@ export function OptionChoiceForm({
   const [error, setError] = useState<unknown>(undefined);
   const [localError, setLocalError] = useState<string | null>(null);
   const [diffs, setDiffs] = useState<readonly FieldDiff[] | null>(null);
-  const idemKey = useRef(createIdempotencyKey());
-  const fields = fieldErrorsOf(error);
+  const idem = useIdempotencyKey();
+  const fields = fieldErrorsOf(error, i18n.t);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -68,15 +68,17 @@ export function OptionChoiceForm({
           body: built.payload,
         });
       } else {
+        const body = { ...(slug.trim() ? { id: slug.trim() } : {}), ...built.payload };
         await apiRequest<OptionChoiceDto>(`/option-groups/${groupId}/choices`, {
           method: 'POST',
-          idempotencyKey: idemKey.current,
-          body: { ...(slug.trim() ? { id: slug.trim() } : {}), ...built.payload },
+          idempotencyKey: idem.keyFor(`/option-groups/${groupId}/choices`, body),
+          body,
         });
-        idemKey.current = createIdempotencyKey();
+        idem.succeeded();
       }
       await onSaved();
     } catch (err) {
+      idem.failed(err);
       if (err instanceof AdminApiError && err.status === 412 && current) {
         const fresh = await apiRequest<OptionChoiceDto>(
           `/option-groups/${groupId}/choices/${current.id}`,
@@ -85,7 +87,7 @@ export function OptionChoiceForm({
           setDiffs(diffOptionChoice(built.payload, fresh.data));
           setCurrent(fresh.data);
           setName({ ...fresh.data.name });
-          setDeltaMajor(minorToMajorInput(fresh.data.priceDeltaMinor));
+          setDeltaMajor(minorToMajorInput(fresh.data.priceDeltaMinor, currency));
           setProductId(fresh.data.productId ?? '');
           setAvailable(fresh.data.available);
           return;

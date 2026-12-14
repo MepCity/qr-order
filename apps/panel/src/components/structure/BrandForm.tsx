@@ -1,12 +1,12 @@
 'use client';
 
-import { useRef, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useI18n } from '../../i18n/context';
 import { apiRequest } from '../../lib/client';
 import { AdminApiError, fieldErrorsOf } from '../../lib/errors';
 import type { FieldDiff } from '../../lib/etag';
-import { createIdempotencyKey } from '../../lib/idempotency';
 import type { BrandDto } from '../../lib/types';
+import { useIdempotencyKey } from '../../lib/use-idempotency-key';
 import { ConflictBanner, ErrorBanner } from '../Feedback';
 import { SubmitBar, TextField } from '../FormPrimitives';
 import ui from '../ui.module.css';
@@ -28,8 +28,8 @@ export function BrandForm({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>(undefined);
   const [diffs, setDiffs] = useState<readonly FieldDiff[] | null>(null);
-  const idemKey = useRef(createIdempotencyKey());
-  const fields = fieldErrorsOf(error);
+  const idem = useIdempotencyKey();
+  const fields = fieldErrorsOf(error, i18n.t);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -45,15 +45,17 @@ export function BrandForm({
           body: { name, theme },
         });
       } else {
+        const body = { name, theme };
         await apiRequest<BrandDto>('/brands', {
           method: 'POST',
-          idempotencyKey: idemKey.current,
-          body: { name, theme },
+          idempotencyKey: idem.keyFor('/brands', body),
+          body,
         });
-        idemKey.current = createIdempotencyKey();
+        idem.succeeded();
       }
       await onDone();
     } catch (err) {
+      idem.failed(err);
       if (err instanceof AdminApiError && err.status === 412 && current) {
         const fresh = await apiRequest<BrandDto>(`/brands/${current.id}`).catch(() => null);
         if (fresh) {

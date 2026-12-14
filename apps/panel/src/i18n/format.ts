@@ -1,7 +1,17 @@
+import { CURRENCIES, currencyMinorDigits, type Currency } from '@qr/domain';
+
 const formats = new Map<string, Intl.NumberFormat | null>();
 const digitsOf = new Map<string, number>();
 
+const isDomainCurrency = (currency: string): currency is Currency =>
+  (CURRENCIES as readonly string[]).includes(currency);
+
+/**
+ * Minor-unit digits used to turn stored integer amounts into major units. Platform currencies
+ * use the @qr/domain table (the unit amounts are stored in); anything else falls back to Intl.
+ */
 export function minorDigits(currency: string): number {
+  if (isDomainCurrency(currency)) return currencyMinorDigits(currency);
   let digits = digitsOf.get(currency);
   if (digits === undefined) {
     try {

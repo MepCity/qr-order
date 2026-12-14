@@ -16,6 +16,7 @@ import { languageName } from '../i18n';
 import { useI18n } from '../i18n/context';
 import { UI_LOCALES } from '../i18n/messages';
 import { apiRequest, setUnauthorizedHandler } from '../lib/client';
+import { pathAfterTenantSwitch, tenantContentKey } from '../lib/tenant-switch';
 import type { Me } from '../lib/types';
 import { ErrorBanner } from './Feedback';
 import styles from './PanelShell.module.css';
@@ -71,6 +72,13 @@ export function PanelShell({ initialMe, children }: { initialMe: Me; children: R
           method: 'POST',
           body: { tenantId },
         });
+        const next = pathAfterTenantSwitch(pathname);
+        if (next !== pathname) {
+          // A detail page of the previous tenant cannot load; a full navigation also drops state.
+          window.location.assign(next);
+          return;
+        }
+        // The content below is keyed by tenant, so this remounts every page with empty state.
         setMe(data);
         router.refresh();
       } catch (err) {
@@ -79,7 +87,7 @@ export function PanelShell({ initialMe, children }: { initialMe: Me; children: R
         setBusy(false);
       }
     },
-    [router],
+    [router, pathname],
   );
 
   const signOut = async () => {
@@ -226,7 +234,7 @@ export function PanelShell({ initialMe, children }: { initialMe: Me; children: R
             onSelect={(tenantId) => void switchTenant(tenantId)}
           />
         ) : (
-          <div key={me.tenant?.id ?? 'none'}>{children}</div>
+          <div key={tenantContentKey(me.tenant?.id)}>{children}</div>
         )}
       </main>
     </SessionContext.Provider>

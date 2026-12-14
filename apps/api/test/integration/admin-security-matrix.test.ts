@@ -3,6 +3,21 @@ import { describe, expect, it } from 'vitest';
 import { SAFE_METHODS } from '../../src/admin/admin-http.js';
 import { ADMIN_PREFIX, SERVED_ROUTES } from '../../src/http.js';
 import {
+  ADMIN_ROUTE_CASES,
+  ROLES,
+  caseOf,
+  isWrite,
+  makeTenant,
+  memberOf,
+  memberOfTwo,
+  methodOf,
+  servedAdminRoutes,
+  snapshotTenant,
+  type Actor,
+  type Prepared,
+  type Role,
+} from './admin-route-matrix.js';
+import {
   PANEL_ORIGIN,
   adminCall,
   createOwner,
@@ -14,8 +29,155 @@ import { fixture } from './support.js';
 
 const { api, su } = useAdminApi();
 
+const routes = servedAdminRoutes();
+
+const send = (actor: Actor | undefined, key: string, prepared: Prepared) =>
+  adminCall(api, methodOf(key), prepared.path, {
+    cookie: actor?.cookie,
+    body: prepared.body,
+    headers: prepared.headers,
+  });
+
+describe('admin route matrix (admin-route-matrix.ts)', () => {
+  it('has exactly one entry per served admin route, a trail for every write and a reason for every exemption', () => {
+    expect(routes.length).toBeGreaterThan(80);
+    // Missing entries (a new route) and stale ones (a removed route) both fail here.
+    expect(Object.keys(ADMIN_ROUTE_CASES).sort()).toEqual([...routes].sort());
+    for (const key of routes) {
+      const c = caseOf(key);
+      if (c.access.kind === 'anonymous' || c.access.kind === 'session') {
+        expect({ key, reason: c.access.reason.length > 0 }).toEqual({ key, reason: true });
+        const ownAct =
+          key.includes(' /v1/admin/auth/') || key === 'POST /v1/admin/invitations/join';
+        expect({ key, ownAct }).toEqual({ key, ownAct: true });
+      }
+      if (c.crossTenant.kind === 'own-tenant' || c.crossTenant.kind === 'not-tenant-bound')
+        expect({ key, reason: c.crossTenant.reason.length > 0 }).toEqual({ key, reason: true });
+      expect({ key, trail: c.trail !== undefined }).toEqual({ key, trail: isWrite(key) });
+      if (c.trail && !c.trail.audit && !c.trail.authEvents)
+        expect({ key, reason: (c.trail.none ?? '').length > 0 }).toEqual({ key, reason: true });
+    }
+  });
+
+  it('answers tenant A’s session on every route with tenant B’s resources by the uniform refusal, and leaves tenant B unchanged', async () => {
+    const a = await makeTenant(api, su);
+    const b = await makeTenant(api, su);
+    // Every request is built in tenant B first; then tenant B is frozen and A sends them all.
+    const requests: { key: string; prepared: Prepared }[] = [];
+    for (const key of routes) {
+      const { crossTenant } = caseOf(key);
+      if (crossTenant.kind === 'not-tenant-bound') continue;
+      requests.push({ key, prepared: await caseOf(key).prepare(b, b.owner) });
+    }
+    expect(requests.length).toBeGreaterThan(70);
+    const before = await snapshotTenant(su, b.fx.tenant, b.users);
+    for (const { key, prepared } of requests) {
+      const c = caseOf(key);
+      const r = await send(a.owner, key, prepared);
+      if (c.crossTenant.kind === 'refused') {
+        expect({ key, status: r.status, message: r.data?.message }).toEqual({
+          key,
+          status: 404,
+          message: 'NOT_FOUND',
+        });
+      } else if (c.crossTenant.kind === 'list') {
+        expect({ key, status: r.status }).toEqual({ key, status: 200 });
+        for (const id of b.ids)
+          expect({ key, leaks: r.text.includes(id) ? id : null }).toEqual({ key, leaks: null });
+      } else {
+        // Names nothing of tenant B: it acts in A's own tenant.
+        expect({ key, status: r.status }).toEqual({ key, status: c.ok });
+      }
+    }
+    expect(await snapshotTenant(su, b.fx.tenant, b.users)).toBe(before);
+  }, 60_000);
+
+  it('gives each role exactly what the matrix grants on every route; refusals change nothing', async () => {
+    const t = await makeTenant(api, su);
+    const actors: Record<Role, Actor> = {
+      OWNER: await memberOf(t, 'OWNER'),
+      MANAGER: await memberOf(t, 'MANAGER'),
+      STAFF: await memberOf(t, 'STAFF'),
+    };
+    const noTenant = await memberOfTwo(t);
+    const frozen = () => snapshotTenant(su, t.fx.tenant, t.users);
+    let checked = 0;
+    for (const key of routes) {
+      const c = caseOf(key);
+      // Anonymous routes take no session: admin-auth.test.ts and admin-staff.test.ts cover them.
+      if (c.access.kind === 'anonymous') continue;
+
+      // No session: 401, unless the route says otherwise.
+      const anonymous = await send(undefined, key, await c.prepare(t, t.owner));
+      expect({ key, status: anonymous.status }).toEqual({
+        key,
+        status: c.noSession?.status ?? 401,
+      });
+
+      if (c.access.kind === 'session') {
+        // Any role, acting on a fresh account of its own (these routes end sessions, change
+        // passwords, join tenants).
+        for (const role of ROLES) {
+          const actor = await memberOf(t, role);
+          const r = await send(actor, key, await c.prepare(t, actor));
+          expect({ key, role, status: r.status, text: r.status === c.ok ? '' : r.text }).toEqual({
+            key,
+            role,
+            status: c.ok,
+            text: '',
+          });
+          checked++;
+        }
+        continue;
+      }
+
+      // A session without a selected tenant: 403 TENANT_REQUIRED.
+      {
+        const prepared = await c.prepare(t, noTenant);
+        const before = isWrite(key) ? await frozen() : '';
+        const r = await send(noTenant, key, prepared);
+        expect({ key, status: r.status, message: r.data?.message }).toEqual({
+          key,
+          status: 403,
+          message: 'TENANT_REQUIRED',
+        });
+        if (isWrite(key)) expect({ key, state: await frozen() }).toEqual({ key, state: before });
+      }
+
+      for (const role of ROLES) {
+        const actor = actors[role];
+        const prepared = await c.prepare(t, actor);
+        if (c.access.roles.includes(role)) {
+          const r = await send(actor, key, prepared);
+          expect({ key, role, status: r.status, text: r.status === c.ok ? '' : r.text }).toEqual({
+            key,
+            role,
+            status: c.ok,
+            text: '',
+          });
+        } else {
+          const before = isWrite(key) ? await frozen() : '';
+          const r = await send(actor, key, prepared);
+          expect({ key, role, status: r.status, message: r.data?.message }).toEqual({
+            key,
+            role,
+            status: 403,
+            message: 'PERMISSION_DENIED',
+          });
+          if (isWrite(key))
+            expect({ key, role, state: await frozen() }).toEqual({ key, role, state: before });
+        }
+        checked++;
+      }
+    }
+    expect(checked).toBe(
+      routes.filter((key) => caseOf(key).access.kind !== 'anonymous').length * ROLES.length,
+    );
+  }, 120_000);
+});
+
 describe('K2 + K3 security matrices', () => {
-  it('blocks every cross-tenant read and write with 404 and leaves tenant B byte-for-byte unchanged', async () => {
+  it('blocks cross-tenant requests that mix both tenants’ resources with 404 and leaves tenant B byte-for-byte unchanged', async () => {
     const tenantA = await fixture(api);
     const tenantB = await fixture(api);
     const ownerA = await createOwner(api, tenantA.tenant);
@@ -129,105 +291,13 @@ describe('K2 + K3 security matrices', () => {
       readonly body?: unknown;
       readonly headers?: Record<string, string>;
     }> = [
-      // K2 routes
-      { name: 'GET brand B', method: 'GET', path: `brands/${brandB.id}` },
-      {
-        name: 'PATCH brand B',
-        method: 'PATCH',
-        path: `brands/${brandB.id}`,
-        headers: { 'If-Match': '"1"' },
-        body: { name: 'Hacked' },
-      },
-      {
-        name: 'POST archive brand B',
-        method: 'POST',
-        path: `brands/${brandB.id}/archive`,
-        headers: { 'If-Match': '"1"' },
-      },
-      {
-        name: 'POST restore brand B',
-        method: 'POST',
-        path: `brands/${brandB.id}/restore`,
-        headers: { 'If-Match': '"1"' },
-      },
-      {
-        name: 'POST branch under brand B',
-        method: 'POST',
-        path: 'branches',
-        body: {
-          brandId: brandB.id,
-          name: 'Injected',
-          currency: 'TRY',
-          timeZone: 'Europe/Istanbul',
-          locales: ['tr'],
-          defaultLocale: 'tr',
-        },
-      },
-      { name: 'GET branch B', method: 'GET', path: `branches/${branchB.id}` },
-      {
-        name: 'PATCH branch B',
-        method: 'PATCH',
-        path: `branches/${branchB.id}`,
-        headers: { 'If-Match': '"1"' },
-        body: { name: 'Hacked' },
-      },
-      {
-        name: 'POST archive branch B',
-        method: 'POST',
-        path: `branches/${branchB.id}/archive`,
-        headers: { 'If-Match': '"1"' },
-      },
-      {
-        name: 'POST restore branch B',
-        method: 'POST',
-        path: `branches/${branchB.id}/restore`,
-        headers: { 'If-Match': '"1"' },
-      },
-      {
-        name: 'POST area under branch B',
-        method: 'POST',
-        path: 'areas',
-        body: { branchId: branchB.id, name: 'Injected' },
-      },
-      { name: 'GET area B', method: 'GET', path: `areas/${areaB.id}` },
-      {
-        name: 'PATCH area B',
-        method: 'PATCH',
-        path: `areas/${areaB.id}`,
-        headers: { 'If-Match': '"1"' },
-        body: { name: 'Hacked' },
-      },
-      {
-        name: 'POST archive area B',
-        method: 'POST',
-        path: `areas/${areaB.id}/archive`,
-        headers: { 'If-Match': '"1"' },
-      },
-      {
-        name: 'POST restore area B',
-        method: 'POST',
-        path: `areas/${areaB.id}/restore`,
-        headers: { 'If-Match': '"1"' },
-      },
-      {
-        name: 'POST point under branch B',
-        method: 'POST',
-        path: 'points',
-        body: { branchId: branchB.id, kind: 'TABLE', label: { tr: 'X' } },
-      },
+      // Requests that mix tenant A's resources with tenant B's. Every route's own request on
+      // tenant B's resources is generated from admin-route-matrix.ts (the test below).
       {
         name: 'POST point under branch A with area B',
         method: 'POST',
         path: 'points',
         body: { branchId: tenantA.branchId, areaId: areaB.id, kind: 'TABLE', label: { tr: 'X' } },
-      },
-      { name: 'GET point B', method: 'GET', path: `points/${pointB.id}` },
-      {
-        name: 'PATCH point B',
-        method: 'PATCH',
-        path: `points/${pointB.id}`,
-        headers: { 'If-Match': '"1"' },
-        body: { kind: 'ROOM' },
       },
       {
         name: 'PATCH point A into area B',
@@ -236,40 +306,12 @@ describe('K2 + K3 security matrices', () => {
         headers: { 'If-Match': '"1"' },
         body: { areaId: areaB.id },
       },
-      {
-        name: 'POST archive point B',
-        method: 'POST',
-        path: `points/${pointB.id}/archive`,
-        headers: { 'If-Match': '"1"' },
-      },
-      {
-        name: 'POST restore point B',
-        method: 'POST',
-        path: `points/${pointB.id}/restore`,
-        headers: { 'If-Match': '"1"' },
-      },
-      { name: 'GET qr-links of point B', method: 'GET', path: `points/${pointB.id}/qr-links` },
-      { name: 'POST qr-link on point B', method: 'POST', path: `points/${pointB.id}/qr-links` },
-      {
-        name: 'POST revoke qr-link B',
-        method: 'POST',
-        path: `qr-links/${qrB.id}/revoke`,
-        headers: { 'If-Match': '"1"' },
-      },
       { name: 'GET settings tenant B', method: 'GET', path: `settings/tenant/${tenantB.tenant}` },
       {
         name: 'PUT settings tenant B',
         method: 'PUT',
         path: `settings/tenant/${tenantB.tenant}`,
         headers: { 'If-Match': '"1"' },
-        body: { service: { callWaiter: true } },
-      },
-      { name: 'GET settings branch B', method: 'GET', path: `settings/branch/${branchB.id}` },
-      {
-        name: 'PUT settings branch B',
-        method: 'PUT',
-        path: `settings/branch/${branchB.id}`,
-        headers: { 'If-Match': '"0"' },
         body: { service: { callWaiter: true } },
       },
       { name: 'GET settings area B', method: 'GET', path: `settings/area/${areaB.id}` },
@@ -288,39 +330,12 @@ describe('K2 + K3 security matrices', () => {
         headers: { 'If-Match': '"0"' },
         body: { service: { callWaiter: true } },
       },
-
-      // K3 routes: products & option-group attachments
-      { name: 'GET product B', method: 'GET', path: `products/${prodB.id}` },
+      { name: 'GET qr-links of point B', method: 'GET', path: `points/${pointB.id}/qr-links` },
       {
-        name: 'PATCH product B',
-        method: 'PATCH',
-        path: `products/${prodB.id}`,
-        headers: { 'If-Match': '"1"' },
-        body: { station: 'KITCHEN' },
-      },
-      {
-        name: 'POST archive product B',
+        name: 'POST revoke qr-link B',
         method: 'POST',
-        path: `products/${prodB.id}/archive`,
+        path: `qr-links/${qrB.id}/revoke`,
         headers: { 'If-Match': '"1"' },
-      },
-      {
-        name: 'POST restore product B',
-        method: 'POST',
-        path: `products/${prodB.id}/restore`,
-        headers: { 'If-Match': '"1"' },
-      },
-      {
-        name: 'GET option-groups of product B',
-        method: 'GET',
-        path: `products/${prodB.id}/option-groups`,
-      },
-      {
-        name: 'PUT option-groups of product B',
-        method: 'PUT',
-        path: `products/${prodB.id}/option-groups`,
-        headers: { 'If-Match': '"1"' },
-        body: { groupIds: [] },
       },
       {
         name: 'PUT option-groups of product A referencing group B',
@@ -329,39 +344,6 @@ describe('K2 + K3 security matrices', () => {
         headers: { 'If-Match': '"1"' },
         body: { groupIds: [groupB.id] },
       },
-
-      // K3 routes: option-groups & choices
-      { name: 'GET option-group B', method: 'GET', path: `option-groups/${groupB.id}` },
-      {
-        name: 'PATCH option-group B',
-        method: 'PATCH',
-        path: `option-groups/${groupB.id}`,
-        headers: { 'If-Match': '"1"' },
-        body: { max: 2 },
-      },
-      {
-        name: 'POST archive option-group B',
-        method: 'POST',
-        path: `option-groups/${groupB.id}/archive`,
-        headers: { 'If-Match': '"1"' },
-      },
-      {
-        name: 'POST restore option-group B',
-        method: 'POST',
-        path: `option-groups/${groupB.id}/restore`,
-        headers: { 'If-Match': '"1"' },
-      },
-      {
-        name: 'GET choices of group B',
-        method: 'GET',
-        path: `option-groups/${groupB.id}/choices`,
-      },
-      {
-        name: 'POST choice under group B',
-        method: 'POST',
-        path: `option-groups/${groupB.id}/choices`,
-        body: { name: { tr: 'X' } },
-      },
       {
         name: 'POST choice under group A referencing product B',
         method: 'POST',
@@ -369,97 +351,7 @@ describe('K2 + K3 security matrices', () => {
         body: { name: { tr: 'X' }, productId: prodB.id },
       },
       {
-        name: 'PUT reorder choices of group B',
-        method: 'PUT',
-        path: `option-groups/${groupB.id}/choices/order`,
-        body: { choiceIds: [choiceB.id] },
-      },
-      {
-        name: 'GET choice B',
-        method: 'GET',
-        path: `option-groups/${groupB.id}/choices/${choiceB.id}`,
-      },
-      {
-        name: 'PATCH choice B',
-        method: 'PATCH',
-        path: `option-groups/${groupB.id}/choices/${choiceB.id}`,
-        headers: { 'If-Match': '"1"' },
-        body: { available: false },
-      },
-      {
-        name: 'POST archive choice B',
-        method: 'POST',
-        path: `option-groups/${groupB.id}/choices/${choiceB.id}/archive`,
-        headers: { 'If-Match': '"1"' },
-      },
-      {
-        name: 'POST restore choice B',
-        method: 'POST',
-        path: `option-groups/${groupB.id}/choices/${choiceB.id}/restore`,
-        headers: { 'If-Match': '"1"' },
-      },
-
-      // K3 routes: menus, sections, items, overrides, bindings
-      { name: 'GET menu B', method: 'GET', path: `menus/${menuB.id}` },
-      {
-        name: 'PATCH menu B',
-        method: 'PATCH',
-        path: `menus/${menuB.id}`,
-        headers: { 'If-Match': '"1"' },
-        body: { name: 'Hacked' },
-      },
-      {
-        name: 'POST archive menu B',
-        method: 'POST',
-        path: `menus/${menuB.id}/archive`,
-        headers: { 'If-Match': '"1"' },
-      },
-      {
-        name: 'POST restore menu B',
-        method: 'POST',
-        path: `menus/${menuB.id}/restore`,
-        headers: { 'If-Match': '"1"' },
-      },
-      { name: 'GET sections of menu B', method: 'GET', path: `menus/${menuB.id}/sections` },
-      {
-        name: 'POST section under menu B',
-        method: 'POST',
-        path: `menus/${menuB.id}/sections`,
-        body: { name: { tr: 'X' } },
-      },
-      {
-        name: 'PUT reorder sections of menu B',
-        method: 'PUT',
-        path: `menus/${menuB.id}/sections/order`,
-        body: { sectionIds: [secB.id] },
-      },
-      { name: 'GET section B', method: 'GET', path: `menus/${menuB.id}/sections/${secB.id}` },
-      {
-        name: 'PATCH section B',
-        method: 'PATCH',
-        path: `menus/${menuB.id}/sections/${secB.id}`,
-        headers: { 'If-Match': '"1"' },
-        body: { name: { tr: 'Hacked' } },
-      },
-      {
-        name: 'POST archive section B',
-        method: 'POST',
-        path: `menus/${menuB.id}/sections/${secB.id}/archive`,
-        headers: { 'If-Match': '"1"' },
-      },
-      {
-        name: 'POST restore section B',
-        method: 'POST',
-        path: `menus/${menuB.id}/sections/${secB.id}/restore`,
-        headers: { 'If-Match': '"1"' },
-      },
-      {
-        name: 'GET items of section B',
-        method: 'GET',
-        path: `menus/${menuB.id}/sections/${secB.id}/items`,
-      },
-      {
-        name: 'POST item under section B',
+        name: 'POST item under section B of a product A has too',
         method: 'POST',
         path: `menus/${menuB.id}/sections/${secB.id}/items`,
         body: { productId: 'iced-latte', priceMinor: 10000 },
@@ -476,38 +368,8 @@ describe('K2 + K3 security matrices', () => {
         path: `menus/${menuB.id}/sections/${secB.id}/items/order`,
         body: { productIds: [prodB.id] },
       },
-      { name: 'GET item B', method: 'GET', path: `menus/${menuB.id}/items/${prodB.id}` },
       {
-        name: 'PATCH item B',
-        method: 'PATCH',
-        path: `menus/${menuB.id}/items/${prodB.id}`,
-        headers: { 'If-Match': '"1"' },
-        body: { priceMinor: 1 },
-      },
-      {
-        name: 'POST archive item B',
-        method: 'POST',
-        path: `menus/${menuB.id}/items/${prodB.id}/archive`,
-        headers: { 'If-Match': '"1"' },
-      },
-      {
-        name: 'POST restore item B',
-        method: 'POST',
-        path: `menus/${menuB.id}/items/${prodB.id}/restore`,
-        headers: { 'If-Match': '"1"' },
-      },
-      {
-        name: 'GET choice overrides of menu B',
-        method: 'GET',
-        path: `menus/${menuB.id}/choice-overrides`,
-      },
-      {
-        name: 'GET choice override B',
-        method: 'GET',
-        path: `menus/${menuB.id}/choice-overrides/${groupB.id}/${choiceB.id}`,
-      },
-      {
-        name: 'PUT choice override on menu B',
+        name: 'PUT the existing choice override on menu B',
         method: 'PUT',
         path: `menus/${menuB.id}/choice-overrides/${groupB.id}/${choiceB.id}`,
         headers: { 'If-Match': '"1"' },
@@ -521,13 +383,6 @@ describe('K2 + K3 security matrices', () => {
         body: { available: false },
       },
       {
-        name: 'DELETE choice override B',
-        method: 'DELETE',
-        path: `menus/${menuB.id}/choice-overrides/${groupB.id}/${choiceB.id}`,
-        headers: { 'If-Match': '"1"' },
-      },
-      { name: 'GET menu binding B', method: 'GET', path: `menu-bindings/branch/${branchB.id}` },
-      {
         name: 'PUT menu binding on branch B',
         method: 'PUT',
         path: `menu-bindings/branch/${branchB.id}`,
@@ -540,12 +395,6 @@ describe('K2 + K3 security matrices', () => {
         path: `menu-bindings/branch/${tenantA.branchId}`,
         headers: { 'If-Match': '"1"' },
         body: { menuId: menuB.id },
-      },
-      {
-        name: 'DELETE menu binding B',
-        method: 'DELETE',
-        path: `menu-bindings/branch/${branchB.id}`,
-        headers: { 'If-Match': '"1"' },
       },
     ];
 

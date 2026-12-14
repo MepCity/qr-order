@@ -37,7 +37,7 @@ export function MenuOverrideForm({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>(undefined);
   const [localError, setLocalError] = useState<string | null>(null);
-  const fields = fieldErrorsOf(error);
+  const fields = fieldErrorsOf(error, i18n.t);
 
   useEffect(() => {
     if (!groupId) {

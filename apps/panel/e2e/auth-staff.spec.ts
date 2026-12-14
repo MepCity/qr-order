@@ -113,41 +113,59 @@ test.describe('authentication, tenant picker, invitations, STAFF role, and passw
   test('existing account joins second tenant and uses the tenant picker', async ({
     browser,
     ownerPage,
-  }) => {
-    const { luwi, ornek } = e2eCredentials().owners;
+  }, info) => {
+    // Each project creates its own multi-tenant account, so mobile and desktop never depend on
+    // what the other one left behind (the seeded owners are not changed).
+    const { ornek } = e2eCredentials().owners;
+    const email = `multi-${info.project.name}-${Date.now()}@ornek.example`;
+    const password = 'Multi-Tenant-Pass-2468!';
 
-    // Ensure ornek owner is invited to luwi (idempotent across mobile + desktop projects).
+    // 1. The Ornek owner invites a new account, which is created from the invitation.
+    const ornekOwnerCtx = await browser.newContext();
+    const ornekOwner = await ornekOwnerCtx.newPage();
+    await signIn(ornekOwner, ornek.email, ornek.password);
+    await ornekOwner.goto('/personel');
+    await ornekOwner.getByLabel(/E-posta|Email/i).fill(email);
+    await ornekOwner.getByLabel(/^Rol$|^Role$/i).selectOption('STAFF');
+    await ornekOwner.getByTestId('invite-submit-btn').click();
+    await expect(ornekOwner.getByTestId('success-banner')).toBeVisible();
+    await ornekOwnerCtx.close();
+
+    const userCtx = await browser.newContext();
+    let user = await userCtx.newPage();
+    await user.goto(await waitForMailLink('INVITATION', email));
+    await expect.poll(() => new URL(user.url()).hash).toBe('');
+    await user.getByLabel(/Ad soyad|Full name/i).fill('Multi Tenant');
+    await user.getByLabel(/Parola|Password/i).fill(password);
+    await user.getByRole('button', { name: /Hesap oluştur|Create account/i }).click();
+    await expect(user.getByTestId('success-banner')).toBeVisible();
+
+    // 2. The Luwi owner invites the same address; it joins with the existing account.
     await ownerPage.goto('/personel');
-    await expect(ownerPage.getByTestId(`member-row-${luwi.email}`)).toBeVisible();
-    const alreadyMember = (await ownerPage.getByTestId(`member-row-${ornek.email}`).count()) > 0;
-    if (!alreadyMember) {
-      await ownerPage.getByLabel(/E-posta|Email/i).fill(ornek.email);
-      await ownerPage.getByLabel(/^Rol$|^Role$/i).selectOption('MANAGER');
-      await ownerPage.getByTestId('invite-submit-btn').click();
-      await expect(ownerPage.getByTestId('success-banner')).toBeVisible();
-    }
+    await ownerPage.getByLabel(/E-posta|Email/i).fill(email);
+    await ownerPage.getByLabel(/^Rol$|^Role$/i).selectOption('MANAGER');
+    await ownerPage.getByTestId('invite-submit-btn').click();
+    await expect(ownerPage.getByTestId('success-banner')).toBeVisible();
 
-    const ornekCtx = await browser.newContext();
-    const ornekPage = await ornekCtx.newPage();
-    if (!alreadyMember) {
-      const inviteLink = await waitForMailLink('INVITATION', ornek.email);
-      await ornekPage.goto(inviteLink);
-      await expect.poll(() => new URL(ornekPage.url()).hash).toBe('');
-      await ornekPage.getByLabel(/E-posta|Email/i).fill(ornek.email);
-      await ornekPage.getByLabel(/Parola|Password/i).fill(ornek.password);
-      await ornekPage.getByRole('button', { name: /Giriş yap|Sign in/i }).click();
-      await ornekPage.getByRole('button', { name: /Mevcut hesabımla|Join with/i }).click();
-      await expect(ornekPage.getByTestId('success-banner')).toBeVisible();
-      await ornekPage.goto('/');
-      await ornekPage.getByTestId('sign-out-btn').click();
-    }
+    // A new page: on the same /davet page only the fragment would change, without a navigation.
+    await user.close();
+    user = await userCtx.newPage();
+    await user.goto(await waitForMailLink('INVITATION', email, 1));
+    await expect.poll(() => new URL(user.url()).hash).toBe('');
+    await user.getByLabel(/E-posta|Email/i).fill(email);
+    await user.getByLabel(/Parola|Password/i).fill(password);
+    await user.getByRole('button', { name: /Giriş yap|Sign in/i }).click();
+    await user.getByRole('button', { name: /Mevcut hesabımla|Join with/i }).click();
+    await expect(user.getByTestId('success-banner')).toBeVisible();
+    await user.goto('/');
+    await user.getByTestId('sign-out-btn').click();
 
-    // Fresh login for a multi-tenant user opens the tenant picker.
-    await signIn(ornekPage, ornek.email, ornek.password);
-    await expect(ornekPage.getByTestId('tenant-picker')).toBeVisible();
-    await ornekPage.getByTestId('tenant-picker').getByRole('button', { name: /Luwi/i }).click();
-    await expect(ornekPage.getByTestId('tenant-picker')).toHaveCount(0);
-    await expect(ornekPage.getByRole('heading', { level: 1 })).toBeVisible();
-    await ornekCtx.close();
+    // 3. A fresh login for a multi-tenant account opens the tenant picker.
+    await signIn(user, email, password);
+    await expect(user.getByTestId('tenant-picker')).toBeVisible();
+    await user.getByTestId('tenant-picker').getByRole('button', { name: /Luwi/i }).click();
+    await expect(user.getByTestId('tenant-picker')).toHaveCount(0);
+    await expect(user.getByRole('heading', { level: 1 })).toBeVisible();
+    await userCtx.close();
   });
 });

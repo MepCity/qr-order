@@ -15,6 +15,10 @@ export const trCommon = {
   'app.saved': 'Kaydedildi.',
   'app.version': 'Sürüm {version}',
 
+  'notFound.title': 'Sayfa bulunamadı',
+  'notFound.body': 'Aradığınız kayıt yok ya da bağlantı hatalı.',
+  'notFound.back': 'Özete dön',
+
   'nav.overview': 'Özet',
   'nav.structure': 'Yapı ve QR',
   'nav.menu': 'Menü',
@@ -71,7 +75,7 @@ export const trCommon = {
   'money.NEGATIVE': 'Tutar negatif olamaz.',
   'money.TOO_SMALL': 'Tutar sıfırdan büyük olmalıdır.',
   'money.TOO_LARGE': 'Tutar izin verilen üst sınırı aşıyor.',
-  'money.TOO_MANY_DECIMALS': 'En fazla iki ondalık basamak girilebilir.',
+  'money.TOO_MANY_DECIMALS': 'Bu para birimi için ondalık basamak sayısı fazla.',
 
   'error.INVALID_REQUEST': 'Girilen bilgileri kontrol edin.',
   'error.SESSION_INVALID': 'Oturumunuz sona erdi. Yeniden giriş yapın.',
@@ -105,7 +109,8 @@ export const trCommon = {
   'error.VERSION_MISMATCH': 'Kayıt siz okuduktan sonra değişti. Güncel sürüm yüklendi.',
   'error.PRECONDITION_REQUIRED': 'Eşzamanlılık başlığı eksik. Sayfayı yenileyip yeniden deneyin.',
   'error.NOT_FOUND': 'İstenen kayıt bulunamadı.',
-  'error.REQUEST_KEY_REUSED': 'Bu istek anahtarı başka bir içerikle kullanılmış. Yeniden deneyin.',
+  'error.REQUEST_KEY_REUSED':
+    'Form, önceki gönderimden sonra değiştirilmiş verilerle yeniden gönderildi ve kaydedilmedi. Bilgileri kontrol edip tekrar gönderin.',
   'error.IN_PROGRESS': 'Aynı istek halen işleniyor. Birkaç saniye bekleyip deneyin.',
   'error.PAYLOAD_TOO_LARGE': 'Gönderilen veri izin verilen boyut sınırını aşıyor.',
   'error.WEAK_PASSWORD': 'Parola güvenlik kurallarına uymuyor.',
@@ -122,5 +127,17 @@ export const trCommon = {
   'error.RATE_LIMITED': 'Çok fazla istek gönderildi. Lütfen biraz bekleyin.',
   'error.RATE_LIMITED_RETRY': 'Çok fazla istek gönderildi. {seconds} saniye sonra yeniden deneyin.',
   'error.INTERNAL': 'Beklenmeyen bir sunucu hatası oluştu.',
+  'error.field.required': 'Bu alan zorunlu.',
+  'error.field.tooLong': 'En fazla {max} karakter girilebilir.',
+  'error.field.tooShort': 'En az {min} karakter girilmeli.',
+  'error.field.tooMany': 'En fazla {max} değer seçilebilir.',
+  'error.field.range': 'Değer izin verilen aralığın dışında.',
+  'error.field.format': 'Biçim geçersiz.',
+  'error.field.choice': 'İzin verilen değerlerden birini seçin.',
+  'error.field.duplicate': 'Aynı değer birden fazla kez kullanılamaz.',
+  'error.field.unknown': 'Bu alan bu işlemde kullanılamaz.',
+  'error.field.invalid': 'Bu değer geçersiz.',
+  'list.truncated':
+    'Liste çok uzun olduğu için yalnız ilk kayıtlar yüklendi; seçim listelerinde bazı kayıtlar eksik olabilir.',
   'error.NETWORK': 'Sunucuya ulaşılamadı. Bağlantınızı kontrol edip yeniden deneyin.',
 } as const satisfies Readonly<Record<string, Message>>;

@@ -7,7 +7,7 @@ import { useI18n } from '../../i18n/context';
 import { apiRequest } from '../../lib/client';
 import { fetchAllPages } from '../../lib/pagination';
 import type { AreaDto, BranchDto, PointDto, QrLinkDto } from '../../lib/types';
-import { ErrorBanner, SuccessBanner } from '../Feedback';
+import { ErrorBanner, SuccessBanner, TruncatedNotice } from '../Feedback';
 import { useSession } from '../PanelShell';
 import ui from '../ui.module.css';
 import { PointForm } from './PointForm';
@@ -27,6 +27,7 @@ export function PointDetailView({
   const [point, setPoint] = useState<PointDto | null>(null);
   const [branch, setBranch] = useState<BranchDto | null>(null);
   const [areas, setAreas] = useState<AreaDto[]>([]);
+  const [truncated, setTruncated] = useState(false);
   const [links, setLinks] = useState<QrLinkDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -45,7 +46,8 @@ export function PointDetailView({
       ]);
       setPoint(pt);
       setBranch(br.data);
-      setAreas(ar);
+      setAreas(ar.items);
+      setTruncated(ar.truncated);
       setLinks([...qr.data.items]);
     } catch (err) {
       setError(err);
@@ -121,6 +123,7 @@ export function PointDetailView({
 
       <div className="no-print">
         <ErrorBanner error={error} />
+        <TruncatedNotice truncated={truncated} />
         <SuccessBanner message={success} />
       </div>
 

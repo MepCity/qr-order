@@ -1,4 +1,5 @@
 import type { MessageKey, Params } from '../i18n/messages';
+import { fieldReasonSpec } from './field-errors';
 
 export interface FieldIssue {
   readonly field: string;
@@ -167,12 +168,20 @@ export function errorMessageSpec(error: unknown): {
   return { key: 'error.INTERNAL' };
 }
 
-/** Extracts API `details.fields` into a field-name -> message map for form validation display. */
-export function fieldErrorsOf(error: unknown): Record<string, string> {
+/**
+ * Extracts API `details.fields` into a field-name -> translated message map for form display.
+ * Raw API reasons are never returned; see `fieldReasonSpec` for the mapping.
+ */
+export function fieldErrorsOf(
+  error: unknown,
+  t: (key: MessageKey, params?: Params) => string,
+): Record<string, string> {
   if (!(error instanceof AdminApiError) || !error.details?.fields) return {};
   const map: Record<string, string> = {};
   for (const issue of error.details.fields) {
-    if (!Object.hasOwn(map, issue.field)) map[issue.field] = issue.reason;
+    if (Object.hasOwn(map, issue.field)) continue;
+    const spec = fieldReasonSpec(typeof issue.reason === 'string' ? issue.reason : '');
+    map[issue.field] = t(spec.key, spec.params);
   }
   return map;
 }

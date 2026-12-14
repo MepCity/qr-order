@@ -30,7 +30,7 @@ export function ResetPasswordForm() {
     setReady(true);
   }, []);
 
-  const fields = fieldErrorsOf(error);
+  const fields = fieldErrorsOf(error, i18n.t);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();

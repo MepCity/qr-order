@@ -108,7 +108,7 @@ export function MenuOverridesPanel({
                   <td>
                     {ov.priceDeltaMinor === null
                       ? '—'
-                      : `${i18n.money(ov.priceDeltaMinor, currency)} (${minorToMajorInput(ov.priceDeltaMinor)})`}
+                      : `${i18n.money(ov.priceDeltaMinor, currency)} (${minorToMajorInput(ov.priceDeltaMinor, currency)})`}
                   </td>
                   <td>
                     {ov.available === null

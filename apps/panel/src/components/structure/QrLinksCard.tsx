@@ -1,10 +1,10 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { useI18n } from '../../i18n/context';
 import { apiRequest } from '../../lib/client';
-import { createIdempotencyKey } from '../../lib/idempotency';
 import type { CreatedQrLinkDto, QrLinkDto } from '../../lib/types';
+import { useIdempotencyKey } from '../../lib/use-idempotency-key';
 import ui from '../ui.module.css';
 import { QrSheet } from './QrSheet';
 
@@ -30,7 +30,7 @@ export function QrLinksCard({
   const [replayedNotice, setReplayedNotice] = useState(false);
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
-  const idemKey = useRef(createIdempotencyKey());
+  const idem = useIdempotencyKey();
 
   const refreshLinks = async () => {
     const { data } = await apiRequest<{ items: QrLinkDto[] }>(`/points/${pointId}/qr-links`);
@@ -44,11 +44,12 @@ export function QrLinksCard({
     setCopied(false);
     setReplayedNotice(false);
     try {
-      const { data } = await apiRequest<CreatedQrLinkDto>(`/points/${pointId}/qr-links`, {
+      const target = `/points/${pointId}/qr-links`;
+      const { data } = await apiRequest<CreatedQrLinkDto>(target, {
         method: 'POST',
-        idempotencyKey: idemKey.current,
+        idempotencyKey: idem.keyFor(target, null),
       });
-      idemKey.current = createIdempotencyKey();
+      idem.succeeded();
       if (data.tokenShown && data.token) {
         setCreatedLink(data);
       } else {
@@ -57,6 +58,7 @@ export function QrLinksCard({
       }
       await refreshLinks();
     } catch (err) {
+      idem.failed(err);
       onError(err);
     } finally {
       setBusy(false);

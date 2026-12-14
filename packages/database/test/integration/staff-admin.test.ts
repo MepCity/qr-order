@@ -412,6 +412,54 @@ describe('invitations', () => {
     expect(await create(email('limit'))).toBeNull();
   });
 
+  it('are read one by id, however old, by an OWNER of their own tenant only (get_invitation)', async () => {
+    const d = await writeTenant(owner, smallTenant('d'));
+    const bossD = await firstOwner(owner, d.tenantId);
+    const dToken = (await login(staff, bossD)).token;
+    const earliest = await invite(email('ilk'), 'MANAGER', dToken);
+    // 200 later ones, seeded as the superuser (create_invitation allows 50 an hour): the earliest
+    // falls out of list_invitations, which shows the 200 latest.
+    await su.query(
+      `INSERT INTO identity.invitations (tenant_id, email, role, invited_by, token_hash,
+         created_at, expires_at, revoked_at)
+       SELECT $1, 'later-' || n || '@example.com', 'STAFF', $2,
+         sha256(convert_to(gen_random_uuid()::text, 'UTF8')),
+         now() + make_interval(secs => n), now() + make_interval(secs => n) + interval '1 hour',
+         now() + make_interval(secs => n)
+       FROM generate_series(1, 200) AS n`,
+      [d.tenantId, bossD.id],
+    );
+    const inD = <T>(fn: () => Promise<T>) => inStaff(staff, dToken, fn);
+    const listed = await inD(
+      async () => (await staff.query('SELECT id FROM identity.list_invitations()')).rows,
+    );
+    expect(listed).toHaveLength(200);
+    expect(listed.some((r) => r.id === earliest.id)).toBe(false);
+    const read = await inD(
+      async () =>
+        (await staff.query('SELECT * FROM identity.get_invitation($1)', [earliest.id])).rows,
+    );
+    expect(read).toEqual([earliest.row]);
+    expect(Object.keys(read[0]).sort()).toEqual(Object.keys(earliest.row).sort());
+    // Another tenant's OWNER sees no row; a MANAGER of the tenant is refused; nobody gets a token.
+    expect(
+      await asBoss(
+        async () =>
+          (await staff.query('SELECT * FROM identity.get_invitation($1)', [earliest.id])).rows,
+      ),
+    ).toEqual([]);
+    const manager = await member(su, d.tenantId, 'MANAGER');
+    expect(
+      await inStaff(staff, (await login(staff, manager)).token, () =>
+        failure(staff.query('SELECT * FROM identity.get_invitation($1)', [earliest.id])),
+      ),
+    ).toEqual({ code: '42501' });
+    expect(
+      await failure(staff.query('SELECT * FROM identity.get_invitation($1)', [earliest.id])),
+    ).toEqual({ code: '42501' });
+    expect(JSON.stringify(read)).not.toContain(earliest.token);
+  });
+
   it('are accepted exactly once by two concurrent callers', async () => {
     const address = email('yaris');
     const { token } = await invite(address);

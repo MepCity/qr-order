@@ -9,7 +9,7 @@ import {
 } from './errors';
 import { diffFields, formatIfMatch, parseEtag } from './etag';
 import { createIdempotencyKey } from './idempotency';
-import { majorToMinor, minorToMajorInput } from './money';
+import { formatMinorAsMajor, majorToMinor, minorToMajorInput, parseMajorAmount } from './money';
 import { canMoveDown, canMoveUp, moveItem } from './reorder';
 
 describe('money conversion', () => {
@@ -32,10 +32,24 @@ describe('money conversion', () => {
   });
 
   it('formats minor units back to major input string cleanly', () => {
-    expect(minorToMajorInput(0)).toBe('0.00');
-    expect(minorToMajorInput(5)).toBe('0.05');
-    expect(minorToMajorInput(22000)).toBe('220.00');
-    expect(minorToMajorInput(1999)).toBe('19.99');
+    expect(minorToMajorInput(0, 'TRY')).toBe('0.00');
+    expect(minorToMajorInput(5, 'EUR')).toBe('0.05');
+    expect(minorToMajorInput(22000, 'USD')).toBe('220.00');
+    expect(minorToMajorInput(1999, 'GBP')).toBe('19.99');
+  });
+
+  it('parses and formats with the injected minor-unit digits (0 and 3 digits)', () => {
+    expect(parseMajorAmount('125', 0)).toEqual({ ok: true, minor: 125 });
+    expect(parseMajorAmount('125.5', 0)).toEqual({ ok: false, reason: 'TOO_MANY_DECIMALS' });
+    expect(parseMajorAmount('2147483647', 0)).toEqual({ ok: true, minor: 2_147_483_647 });
+    expect(parseMajorAmount('2147483648', 0)).toEqual({ ok: false, reason: 'TOO_LARGE' });
+    expect(parseMajorAmount('1,5', 3)).toEqual({ ok: true, minor: 1500 });
+    expect(parseMajorAmount('0.001', 3)).toEqual({ ok: true, minor: 1 });
+    expect(parseMajorAmount('0.0001', 3)).toEqual({ ok: false, reason: 'TOO_MANY_DECIMALS' });
+    expect(formatMinorAsMajor(125, 0)).toBe('125');
+    expect(formatMinorAsMajor(1500, 3)).toBe('1.500');
+    expect(formatMinorAsMajor(7, 3)).toBe('0.007');
+    expect(formatMinorAsMajor(-1, 2)).toBe('');
   });
 });
 
@@ -85,7 +99,9 @@ describe('error mapping', () => {
       { message: 'INVALID_REQUEST', details: { fields: [{ field: 'name', reason: 'blank' }] } },
       null,
     );
-    expect(fieldErrorsOf(bad)).toEqual({ name: 'blank' });
+    expect(fieldErrorsOf(bad, (key) => translate('en', key))).toEqual({
+      name: translate('en', 'error.field.required'),
+    });
   });
 
   it('maps weak password reasons and settings policy issues specifically', () => {

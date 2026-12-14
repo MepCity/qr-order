@@ -6,19 +6,23 @@ import { proxyTrust } from './proxy-config.mjs';
 
 const SECRET = 'p'.repeat(40);
 const PANEL = 'http://127.0.0.1:3182';
+// Local mode, as the lab runs the panel: loopback http origins are accepted only there.
 const trusted = {
+  QR_MODE: 'local',
   QR_PANEL_ORIGIN: PANEL,
   QR_PROXY_SECRET: SECRET,
   QR_CLIENT_ADDRESS_HEADER: 'X-Edge-Client-IP',
 };
 
 describe('proxyTrust', () => {
-  it('accepts neither or both valid values', () => {
-    expect(proxyTrust({})).toBeNull();
+  it('accepts neither (local mode only) or both valid values', () => {
+    expect(proxyTrust({ QR_MODE: 'local' })).toBeNull();
     expect(proxyTrust(trusted)).toEqual({ secret: SECRET, addressHeader: 'x-edge-client-ip' });
   });
 
   it.each([
+    [{}, /required outside local mode/],
+    [{ QR_MODE: 'production' }, /required outside local mode/],
     [{ QR_PROXY_SECRET: SECRET }, /set together/],
     [{ QR_CLIENT_ADDRESS_HEADER: 'x-edge-client-ip' }, /set together/],
     [{ ...trusted, QR_PROXY_SECRET: 'short' }, /QR_PROXY_SECRET must be/],
@@ -50,6 +54,16 @@ describe('buildAdminProxyHeaders', () => {
     expect(result.headers.get('x-qr-proxy-secret')).toBe(SECRET);
     expect(result.headers.get('x-qr-client-address')).toBe('192.0.2.10');
     expect(result.headers.has('x-forwarded-for')).toBe(false);
+  });
+
+  it('sends its own request id instead of the browser one', () => {
+    const forged = inbound({ 'x-request-id': 'browser-chosen-id' });
+    const first = buildAdminProxyHeaders(forged, 'GET', trusted);
+    const second = buildAdminProxyHeaders(forged, 'GET', trusted);
+    if (!first.ok || !second.ok) throw new Error('expected forwarded headers');
+    const id = first.headers.get('x-request-id') ?? '';
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(second.headers.get('x-request-id')).not.toBe(id);
   });
 
   it('refuses state-changing requests missing matching Origin or X-QR-Panel: 1', () => {

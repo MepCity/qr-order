@@ -1,12 +1,12 @@
 'use client';
 
-import { useRef, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useI18n } from '../../i18n/context';
 import { apiRequest } from '../../lib/client';
 import { AdminApiError, fieldErrorsOf } from '../../lib/errors';
 import type { FieldDiff } from '../../lib/etag';
-import { createIdempotencyKey } from '../../lib/idempotency';
 import type { OptionGroupDto, ProductDto } from '../../lib/types';
+import { useIdempotencyKey } from '../../lib/use-idempotency-key';
 import { ConflictBanner, ErrorBanner, SuccessBanner } from '../Feedback';
 import { SubmitBar, TextField } from '../FormPrimitives';
 import { LocalizedInputs } from '../LocalizedInputs';
@@ -42,8 +42,8 @@ export function ProductEditor({
   const [error, setError] = useState<unknown>(undefined);
   const [success, setSuccess] = useState<string | null>(null);
   const [diffs, setDiffs] = useState<readonly FieldDiff[] | null>(null);
-  const idemKey = useRef(createIdempotencyKey());
-  const fields = fieldErrorsOf(error);
+  const idem = useIdempotencyKey();
+  const fields = fieldErrorsOf(error, i18n.t);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -62,17 +62,19 @@ export function ProductEditor({
         });
         setCurrent(data);
       } else {
+        const body = { ...(slug.trim() ? { id: slug.trim() } : {}), ...payload };
         const { data } = await apiRequest<ProductDto>('/products', {
           method: 'POST',
-          idempotencyKey: idemKey.current,
-          body: { ...(slug.trim() ? { id: slug.trim() } : {}), ...payload },
+          idempotencyKey: idem.keyFor('/products', body),
+          body,
         });
-        idemKey.current = createIdempotencyKey();
+        idem.succeeded();
         setCurrent(data);
       }
       setSuccess(i18n.t('app.saved'));
       await onSaved();
     } catch (err) {
+      idem.failed(err);
       if (err instanceof AdminApiError && err.status === 412 && current) {
         const fresh = await apiRequest<ProductDto>(`/products/${current.id}`).catch(() => null);
         if (fresh) {

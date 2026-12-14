@@ -46,7 +46,7 @@ export function ChangePasswordCard({ onChanged }: { onChanged: () => Promise<voi
     }
   };
 
-  const fields = fieldErrorsOf(error);
+  const fields = fieldErrorsOf(error, i18n.t);
 
   return (
     <section className={ui.card}>

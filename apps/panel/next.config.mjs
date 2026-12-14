@@ -1,11 +1,16 @@
-import { proxyTrust } from './src/proxy-config.mjs';
+import { PHASE_PRODUCTION_BUILD } from 'next/constants.js';
+import { checkPanelConfig } from './src/proxy-config.mjs';
 
 // /api/admin/* is forwarded to QR_API_ORIGIN by src/app/api/admin/[...path]/route.ts at request
-// time, not by rewrites, so one build serves whatever QR_API_ORIGIN and QR_PANEL_ORIGIN it starts
-// with. Checking proxyTrust here makes `next start` fail fast on an inconsistent pair.
-proxyTrust(process.env);
+// time, not by rewrites, so one build serves whatever origins it starts with. The origins and the
+// proxy trust pair are therefore checked when the server starts (not while building), so
+// `next start` fails fast on a missing or malformed setting instead of using loopback defaults.
+export default function panelConfig(phase) {
+  if (phase !== PHASE_PRODUCTION_BUILD) checkPanelConfig(process.env);
+  return config;
+}
 
-export default {
+const config = {
   distDir: process.env.QR_NEXT_DIST_DIR || '.next',
   poweredByHeader: false,
   devIndicators: false,

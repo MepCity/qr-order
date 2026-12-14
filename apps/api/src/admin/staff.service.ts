@@ -184,8 +184,9 @@ export class StaffService {
         body: { email, role },
       });
       if (request.replay !== undefined) {
+        // By id, not through list_invitations: that one stops at the 200 latest.
         const { rows } = await db.query<InvitationRow>(
-          'SELECT * FROM identity.list_invitations() WHERE id = $1',
+          'SELECT * FROM identity.get_invitation($1)',
           [request.replay],
         );
         const replayed = rows[0];

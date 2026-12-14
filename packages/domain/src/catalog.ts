@@ -26,6 +26,22 @@ export type ServicePointKind = (typeof SERVICE_POINT_KINDS)[number];
 export const CURRENCIES = Object.freeze(['TRY', 'EUR', 'USD', 'GBP'] as const);
 export type Currency = (typeof CURRENCIES)[number];
 
+/**
+ * ISO 4217 minor-unit digits per supported currency: amounts are stored as integers of
+ * 10^-digits major units. Adding a currency means adding its digits here (the type enforces it).
+ */
+export const CURRENCY_MINOR_DIGITS: Readonly<Record<Currency, number>> = Object.freeze({
+  TRY: 2,
+  EUR: 2,
+  USD: 2,
+  GBP: 2,
+});
+
+/** Minor-unit digits of a supported currency (e.g. 2 for TRY: 1 TRY = 100 minor units). */
+export function currencyMinorDigits(currency: Currency): number {
+  return CURRENCY_MINOR_DIGITS[currency];
+}
+
 export function isTaxRateBp(value: unknown): value is number {
   return (
     typeof value === 'number' &&

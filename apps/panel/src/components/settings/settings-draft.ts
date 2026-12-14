@@ -39,7 +39,7 @@ const toTri = (val: boolean | undefined): TriBool =>
 const fromTri = (val: TriBool): boolean | undefined =>
   val === 'inherit' ? undefined : val === 'true';
 
-export function documentToDraft(doc: SettingsDocument): SettingsDraft {
+export function documentToDraft(doc: SettingsDocument, currency: Currency): SettingsDraft {
   const spend = doc.ordering?.spendLimitMinor;
   const hours = doc.ordering?.serviceHours;
   return {
@@ -47,7 +47,7 @@ export function documentToDraft(doc: SettingsDocument): SettingsDraft {
     staffApproval: toTri(doc.ordering?.staffApproval),
     notes: toTri(doc.ordering?.notes),
     spendMode: spend === undefined ? 'inherit' : spend === null ? 'none' : 'set',
-    spendMajor: typeof spend === 'number' ? minorToMajorInput(spend) : '',
+    spendMajor: typeof spend === 'number' ? minorToMajorInput(spend, currency) : '',
     hoursMode: hours === undefined ? 'inherit' : hours === null ? 'always' : 'custom',
     windows: hours ? hours.map((w) => ({ days: [...w.days], open: w.open, close: w.close })) : [],
     paymentCustom: doc.payment?.methods !== undefined,

@@ -2,7 +2,7 @@ import { apiRequest } from './client';
 import type { PageDto } from './types';
 
 export const DEFAULT_LIST_LIMIT = 100;
-const MAX_FETCH_ALL_PAGES = 50;
+export const MAX_FETCH_ALL_PAGES = 50;
 
 /** Builds a URL with query parameters, omitting undefined or empty values. */
 export function buildListUrl(
@@ -36,23 +36,31 @@ export function mergePageItems<T>(
   return out;
 }
 
+export interface AllPages<T> {
+  readonly items: T[];
+  /** True when the page cap was reached and more items exist on the server. */
+  readonly truncated: boolean;
+}
+
 /**
- * Fetches every cursor page of a reference collection (e.g. branches or groups for dropdowns)
- * so selector lists never silently truncate at 100 items.
+ * Fetches every cursor page of a reference collection (e.g. branches or groups for dropdowns).
+ * Stops after MAX_FETCH_ALL_PAGES pages and reports `truncated` instead of silently cutting the
+ * list, so callers can tell the user that a selector is incomplete.
  */
 export async function fetchAllPages<T>(
   path: string,
   params: Readonly<Record<string, string | number | undefined>> = {},
   signal?: AbortSignal,
-): Promise<T[]> {
-  const all: T[] = [];
+  maxPages: number = MAX_FETCH_ALL_PAGES,
+): Promise<AllPages<T>> {
+  const items: T[] = [];
   let cursor: string | undefined;
-  for (let page = 0; page < MAX_FETCH_ALL_PAGES; page++) {
+  for (let page = 0; page < maxPages; page++) {
     const url = buildListUrl(path, { ...params, limit: 100, cursor });
     const { data } = await apiRequest<PageDto<T>>(url, signal ? { signal } : {});
-    all.push(...data.items);
-    if (!data.nextCursor) break;
+    items.push(...data.items);
+    if (!data.nextCursor) return { items, truncated: false };
     cursor = data.nextCursor;
   }
-  return all;
+  return { items, truncated: true };
 }

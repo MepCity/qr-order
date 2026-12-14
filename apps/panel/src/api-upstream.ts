@@ -1,5 +1,5 @@
 import { ORDER_BODY_LIMIT_BYTES } from '@qr/domain';
-import { proxyTrust } from './proxy-config.mjs';
+import { panelOrigins, proxyTrust } from './proxy-config.mjs';
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -8,19 +8,24 @@ export const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 export const MAX_REQUEST_BYTES = ORDER_BODY_LIMIT_BYTES;
 export const SAFE_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD']);
 
-/** API origin resolved at request time so one build runs against any QR_API_ORIGIN. */
+/*
+ * Origins are resolved at request time so one build runs against any configuration, and validated
+ * by proxy-config.mjs (loopback defaults in local mode only; next.config.mjs checks them at start).
+ */
+
+/** API origin the admin proxy and server-side session lookups call. */
 export function apiOrigin(env: Env = process.env): string {
-  return new URL(env.QR_API_ORIGIN || 'http://127.0.0.1:3180').origin;
+  return panelOrigins(env).api;
 }
 
 /** Configured panel origin used for CSRF validation and forwarded Origin to the admin API. */
 export function panelOrigin(env: Env = process.env): string {
-  return new URL(env.QR_PANEL_ORIGIN || 'http://127.0.0.1:3182').origin;
+  return panelOrigins(env).panel;
 }
 
 /** Guest storefront origin used to build printable QR links for service points. */
 export function storefrontOrigin(env: Env = process.env): string {
-  return new URL(env.QR_STOREFRONT_ORIGIN || 'http://127.0.0.1:3181').origin;
+  return panelOrigins(env).storefront;
 }
 
 /** One address as the edge wrote it; the API parses it strictly. */
@@ -46,7 +51,6 @@ const FORWARDED_INBOUND = [
   'cookie',
   'if-match',
   'idempotency-key',
-  'x-request-id',
 ] as const;
 
 export type ProxyHeaderResult =
@@ -77,6 +81,8 @@ export function buildAdminProxyHeaders(
   }
   headers.set('origin', configuredOrigin);
   headers.set('x-qr-panel', '1');
+  // The request id is this server's, never the browser's: the API logs it and echoes it back.
+  headers.set('x-request-id', crypto.randomUUID());
   return { ok: true, headers: addProxyTrust(headers, inbound, env) };
 }
 

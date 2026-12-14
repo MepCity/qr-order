@@ -91,6 +91,8 @@ export const enSections: Readonly<Record<keyof typeof trSections, Message>> = {
   'qr.createdAt': 'Created',
   'qr.revokedAt': 'Revoked',
   'qr.state': 'Status',
+  'qr.encodeFailed':
+    'This link does not fit in a QR code (longer than {max} bytes). Copy the link instead or tell your administrator.',
   'qr.svgAlt': 'QR code for {label}',
 
   'settings.title': 'Settings',

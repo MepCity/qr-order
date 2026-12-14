@@ -94,3 +94,14 @@ export function ConflictBanner({
     </div>
   );
 }
+
+/** Shown when a reference list hit the fetch cap and selectors may be missing entries. */
+export function TruncatedNotice({ truncated }: { truncated: boolean }) {
+  const { i18n } = useI18n();
+  if (!truncated) return null;
+  return (
+    <div className={styles.warning} role="status" data-testid="list-truncated">
+      {i18n.t('list.truncated')}
+    </div>
+  );
+}

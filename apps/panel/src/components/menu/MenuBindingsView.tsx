@@ -14,7 +14,7 @@ import type {
   MenuDto,
   PointDto,
 } from '../../lib/types';
-import { ErrorBanner, SuccessBanner } from '../Feedback';
+import { ErrorBanner, SuccessBanner, TruncatedNotice } from '../Feedback';
 import { useSession } from '../PanelShell';
 import ui from '../ui.module.css';
 import { MenuTabs } from './MenuTabs';
@@ -32,6 +32,7 @@ export function MenuBindingsView() {
 
   const [targets, setTargets] = useState<BindingTarget[]>([]);
   const [menus, setMenus] = useState<MenuDto[]>([]);
+  const [truncated, setTruncated] = useState(false);
   const [bindings, setBindings] = useState<MenuBindingDto[]>([]);
   const [draftMenu, setDraftMenu] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
@@ -43,13 +44,15 @@ export function MenuBindingsView() {
     setLoading(true);
     setError(undefined);
     try {
-      const [br, ar, pt, mn, bd] = await Promise.all([
+      const [brPage, arPage, ptPage, mnPage, bd] = await Promise.all([
         fetchAllPages<BranchDto>('/branches'),
         fetchAllPages<AreaDto>('/areas'),
         fetchAllPages<PointDto>('/points'),
         fetchAllPages<MenuDto>('/menus'),
         apiRequest<{ items: MenuBindingDto[] }>('/menu-bindings'),
       ]);
+      const [br, ar, pt] = [brPage.items, arPage.items, ptPage.items];
+      setTruncated([brPage, arPage, ptPage, mnPage].some((page) => page.truncated));
       const list: BindingTarget[] = [
         ...br.map((b) => ({ scope: 'branch' as const, id: b.id, name: b.name })),
         ...ar.map((a) => ({ scope: 'area' as const, id: a.id, name: a.name })),
@@ -63,7 +66,7 @@ export function MenuBindingsView() {
         }),
       ];
       setTargets(list);
-      setMenus(mn);
+      setMenus(mnPage.items);
       setBindings([...bd.data.items]);
       const initial: Record<string, string> = {};
       for (const b of bd.data.items) initial[`${b.scope}:${b.scopeId}`] = b.menuId;
@@ -129,6 +132,7 @@ export function MenuBindingsView() {
       <h1 className={ui.pageTitle}>{i18n.t('menu.title')}</h1>
       <MenuTabs />
       <ErrorBanner error={error} />
+      <TruncatedNotice truncated={truncated} />
       <SuccessBanner message={success} />
 
       {loading ? (

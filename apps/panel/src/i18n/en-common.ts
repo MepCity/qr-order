@@ -16,6 +16,10 @@ export const enCommon: Readonly<Record<keyof typeof trCommon, Message>> = {
   'app.saved': 'Saved.',
   'app.version': 'Version {version}',
 
+  'notFound.title': 'Page not found',
+  'notFound.body': 'The record you are looking for does not exist or the link is wrong.',
+  'notFound.back': 'Back to overview',
+
   'nav.overview': 'Overview',
   'nav.structure': 'Structure & QR',
   'nav.menu': 'Menu',
@@ -72,7 +76,7 @@ export const enCommon: Readonly<Record<keyof typeof trCommon, Message>> = {
   'money.NEGATIVE': 'Amount cannot be negative.',
   'money.TOO_SMALL': 'Amount must be greater than zero.',
   'money.TOO_LARGE': 'Amount exceeds the maximum allowed.',
-  'money.TOO_MANY_DECIMALS': 'At most two decimal places are allowed.',
+  'money.TOO_MANY_DECIMALS': 'Too many decimal places for this currency.',
 
   'error.INVALID_REQUEST': 'Check the entered values.',
   'error.SESSION_INVALID': 'Your session expired. Sign in again.',
@@ -108,7 +112,8 @@ export const enCommon: Readonly<Record<keyof typeof trCommon, Message>> = {
     'The record changed since you loaded it. The latest version was loaded.',
   'error.PRECONDITION_REQUIRED': 'Missing concurrency precondition. Reload and try again.',
   'error.NOT_FOUND': 'Requested record was not found.',
-  'error.REQUEST_KEY_REUSED': 'This request key was already used with different data. Try again.',
+  'error.REQUEST_KEY_REUSED':
+    'The form was resubmitted with changed data after an earlier attempt, so it was not saved. Check the values and submit again.',
   'error.IN_PROGRESS': 'An identical request is still in progress. Wait a moment and retry.',
   'error.PAYLOAD_TOO_LARGE': 'Request body exceeds the allowed size limit.',
   'error.WEAK_PASSWORD': 'Password does not meet security requirements.',
@@ -125,5 +130,17 @@ export const enCommon: Readonly<Record<keyof typeof trCommon, Message>> = {
   'error.RATE_LIMITED': 'Too many requests. Please wait a moment.',
   'error.RATE_LIMITED_RETRY': 'Too many requests. Try again in {seconds} seconds.',
   'error.INTERNAL': 'An unexpected server error occurred.',
+  'error.field.required': 'This field is required.',
+  'error.field.tooLong': 'Enter at most {max} characters.',
+  'error.field.tooShort': 'Enter at least {min} characters.',
+  'error.field.tooMany': 'Choose at most {max} values.',
+  'error.field.range': 'The value is outside the allowed range.',
+  'error.field.format': 'The format is invalid.',
+  'error.field.choice': 'Choose one of the allowed values.',
+  'error.field.duplicate': 'The same value cannot be used more than once.',
+  'error.field.unknown': 'This field cannot be used here.',
+  'error.field.invalid': 'This value is invalid.',
+  'list.truncated':
+    'The list is very long, so only the first records were loaded; some options may be missing from selectors.',
   'error.NETWORK': 'Could not reach the server. Check your connection and try again.',
 };

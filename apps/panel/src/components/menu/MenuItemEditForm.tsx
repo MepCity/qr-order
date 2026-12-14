@@ -34,14 +34,14 @@ export function MenuItemEditForm({
 }) {
   const { i18n } = useI18n();
   const [current, setCurrent] = useState<MenuItemDto>(item);
-  const [priceMajor, setPriceMajor] = useState(minorToMajorInput(item.priceMinor));
+  const [priceMajor, setPriceMajor] = useState(minorToMajorInput(item.priceMinor, currency));
   const [available, setAvailable] = useState(item.available);
   const [sectionId, setSectionId] = useState(item.sectionId);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>(undefined);
   const [localError, setLocalError] = useState<string | null>(null);
   const [diffs, setDiffs] = useState<readonly FieldDiff[] | null>(null);
-  const fields = fieldErrorsOf(error);
+  const fields = fieldErrorsOf(error, i18n.t);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -71,7 +71,7 @@ export function MenuItemEditForm({
         if (fresh) {
           setDiffs(diffMenuItem(payload, fresh.data));
           setCurrent(fresh.data);
-          setPriceMajor(minorToMajorInput(fresh.data.priceMinor));
+          setPriceMajor(minorToMajorInput(fresh.data.priceMinor, currency));
           setAvailable(fresh.data.available);
           setSectionId(fresh.data.sectionId);
           return;

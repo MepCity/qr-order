@@ -21,7 +21,7 @@ export function SignInForm() {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>(undefined);
 
-  const fields = fieldErrorsOf(error);
+  const fields = fieldErrorsOf(error, i18n.t);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();

@@ -8,7 +8,7 @@ import {
 
 describe('settings-draft pure helpers', () => {
   it('round-trips empty and populated settings documents without precision loss', () => {
-    const emptyDraft = documentToDraft({});
+    const emptyDraft = documentToDraft({}, 'TRY');
     expect(draftToDocument(emptyDraft, 'TRY')).toEqual({ ok: true, document: {} });
 
     const doc = {
@@ -23,13 +23,13 @@ describe('settings-draft pure helpers', () => {
       visit: { mode: 'AUTO' as const, idleMinutes: 45 },
       service: { callWaiter: true },
     };
-    const draft = documentToDraft(doc);
+    const draft = documentToDraft(doc, 'TRY');
     expect(draft.spendMajor).toBe('150.50');
     expect(draftToDocument(draft, 'TRY')).toEqual({ ok: true, document: doc });
   });
 
   it('rejects invalid spend limit or non-integer idle minutes', () => {
-    const base = documentToDraft({});
+    const base = documentToDraft({}, 'TRY');
     expect(draftToDocument({ ...base, spendMode: 'set', spendMajor: '-5' }, 'TRY')).toEqual({
       ok: false,
       spendError: 'NEGATIVE',

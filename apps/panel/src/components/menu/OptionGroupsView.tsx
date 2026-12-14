@@ -7,7 +7,7 @@ import { apiRequest } from '../../lib/client';
 import { fetchAllPages } from '../../lib/pagination';
 import type { BranchDto, OptionGroupDto, ProductDto } from '../../lib/types';
 import { usePaginatedList } from '../../lib/use-paginated-list';
-import { ErrorBanner, SuccessBanner } from '../Feedback';
+import { ErrorBanner, SuccessBanner, TruncatedNotice } from '../Feedback';
 import { ArchiveFilterSelect, type ArchiveFilter } from '../FormPrimitives';
 import { LoadMoreBar } from '../ListPrimitives';
 import { useSession } from '../PanelShell';
@@ -22,6 +22,7 @@ export function OptionGroupsView() {
   const canWrite = hasPermission('menu.write');
 
   const [products, setProducts] = useState<ProductDto[]>([]);
+  const [truncated, setTruncated] = useState(false);
   const [locales, setLocales] = useState<string[]>(['tr', 'en']);
   const [currency, setCurrency] = useState<Currency>('TRY');
   const [archived, setArchived] = useState<ArchiveFilter>('exclude');
@@ -37,11 +38,13 @@ export function OptionGroupsView() {
 
   const loadRefs = useCallback(async () => {
     try {
-      const [prods, branches] = await Promise.all([
+      const [prodPage, branchPage] = await Promise.all([
         fetchAllPages<ProductDto>('/products', { archived: 'include' }),
         fetchAllPages<BranchDto>('/branches'),
       ]);
-      setProducts(prods);
+      const branches = branchPage.items;
+      setProducts(prodPage.items);
+      setTruncated(prodPage.truncated || branchPage.truncated);
       const branchLocales = [...new Set(branches.flatMap((b) => [...b.locales]))];
       if (branchLocales.length > 0) setLocales(branchLocales);
       if (branches[0]) setCurrency(branches[0].currency);
@@ -93,6 +96,7 @@ export function OptionGroupsView() {
       </div>
 
       <ErrorBanner error={actionError ?? list.error} />
+      <TruncatedNotice truncated={truncated} />
       <SuccessBanner message={success} />
 
       {editing && (

@@ -8,6 +8,8 @@ import {
   type Page,
 } from '@playwright/test';
 
+import { OWNER_STATE_DIR } from './global-teardown';
+
 export { expect } from '@playwright/test';
 
 const HYDRATION =
@@ -56,13 +58,14 @@ export const test = base.extend<{ pageGuard: void; ownerPage: Page }, { ownerAut
   ],
   // Signs in once per lab run (cached by QR_PANEL_ORIGIN) so mobile and desktop projects share
   // one real HttpOnly session and stay well inside the API's 5/min per-account login limit.
+  // global-teardown.ts deletes the cache when the run ends.
   ownerAuth: [
     async ({ browser }, use) => {
       const { luwi } = e2eCredentials().owners;
       const baseURL =
         process.env.QR_PANEL_ORIGIN || 'http://127.0.0.1:' + (process.env.QR_PANEL_PORT || '3182');
       const cacheKey = baseURL.replace(/[^a-z0-9]/gi, '_');
-      const cachePath = resolve(__dirname, '../.local/playwright', `owner-${cacheKey}.json`);
+      const cachePath = resolve(OWNER_STATE_DIR, `owner-${cacheKey}.json`);
       let state: StorageState;
       if (existsSync(cachePath)) {
         state = JSON.parse(readFileSync(cachePath, 'utf8')) as StorageState;

@@ -345,6 +345,21 @@ AS $$
   LIMIT 200
 $$;
 
+-- One invitation of the tenant by id, however old, without its token: what an idempotent replay
+-- of create_invitation answers with (list_invitations stops at the 200 latest). No row: none such
+-- in the tenant.
+CREATE FUNCTION identity.get_invitation(target uuid)
+RETURNS TABLE (id uuid, email text, role text, invited_by uuid, created_at timestamptz,
+  expires_at timestamptz, accepted_at timestamptz, revoked_at timestamptz)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $$
+  SELECT i.id, i.email, i.role, i.invited_by, i.created_at, i.expires_at, i.accepted_at,
+         i.revoked_at
+  FROM identity.staff_manager() AS c
+  JOIN identity.invitations AS i ON i.tenant_id = c.tenant_id
+  WHERE i.id = target
+$$;
+
 -- Revokes an open invitation of the tenant (expired ones included). False: none such.
 CREATE FUNCTION identity.revoke_invitation(target uuid) RETURNS boolean
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
@@ -608,7 +623,7 @@ REVOKE ALL ON ALL TABLES IN SCHEMA identity FROM PUBLIC;
 
 -- qr_staff: none of these takes a token to store or returns one.
 GRANT EXECUTE ON FUNCTION identity.list_members(uuid), identity.create_invitation(text, text),
-  identity.list_invitations(), identity.revoke_invitation(uuid),
+  identity.list_invitations(), identity.get_invitation(uuid), identity.revoke_invitation(uuid),
   identity.invitation_challenge(text), identity.accept_invitation(text, text, bytea, bytea),
   identity.join_invitation(text), identity.request_password_reset(text),
   identity.password_reset_challenge(text), identity.confirm_password_reset(text, bytea, bytea)

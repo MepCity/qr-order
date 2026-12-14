@@ -329,4 +329,49 @@ describe('admin Idempotency-Key (admin_requests)', () => {
       ).rows,
     ).toEqual([{ n: 1 }]);
   });
+
+  it('replays an invitation older than the 200 latest of the tenant', async () => {
+    const { fx, cookie } = await owner();
+    const email = `old-inv-${randomUUID().slice(0, 8)}@example.com`;
+    const key = randomUUID();
+    const request = {
+      cookie,
+      headers: { 'Idempotency-Key': key },
+      body: { email, role: 'STAFF' },
+    };
+    const first = await adminCall(api, 'POST', 'invitations', request);
+    expect(first.status).toBe(201);
+    // 200 later invitations of the tenant. Fixture rows written by the superuser: the API allows
+    // 50 an hour (identity.create_invitation), a limit the production code keeps as it is. They
+    // are revoked, so none counts as pending; the replay below creates nothing either way.
+    const { rows: me } = await su.query<{ id: string }>(
+      "SELECT user_id AS id FROM identity.memberships WHERE tenant_id = $1 AND role = 'OWNER'",
+      [fx.tenant],
+    );
+    await su.query(
+      `INSERT INTO identity.invitations (tenant_id, email, role, invited_by, token_hash,
+         created_at, expires_at, revoked_at)
+       SELECT $1, 'later-' || n || '-' || $3 || '@example.com', 'STAFF', $2,
+         sha256(convert_to(gen_random_uuid()::text, 'UTF8')),
+         now() + make_interval(secs => n), now() + make_interval(secs => n) + interval '1 hour',
+         now() + make_interval(secs => n)
+       FROM generate_series(1, 200) AS n`,
+      [fx.tenant, me[0]!.id, key.slice(0, 8)],
+    );
+    const listed = await adminCall(api, 'GET', 'invitations', { cookie });
+    expect(listed.status).toBe(200);
+    expect(listed.data.items).toHaveLength(200);
+    expect(listed.data.items.some((i: { id: string }) => i.id === first.data.id)).toBe(false);
+
+    const replay = await adminCall(api, 'POST', 'invitations', request);
+    expect(replay).toMatchObject({ status: 201, data: first.data });
+    expect(
+      (
+        await su.query<{ n: number }>(
+          'SELECT count(*)::int AS n FROM identity.invitations WHERE tenant_id = $1 AND email = $2',
+          [fx.tenant, email],
+        )
+      ).rows,
+    ).toEqual([{ n: 1 }]);
+  });
 });

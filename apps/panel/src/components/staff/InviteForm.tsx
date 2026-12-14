@@ -1,12 +1,12 @@
 'use client';
 
 import { STAFF_ROLES, type StaffRole } from '@qr/domain';
-import { useRef, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useI18n } from '../../i18n/context';
 import { apiRequest } from '../../lib/client';
 import { fieldErrorsOf } from '../../lib/errors';
-import { createIdempotencyKey } from '../../lib/idempotency';
 import type { InvitationDto } from '../../lib/types';
+import { useIdempotencyKey } from '../../lib/use-idempotency-key';
 import { SelectField, TextField } from '../FormPrimitives';
 import ui from '../ui.module.css';
 
@@ -22,16 +22,10 @@ export function InviteForm({
   const [role, setRole] = useState<StaffRole>('STAFF');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>(undefined);
-  const idemKey = useRef(createIdempotencyKey());
-
-  const updateEmail = (value: string) => {
-    setEmail(value);
-    idemKey.current = createIdempotencyKey();
-  };
+  const idem = useIdempotencyKey();
 
   const updateRole = (value: string) => {
     setRole(value as StaffRole);
-    idemKey.current = createIdempotencyKey();
   };
 
   const submit = async (e: FormEvent) => {
@@ -41,15 +35,17 @@ export function InviteForm({
     setError(undefined);
     onError(undefined);
     try {
+      const body = { email, role };
       await apiRequest<InvitationDto>('/invitations', {
         method: 'POST',
-        idempotencyKey: idemKey.current,
-        body: { email, role },
+        idempotencyKey: idem.keyFor('/invitations', body),
+        body,
       });
-      idemKey.current = createIdempotencyKey();
+      idem.succeeded();
       setEmail('');
       await onCreated();
     } catch (err) {
+      idem.failed(err);
       setError(err);
       onError(err);
     } finally {
@@ -57,7 +53,7 @@ export function InviteForm({
     }
   };
 
-  const fields = fieldErrorsOf(error);
+  const fields = fieldErrorsOf(error, i18n.t);
 
   return (
     <section className={`${ui.card} ${ui.stack}`}>
@@ -71,7 +67,7 @@ export function InviteForm({
           value={email}
           disabled={pending}
           error={fields.email}
-          onChange={updateEmail}
+          onChange={setEmail}
         />
         <SelectField
           id="invite-role"

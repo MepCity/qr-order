@@ -53,7 +53,7 @@ export function AcceptInvitationForm() {
     })();
   }, []);
 
-  const fields = fieldErrorsOf(error);
+  const fields = fieldErrorsOf(error, i18n.t);
 
   const acceptNew = async (e: FormEvent) => {
     e.preventDefault();

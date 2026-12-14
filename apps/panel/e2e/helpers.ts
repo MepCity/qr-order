@@ -102,9 +102,10 @@ export async function createIsolatedPoint(page: Page, tag: string): Promise<Isol
 }
 
 /**
- * Verifies the rendered QR SVG with Chrome's native BarcodeDetector when available, and attaches
- * a clear Playwright test annotation whenever the browser lacks it (the unit-level decoder
- * round-trip in `src/qr/qr.test.ts` remains the guaranteed check).
+ * Reads the rendered QR SVG back with Chrome's native BarcodeDetector. The SVG is loaded through a
+ * `data:` URL, which the panel CSP allows (`img-src 'self' data:`). The check is skipped (with an
+ * annotation) only when the browser has no BarcodeDetector or it cannot read QR codes; any other
+ * failure fails the test. The jsQR round trip in `src/qr/qr-jsqr.test.ts` is the unit-level check.
  */
 export async function verifyQrSvgWithBarcodeDetector(
   page: Page,
@@ -112,51 +113,48 @@ export async function verifyQrSvgWithBarcodeDetector(
   info: TestInfo,
 ): Promise<void> {
   const detected = await page.evaluate(async () => {
+    type Detector = { detect: (src: ImageBitmapSource) => Promise<{ rawValue: string }[]> };
     const ctor = (
       window as {
-        BarcodeDetector?: new (opts: { formats: string[] }) => {
-          detect: (src: ImageBitmapSource) => Promise<{ rawValue: string }[]>;
+        BarcodeDetector?: {
+          new (opts: { formats: string[] }): Detector;
+          getSupportedFormats?: () => Promise<string[]>;
         };
       }
     ).BarcodeDetector;
-    if (!ctor) return { supported: false as const, value: null };
+    if (!ctor) return { supported: false as const, reason: 'BarcodeDetector is absent' };
+    const formats = ctor.getSupportedFormats ? await ctor.getSupportedFormats() : [];
+    if (!formats.includes('qr_code'))
+      return { supported: false as const, reason: 'BarcodeDetector lacks qr_code' };
     const svgEl = document.querySelector('[data-testid="qr-svg"]');
-    if (!svgEl) return { supported: true as const, value: '' };
+    if (!svgEl) throw new Error('No rendered QR SVG on the page');
     const xml = new XMLSerializer().serializeToString(svgEl);
-    const blob = new Blob([xml], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    try {
-      const img = new Image();
-      img.src = url;
-      await img.decode();
-      const canvas = document.createElement('canvas');
-      canvas.width = 360;
-      canvas.height = 360;
-      const ctx = canvas.getContext('2d')!;
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, 360, 360);
-      ctx.drawImage(img, 0, 0, 360, 360);
-      const results = await new ctor({ formats: ['qr_code'] }).detect(canvas);
-      return { supported: true as const, value: results[0]?.rawValue ?? '' };
-    } catch {
-      return { supported: false as const, value: null };
-    } finally {
-      URL.revokeObjectURL(url);
-    }
+    const img = new Image();
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml);
+    await img.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = 360;
+    canvas.height = 360;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('No 2D canvas context');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, 360, 360);
+    ctx.drawImage(img, 0, 0, 360, 360);
+    const results = await new ctor({ formats: ['qr_code'] }).detect(canvas);
+    return { supported: true as const, values: results.map((r) => r.rawValue) };
   });
 
   if (!detected.supported) {
     info.annotations.push({
       type: 'qr-barcode-detector',
-      description:
-        'Skipped: Chrome BarcodeDetector API is unavailable in this environment; unit-level QR decoder round-trip in src/qr/qr.test.ts is the guaranteed check.',
+      description: `Skipped: ${detected.reason} in this browser; src/qr/qr-jsqr.test.ts is the guaranteed check.`,
     });
     return;
   }
 
-  expect(detected.value).toBe(expectedUrl);
+  expect(detected.values).toEqual([expectedUrl]);
   info.annotations.push({
     type: 'qr-barcode-detector',
-    description: 'Verified rendered QR SVG payload with Chrome BarcodeDetector.',
+    description: 'Verified: Chrome BarcodeDetector read the rendered QR SVG as the guest link.',
   });
 }

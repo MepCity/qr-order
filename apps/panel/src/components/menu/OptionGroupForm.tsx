@@ -1,12 +1,12 @@
 'use client';
 
-import { useRef, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useI18n } from '../../i18n/context';
 import { apiRequest } from '../../lib/client';
 import { AdminApiError, fieldErrorsOf } from '../../lib/errors';
 import type { FieldDiff } from '../../lib/etag';
-import { createIdempotencyKey } from '../../lib/idempotency';
 import type { OptionGroupDto } from '../../lib/types';
+import { useIdempotencyKey } from '../../lib/use-idempotency-key';
 import { ConflictBanner, ErrorBanner } from '../Feedback';
 import { SubmitBar, TextField } from '../FormPrimitives';
 import { LocalizedInputs } from '../LocalizedInputs';
@@ -33,8 +33,8 @@ export function OptionGroupForm({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>(undefined);
   const [diffs, setDiffs] = useState<readonly FieldDiff[] | null>(null);
-  const idemKey = useRef(createIdempotencyKey());
-  const fields = fieldErrorsOf(error);
+  const idem = useIdempotencyKey();
+  const fields = fieldErrorsOf(error, i18n.t);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -51,15 +51,17 @@ export function OptionGroupForm({
           body: payload,
         });
       } else {
+        const body = { ...(slug.trim() ? { id: slug.trim() } : {}), ...payload };
         await apiRequest<OptionGroupDto>('/option-groups', {
           method: 'POST',
-          idempotencyKey: idemKey.current,
-          body: { ...(slug.trim() ? { id: slug.trim() } : {}), ...payload },
+          idempotencyKey: idem.keyFor('/option-groups', body),
+          body,
         });
-        idemKey.current = createIdempotencyKey();
+        idem.succeeded();
       }
       await onSaved();
     } catch (err) {
+      idem.failed(err);
       if (err instanceof AdminApiError && err.status === 412 && current) {
         const fresh = await apiRequest<OptionGroupDto>(`/option-groups/${current.id}`).catch(
           () => null,

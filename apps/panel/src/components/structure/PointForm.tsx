@@ -1,13 +1,13 @@
 'use client';
 
 import { SERVICE_POINT_KINDS, type ServicePointKind } from '@qr/domain';
-import { useRef, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useI18n } from '../../i18n/context';
 import { apiRequest } from '../../lib/client';
 import { AdminApiError, fieldErrorsOf } from '../../lib/errors';
 import type { FieldDiff } from '../../lib/etag';
-import { createIdempotencyKey } from '../../lib/idempotency';
 import type { AreaDto, BranchDto, PointDto } from '../../lib/types';
+import { useIdempotencyKey } from '../../lib/use-idempotency-key';
 import { ConflictBanner, ErrorBanner } from '../Feedback';
 import { SelectField, SubmitBar } from '../FormPrimitives';
 import { LocalizedInputs, cleanLocalized } from '../LocalizedInputs';
@@ -37,8 +37,8 @@ export function PointForm({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>(undefined);
   const [diffs, setDiffs] = useState<readonly FieldDiff[] | null>(null);
-  const idemKey = useRef(createIdempotencyKey());
-  const fields = fieldErrorsOf(error);
+  const idem = useIdempotencyKey();
+  const fields = fieldErrorsOf(error, i18n.t);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -47,6 +47,7 @@ export function PointForm({
     setError(undefined);
     setDiffs(null);
     const payload = { areaId: areaId || null, kind, label: cleanLocalized(label) };
+    const createBody = { branchId: branch.id, ...payload };
     try {
       const saved = current
         ? (
@@ -59,14 +60,15 @@ export function PointForm({
         : (
             await apiRequest<PointDto>('/points', {
               method: 'POST',
-              idempotencyKey: idemKey.current,
-              body: { branchId: branch.id, ...payload },
+              idempotencyKey: idem.keyFor('/points', createBody),
+              body: createBody,
             })
           ).data;
-      if (!current) idemKey.current = createIdempotencyKey();
+      if (!current) idem.succeeded();
       setCurrent(saved);
       await onDone(saved);
     } catch (err) {
+      idem.failed(err);
       if (err instanceof AdminApiError && err.status === 412 && current) {
         const fresh = await apiRequest<PointDto>(`/points/${current.id}`).catch(() => null);
         if (fresh) {

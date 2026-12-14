@@ -19,13 +19,20 @@ function jsonError(status: number, message: string): NextResponse {
   );
 }
 
-/** Rejects path traversal or backslashes before forwarding to the API. */
+/** One path segment as the admin API spells them: ids, slugs and route words, nothing encoded. */
+const SEGMENT = /^[A-Za-z0-9._~-]+$/;
+
+/**
+ * Returns the path below /api/admin/ to forward, or null for anything that is not a plain list of
+ * segments: empty segments, `.`/`..`, backslashes and percent-encoding (an encoded slash or dot
+ * could otherwise reach the API as a different path than the one checked here).
+ */
 function extractSubpath(pathname: string): string | null {
   if (!pathname.startsWith(API_PREFIX)) return null;
   const rest = pathname.slice(API_PREFIX.length);
-  if (!rest || rest.includes('\\')) return null;
+  if (!rest) return null;
   const segments = rest.split('/');
-  if (segments.some((segment) => segment === '..' || segment === '.')) return null;
+  if (segments.some((segment) => !SEGMENT.test(segment) || /^\.+$/.test(segment))) return null;
   return rest;
 }
 

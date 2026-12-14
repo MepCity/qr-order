@@ -19,14 +19,22 @@ export interface QrMatrix {
   readonly modules: readonly (readonly boolean[])[];
 }
 
+/** Thrown when a payload does not fit the largest supported version (V10-M, Byte mode). */
+export class QrCapacityError extends RangeError {
+  constructor(
+    readonly byteLength: number,
+    readonly maxBytes: number = MAX_QR_BYTES,
+  ) {
+    super(`QR payload of ${byteLength} bytes exceeds ${maxBytes} bytes`);
+    this.name = 'QrCapacityError';
+  }
+}
+
 /** Encodes a UTF-8 string into an ISO/IEC 18004 QR matrix (Byte mode, Level M, Versions 1–10). */
 export function encodeQrMatrix(text: string): QrMatrix {
   const bytes = new TextEncoder().encode(text);
-  if (bytes.length > MAX_QR_BYTES) {
-    throw new RangeError(`QR payload exceeds ${MAX_QR_BYTES} bytes`);
-  }
   const spec = VERSION_SPECS_M.find((entry) => bytes.length <= entry.maxBytes);
-  if (!spec) throw new RangeError('No QR version available for payload');
+  if (bytes.length > MAX_QR_BYTES || !spec) throw new QrCapacityError(bytes.length);
 
   const data = encodeByteDataCodewords(bytes, spec);
   const codewords = buildInterleavedCodewords(data, spec);

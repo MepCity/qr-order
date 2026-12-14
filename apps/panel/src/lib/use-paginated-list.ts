@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiRequest } from './client';
 import { DEFAULT_LIST_LIMIT, buildListUrl, mergePageItems } from './pagination';
+import { RequestGate } from './request-gate';
 import type { PageDto } from './types';
 
 export interface PaginatedListState<T> {
@@ -17,7 +18,8 @@ export interface PaginatedListState<T> {
 
 /**
  * Manages a cursor-paginated list backed by a `PageDto<T>` endpoint.
- * Resets on query changes, cancels stale in-flight requests, and appends pages without replacing
+ * Resets on query changes, cancels stale in-flight requests (initial pages and "load more" pages
+ * alike, via `RequestGate`), and appends pages without replacing
  * already-mounted rows so scroll position and focus remain intact.
  */
 export function usePaginatedList<T>(
@@ -38,65 +40,72 @@ export function usePaginatedList<T>(
 
   const keyOfRef = useRef(keyOf);
   keyOfRef.current = keyOf;
-  const abortRef = useRef<AbortController | null>(null);
+  const [gate] = useState(() => new RequestGate());
   const nextCursorRef = useRef<string | null>(null);
-  nextCursorRef.current = nextCursor;
+  const loadingMoreRef = useRef(false);
 
   const reload = useCallback(async () => {
+    // Invalidate the previous query (including any pending "load more") before anything else.
+    gate.reset();
+    nextCursorRef.current = null;
+    loadingMoreRef.current = false;
+    setLoadingMore(false);
     if (!enabled) {
       setLoading(false);
       return;
     }
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
+    const ticket = gate.start();
     setLoading(true);
+    setNextCursor(null);
     setError(undefined);
     const parsedParams = JSON.parse(paramsKey) as Record<string, string | number | undefined>;
-    try {
-      const url = buildListUrl(path, { ...parsedParams, limit });
-      const { data } = await apiRequest<PageDto<T>>(url, { signal: controller.signal });
-      if (controller.signal.aborted) return;
-      setItems([...data.items]);
-      setNextCursor(data.nextCursor);
-    } catch (err) {
-      if (controller.signal.aborted) return;
-      setError(err);
-    } finally {
-      if (!controller.signal.aborted) setLoading(false);
+    const url = buildListUrl(path, { ...parsedParams, limit });
+    const result = await gate.run(ticket, (signal) => apiRequest<PageDto<T>>(url, { signal }));
+    if (result.status === 'stale') return;
+    if (result.status === 'ok') {
+      setItems([...result.value.data.items]);
+      nextCursorRef.current = result.value.data.nextCursor;
+      setNextCursor(result.value.data.nextCursor);
+    } else {
+      setError(result.error);
     }
-  }, [enabled, path, paramsKey, limit]);
+    setLoading(false);
+  }, [enabled, path, paramsKey, limit, gate]);
 
   useEffect(() => {
     void reload();
-    return () => {
-      abortRef.current?.abort();
-    };
-  }, [reload]);
+    return () => gate.reset();
+  }, [reload, gate]);
 
   const loadMore = useCallback(async () => {
     const cursor = nextCursorRef.current;
-    if (!enabled || !cursor || loadingMore) return;
+    if (!enabled || !cursor || loadingMoreRef.current) return;
+    const ticket = gate.start();
+    loadingMoreRef.current = true;
     setLoadingMore(true);
     setError(undefined);
     const parsedParams = JSON.parse(paramsKey) as Record<string, string | number | undefined>;
     const scrollY = typeof window !== 'undefined' ? window.scrollY : 0;
-    try {
-      const url = buildListUrl(path, { ...parsedParams, limit, cursor });
-      const { data } = await apiRequest<PageDto<T>>(url);
-      setItems((prev) => mergePageItems(prev, data.items, keyOfRef.current));
-      setNextCursor(data.nextCursor);
-      if (typeof window !== 'undefined') {
-        requestAnimationFrame(() => {
-          if (Math.abs(window.scrollY - scrollY) > 4) window.scrollTo(window.scrollX, scrollY);
-        });
-      }
-    } catch (err) {
-      setError(err);
-    } finally {
-      setLoadingMore(false);
+    const url = buildListUrl(path, { ...parsedParams, limit, cursor });
+    const result = await gate.run(ticket, (signal) => apiRequest<PageDto<T>>(url, { signal }));
+    // A reload or filter change happened meanwhile: drop the page, the new query owns the list.
+    if (result.status === 'stale') return;
+    loadingMoreRef.current = false;
+    setLoadingMore(false);
+    if (result.status === 'error') {
+      setError(result.error);
+      return;
     }
-  }, [enabled, path, paramsKey, limit, loadingMore]);
+    const { data } = result.value;
+    setItems((prev) => mergePageItems(prev, data.items, keyOfRef.current));
+    nextCursorRef.current = data.nextCursor;
+    setNextCursor(data.nextCursor);
+    if (typeof window !== 'undefined') {
+      requestAnimationFrame(() => {
+        if (Math.abs(window.scrollY - scrollY) > 4) window.scrollTo(window.scrollX, scrollY);
+      });
+    }
+  }, [enabled, path, paramsKey, limit, gate]);
 
   return { items, nextCursor, loading, loadingMore, error, reload, loadMore };
 }

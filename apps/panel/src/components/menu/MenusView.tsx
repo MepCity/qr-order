@@ -7,7 +7,7 @@ import { apiRequest } from '../../lib/client';
 import { fetchAllPages } from '../../lib/pagination';
 import type { BranchDto, MenuDto, OptionGroupDto, ProductDto } from '../../lib/types';
 import { usePaginatedList } from '../../lib/use-paginated-list';
-import { ErrorBanner, SuccessBanner } from '../Feedback';
+import { ErrorBanner, SuccessBanner, TruncatedNotice } from '../Feedback';
 import { ArchiveFilterSelect, SelectField, type ArchiveFilter } from '../FormPrimitives';
 import { LoadMoreBar } from '../ListPrimitives';
 import { useSession } from '../PanelShell';
@@ -23,6 +23,7 @@ export function MenusView() {
 
   const [products, setProducts] = useState<ProductDto[]>([]);
   const [groups, setGroups] = useState<OptionGroupDto[]>([]);
+  const [truncated, setTruncated] = useState(false);
   const [locales, setLocales] = useState<string[]>(['tr', 'en']);
   const [currency, setCurrency] = useState<Currency>('TRY');
   const [archived, setArchived] = useState<ArchiveFilter>('exclude');
@@ -38,13 +39,15 @@ export function MenusView() {
 
   const loadRefs = useCallback(async () => {
     try {
-      const [pr, gr, br] = await Promise.all([
+      const [prPage, grPage, brPage] = await Promise.all([
         fetchAllPages<ProductDto>('/products', { archived: 'include' }),
         fetchAllPages<OptionGroupDto>('/option-groups', { archived: 'include' }),
         fetchAllPages<BranchDto>('/branches'),
       ]);
-      setProducts(pr);
-      setGroups(gr);
+      const br = brPage.items;
+      setProducts(prPage.items);
+      setGroups(grPage.items);
+      setTruncated(prPage.truncated || grPage.truncated || brPage.truncated);
       const branchLocales = [...new Set(br.flatMap((b) => [...b.locales]))];
       if (branchLocales.length > 0) setLocales(branchLocales);
       if (br[0]) setCurrency(br[0].currency);
@@ -114,6 +117,7 @@ export function MenusView() {
       </div>
 
       <ErrorBanner error={actionError ?? list.error} />
+      <TruncatedNotice truncated={truncated} />
       <SuccessBanner message={success} />
 
       {editing && (

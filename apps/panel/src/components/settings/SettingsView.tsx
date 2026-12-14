@@ -1,7 +1,7 @@
 'use client';
 
 import { localize } from '@qr/domain';
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useI18n } from '../../i18n/context';
 import { apiRequest } from '../../lib/client';
 import { AdminApiError, fieldErrorsOf } from '../../lib/errors';
@@ -14,7 +14,7 @@ import type {
   PointDto,
   SettingsScope,
 } from '../../lib/types';
-import { ConflictBanner, ErrorBanner, SuccessBanner } from '../Feedback';
+import { ConflictBanner, ErrorBanner, SuccessBanner, TruncatedNotice } from '../Feedback';
 import { SelectField } from '../FormPrimitives';
 import { useSession } from '../PanelShell';
 import ui from '../ui.module.css';
@@ -39,6 +39,7 @@ export function SettingsView() {
   const [branches, setBranches] = useState<BranchDto[]>([]);
   const [areas, setAreas] = useState<AreaDto[]>([]);
   const [points, setPoints] = useState<PointDto[]>([]);
+  const [truncated, setTruncated] = useState(false);
   const [scope, setScope] = useState<SettingsScope>('tenant');
   const [nodeId, setNodeId] = useState<string>(me.tenant?.id ?? '');
 
@@ -62,9 +63,10 @@ export function SettingsView() {
           fetchAllPages<PointDto>('/points', {}, controller.signal),
         ]);
         if (controller.signal.aborted) return;
-        setBranches(bn);
-        setAreas(ar);
-        setPoints(pt);
+        setBranches(bn.items);
+        setAreas(ar.items);
+        setPoints(pt.items);
+        setTruncated(bn.truncated || ar.truncated || pt.truncated);
       } catch (err) {
         if (!controller.signal.aborted) setError(err);
       }
@@ -91,6 +93,8 @@ export function SettingsView() {
     () => resolveScopeCurrency(scope, nodeId, branches, areas, points),
     [scope, nodeId, branches, areas, points],
   );
+  const currencyRef = useRef(currency);
+  currencyRef.current = currency;
 
   const currentKey = nodeId ? `${scope}:${nodeId}` : null;
 
@@ -115,7 +119,7 @@ export function SettingsView() {
         if (signal.aborted) return;
         setLoaded(data);
         setLoadedKey(`${scope}:${nodeId}`);
-        setDraft(documentToDraft(data.document));
+        setDraft(documentToDraft(data.document, currencyRef.current));
       } catch (err) {
         if (!signal.aborted) setError(err);
       } finally {
@@ -155,7 +159,7 @@ export function SettingsView() {
         body: built.document,
       });
       setLoaded(data);
-      setDraft(documentToDraft(data.document));
+      setDraft(documentToDraft(data.document, currency));
       setSuccess(i18n.t('app.saved'));
     } catch (err) {
       if (err instanceof AdminApiError && err.status === 412) {
@@ -163,7 +167,7 @@ export function SettingsView() {
           () => null,
         );
         if (fresh) {
-          const remoteDraft = documentToDraft(fresh.data.document);
+          const remoteDraft = documentToDraft(fresh.data.document, currency);
           setDiffs(diffFields(draft, remoteDraft, SETTINGS_DIFF_KEYS));
           setLoaded(fresh.data);
           setDraft(remoteDraft);
@@ -209,6 +213,7 @@ export function SettingsView() {
       </section>
 
       <ErrorBanner error={error} message={localError} />
+      <TruncatedNotice truncated={truncated} />
       <SuccessBanner message={success} />
       <ConflictBanner diffs={diffs} onDismiss={() => setDiffs(null)} />
 
@@ -224,7 +229,7 @@ export function SettingsView() {
             currency={currency}
             canWrite={canWrite}
             pending={pending}
-            fields={fieldErrorsOf(error)}
+            fields={fieldErrorsOf(error, i18n.t)}
             onChange={setDraft}
             onSubmit={(e) => void save(e)}
           />

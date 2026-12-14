@@ -89,6 +89,8 @@ export const trSections = {
   'qr.createdAt': 'Oluşturulma',
   'qr.revokedAt': 'İptal zamanı',
   'qr.state': 'Durum',
+  'qr.encodeFailed':
+    'Bu bağlantı QR koda sığmıyor ({max} bayttan uzun). Bağlantıyı kopyalayıp kullanın veya yöneticinize bildirin.',
   'qr.svgAlt': '{label} için QR kod',
 
   'settings.title': 'Ayarlar',
