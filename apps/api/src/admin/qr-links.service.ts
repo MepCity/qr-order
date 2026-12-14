@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { generateQrToken, hashQrToken } from '@qr/database';
 import { conflict, notFound } from '../errors.js';
+import { beginCreate, parseIdempotencyKey } from './idempotency.js';
 import { parseIfMatch } from './preconditions.js';
 import type { StaffDatabase } from './staff-database.js';
 import { expectOneRow, requirePermission } from './staff-errors.js';
@@ -17,10 +18,16 @@ export interface QrLinkDto {
   readonly version: number;
 }
 
-export interface CreatedQrLinkDto extends QrLinkDto {
-  /** Raw 128-bit base64url token, returned once on creation and never stored or shown again. */
-  readonly token: string;
-}
+export type CreatedQrLinkDto =
+  | (QrLinkDto & {
+      /** Raw 128-bit base64url token, returned once on creation and never stored or shown again. */
+      readonly token: string;
+      readonly tokenShown: true;
+    })
+  | (QrLinkDto & {
+      /** Idempotent replay: the raw token is never returned a second time. */
+      readonly tokenShown: false;
+    });
 
 interface QrLinkRow {
   id: string;
@@ -68,6 +75,7 @@ export class QrLinksService {
   create(
     token: string | undefined,
     rawPointId: string,
+    rawKey?: string,
     correlation?: string,
   ): Promise<CreatedQrLinkDto> {
     return this.db.withStaff(token, correlation, async (db, context) => {
@@ -75,6 +83,19 @@ export class QrLinksService {
       const tenantId = context.tenantId;
       if (tenantId === null) throw notFound('NOT_FOUND');
       const pointId = parseUuid(rawPointId);
+      const key = parseIdempotencyKey(rawKey);
+      const request = await beginCreate(db, tenantId, 'qr-links', key, {
+        params: { pointId },
+        body: null,
+      });
+      if (request.replay !== undefined) {
+        const { rows } = await db.query<QrLinkRow>(`SELECT ${COLS} FROM qr_links WHERE id = $1`, [
+          request.replay,
+        ]);
+        const replayed = rows[0];
+        if (!replayed) throw notFound('NOT_FOUND');
+        return { ...toDto(replayed), tokenShown: false };
+      }
       if (
         (await db.query('SELECT 1 FROM service_points WHERE id = $1', [pointId])).rowCount !== 1
       ) {
@@ -89,7 +110,8 @@ export class QrLinksService {
       );
       const created = rows[0];
       if (!created) throw new Error('qr link insert returned no row');
-      return { ...toDto(created), token: rawToken };
+      await request.record(id);
+      return { ...toDto(created), token: rawToken, tokenShown: true };
     });
   }
 

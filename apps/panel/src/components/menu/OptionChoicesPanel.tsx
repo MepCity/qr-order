@@ -1,18 +1,16 @@
 'use client';
 
 import { localize, type Currency } from '@qr/domain';
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useI18n } from '../../i18n/context';
 import { apiRequest } from '../../lib/client';
-import { AdminApiError, fieldErrorsOf } from '../../lib/errors';
-import { diffFields, type FieldDiff } from '../../lib/etag';
-import { createIdempotencyKey } from '../../lib/idempotency';
-import { majorToMinor, minorToMajorInput } from '../../lib/money';
-import { canMoveDown, canMoveUp, moveItem } from '../../lib/reorder';
+import { moveItem } from '../../lib/reorder';
 import type { OptionChoiceDto, OptionGroupDto, ProductDto } from '../../lib/types';
-import { ConflictBanner, ErrorBanner, FieldError, SuccessBanner } from '../Feedback';
-import { LocalizedInputs, cleanLocalized } from '../LocalizedInputs';
+import { ErrorBanner, SuccessBanner } from '../Feedback';
+import { ArchiveFilterSelect, type ArchiveFilter } from '../FormPrimitives';
+import { ReorderButtons } from '../ReorderButtons';
 import ui from '../ui.module.css';
+import { OptionChoiceForm } from './OptionChoiceForm';
 
 export function OptionChoicesPanel({
   group,
@@ -31,19 +29,11 @@ export function OptionChoicesPanel({
 }) {
   const { i18n } = useI18n();
   const [choices, setChoices] = useState<OptionChoiceDto[]>([]);
-  const [archived, setArchived] = useState<'exclude' | 'include' | 'only'>('exclude');
+  const [archived, setArchived] = useState<ArchiveFilter>('exclude');
   const [editing, setEditing] = useState<'new' | OptionChoiceDto | null>(null);
-  const [slug, setSlug] = useState('');
-  const [name, setName] = useState<Record<string, string>>({});
-  const [deltaMajor, setDeltaMajor] = useState('0.00');
-  const [productId, setProductId] = useState('');
-  const [available, setAvailable] = useState(true);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>(undefined);
-  const [localError, setLocalError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
-  const [diffs, setDiffs] = useState<readonly FieldDiff[] | null>(null);
-  const idemKey = useRef(createIdempotencyKey());
 
   const loadChoices = useCallback(async () => {
     setError(undefined);
@@ -60,97 +50,6 @@ export function OptionChoicesPanel({
   useEffect(() => {
     void loadChoices();
   }, [loadChoices]);
-
-  const startNew = () => {
-    setEditing('new');
-    setSlug('');
-    setName({});
-    setDeltaMajor('0.00');
-    setProductId('');
-    setAvailable(true);
-    setDiffs(null);
-    setError(undefined);
-    setLocalError(null);
-    idemKey.current = createIdempotencyKey();
-  };
-
-  const startEdit = (choice: OptionChoiceDto) => {
-    setEditing(choice);
-    setSlug(choice.id);
-    setName({ ...choice.name });
-    setDeltaMajor(minorToMajorInput(choice.priceDeltaMinor));
-    setProductId(choice.productId ?? '');
-    setAvailable(choice.available);
-    setDiffs(null);
-    setError(undefined);
-    setLocalError(null);
-  };
-
-  const saveChoice = async (e: FormEvent) => {
-    e.preventDefault();
-    if (pending || !canWrite || !editing) return;
-    setError(undefined);
-    setLocalError(null);
-    setSuccess(null);
-    setDiffs(null);
-    const parsedDelta = majorToMinor(deltaMajor, currency, { allowZero: true });
-    if (!parsedDelta.ok) {
-      setLocalError(i18n.t(`money.${parsedDelta.reason}`));
-      return;
-    }
-    const payload = {
-      name: cleanLocalized(name),
-      priceDeltaMinor: parsedDelta.minor,
-      productId: productId || null,
-      available,
-    };
-    setPending(true);
-    try {
-      if (editing === 'new') {
-        await apiRequest<OptionChoiceDto>(`/option-groups/${group.id}/choices`, {
-          method: 'POST',
-          idempotencyKey: idemKey.current,
-          body: { ...(slug.trim() ? { id: slug.trim() } : {}), ...payload },
-        });
-        idemKey.current = createIdempotencyKey();
-      } else {
-        await apiRequest<OptionChoiceDto>(`/option-groups/${group.id}/choices/${editing.id}`, {
-          method: 'PATCH',
-          ifMatch: editing.version,
-          body: payload,
-        });
-      }
-      setEditing(null);
-      setSuccess(i18n.t('app.saved'));
-      await loadChoices();
-      await onChanged();
-    } catch (err) {
-      if (err instanceof AdminApiError && err.status === 412 && editing !== 'new') {
-        const fresh = await apiRequest<OptionChoiceDto>(
-          `/option-groups/${group.id}/choices/${editing.id}`,
-        ).catch(() => null);
-        if (fresh) {
-          setDiffs(
-            diffFields(
-              payload,
-              {
-                name: fresh.data.name,
-                priceDeltaMinor: fresh.data.priceDeltaMinor,
-                productId: fresh.data.productId,
-                available: fresh.data.available,
-              },
-              ['name', 'priceDeltaMinor', 'productId', 'available'],
-            ),
-          );
-          startEdit(fresh.data);
-          return;
-        }
-      }
-      setError(err);
-    } finally {
-      setPending(false);
-    }
-  };
 
   const toggleArchive = async (choice: OptionChoiceDto) => {
     if (pending || !canWrite) return;
@@ -190,118 +89,49 @@ export function OptionChoicesPanel({
     }
   };
 
-  const fields = fieldErrorsOf(error);
-
   return (
-    <div className={`${ui.card} ${ui.stack}`}>
+    <div className={`${ui.card} ${ui.stack}`} data-testid="option-choices-panel">
       <div className={ui.row}>
         <h3 className={ui.sectionTitle}>
           {i18n.t('menu.choices')} · {localize(group.name, i18n.ui, locales[0] ?? 'tr')}
         </h3>
-        <select
-          aria-label={i18n.t('filter.archived')}
-          className={ui.select}
+        <ArchiveFilterSelect
+          id="choices-archived"
           value={archived}
-          onChange={(e) => setArchived(e.target.value as 'exclude' | 'include' | 'only')}
-        >
-          <option value="exclude">{i18n.t('filter.archived.exclude')}</option>
-          <option value="include">{i18n.t('filter.archived.include')}</option>
-          <option value="only">{i18n.t('filter.archived.only')}</option>
-        </select>
+          onChange={setArchived}
+          compact
+        />
         {canWrite && (
-          <button type="button" className={`${ui.button} ${ui.primary}`} onClick={startNew}>
+          <button
+            type="button"
+            className={`${ui.button} ${ui.primary}`}
+            onClick={() => setEditing('new')}
+            data-testid="new-choice-btn"
+          >
             {i18n.t('menu.newChoice')}
           </button>
         )}
       </div>
 
-      <ErrorBanner error={error} message={localError} />
+      <ErrorBanner error={error} />
       <SuccessBanner message={success} />
-      <ConflictBanner diffs={diffs} onDismiss={() => setDiffs(null)} />
 
       {editing && (
-        <form onSubmit={(e) => void saveChoice(e)} className={`${ui.card} ${ui.stack}`} noValidate>
-          {editing === 'new' && (
-            <div className={ui.field}>
-              <label htmlFor="choice-id">{i18n.t('menu.productId')}</label>
-              <input
-                id="choice-id"
-                type="text"
-                className={ui.input}
-                value={slug}
-                disabled={pending}
-                onChange={(e) => setSlug(e.target.value)}
-              />
-              <FieldError message={fields.id} />
-            </div>
-          )}
-          <LocalizedInputs
-            idPrefix="choice-name"
-            labelKey="menu.productName"
-            locales={locales}
-            value={name}
-            onChange={setName}
-            disabled={pending}
-            error={fields.name}
-          />
-          <div className={ui.row}>
-            <div className={ui.field}>
-              <label htmlFor="choice-delta">{i18n.t('menu.priceDelta', { currency })}</label>
-              <input
-                id="choice-delta"
-                type="text"
-                inputMode="decimal"
-                className={ui.input}
-                value={deltaMajor}
-                disabled={pending}
-                onChange={(e) => setDeltaMajor(e.target.value)}
-              />
-              <FieldError message={fields.priceDeltaMinor} />
-            </div>
-            <div className={ui.field}>
-              <label htmlFor="choice-product">{i18n.t('menu.componentProduct')}</label>
-              <select
-                id="choice-product"
-                className={ui.select}
-                value={productId}
-                disabled={pending}
-                onChange={(e) => setProductId(e.target.value)}
-              >
-                <option value="">{i18n.t('menu.noComponent')}</option>
-                {products
-                  .filter((p) => !p.archivedAt || p.id === productId)
-                  .map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {localize(p.name, i18n.ui, locales[0] ?? 'tr')} ({p.id})
-                    </option>
-                  ))}
-              </select>
-              <FieldError message={fields.productId} />
-            </div>
-            <label className={ui.checkboxRow}>
-              <input
-                type="checkbox"
-                checked={available}
-                disabled={pending}
-                onChange={(e) => setAvailable(e.target.checked)}
-              />
-              <span>{i18n.t('menu.available')}</span>
-            </label>
-          </div>
-          <div className={ui.inlineActions}>
-            <button type="submit" className={`${ui.button} ${ui.primary}`} disabled={pending}>
-              {pending ? i18n.t('action.saving') : i18n.t('action.save')}
-            </button>
-            <button
-              type="button"
-              className={ui.button}
-              onClick={() => setEditing(null)}
-              disabled={pending}
-            >
-              {i18n.t('action.cancel')}
-            </button>
-          </div>
-        </form>
+        <OptionChoiceForm
+          key={editing === 'new' ? 'new' : `${editing.id}-${editing.version}`}
+          groupId={group.id}
+          choice={editing === 'new' ? undefined : editing}
+          locales={locales}
+          currency={currency}
+          products={products}
+          onSaved={async () => {
+            setEditing(null);
+            setSuccess(i18n.t('app.saved'));
+            await loadChoices();
+            await onChanged();
+          }}
+          onCancel={() => setEditing(null)}
+        />
       )}
 
       {choices.length === 0 ? (
@@ -321,7 +151,7 @@ export function OptionChoicesPanel({
               {choices.map((choice) => {
                 const activeIdx = activeChoices.findIndex((c) => c.id === choice.id);
                 return (
-                  <tr key={choice.id}>
+                  <tr key={choice.id} data-testid={`choice-row-${choice.id}`}>
                     <td>
                       <strong>{localize(choice.name, i18n.ui, locales[0] ?? 'tr')}</strong>
                       <div className={ui.muted}>
@@ -347,29 +177,18 @@ export function OptionChoicesPanel({
                       {canWrite && (
                         <div className={ui.inlineActions}>
                           {activeIdx >= 0 && (
-                            <>
-                              <button
-                                type="button"
-                                className={`${ui.button} ${ui.smallBtn}`}
-                                disabled={pending || !canMoveUp(activeIdx)}
-                                onClick={() => void reorderChoice(activeIdx, -1)}
-                              >
-                                {i18n.t('action.moveUp')}
-                              </button>
-                              <button
-                                type="button"
-                                className={`${ui.button} ${ui.smallBtn}`}
-                                disabled={pending || !canMoveDown(activeIdx, activeChoices.length)}
-                                onClick={() => void reorderChoice(activeIdx, 1)}
-                              >
-                                {i18n.t('action.moveDown')}
-                              </button>
-                            </>
+                            <ReorderButtons
+                              index={activeIdx}
+                              length={activeChoices.length}
+                              disabled={pending}
+                              onMove={(delta) => void reorderChoice(activeIdx, delta)}
+                              testIdPrefix={`choice-reorder-${choice.id}`}
+                            />
                           )}
                           <button
                             type="button"
                             className={`${ui.button} ${ui.smallBtn}`}
-                            onClick={() => startEdit(choice)}
+                            onClick={() => setEditing(choice)}
                           >
                             {i18n.t('action.edit')}
                           </button>

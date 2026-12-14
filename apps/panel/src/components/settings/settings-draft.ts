@@ -132,3 +132,37 @@ export const SETTINGS_DIFF_KEYS = [
   'idleMinutes',
   'callWaiter',
 ] as const;
+
+export function resolveScopeCurrency(
+  scope: 'tenant' | 'branch' | 'area' | 'point',
+  nodeId: string,
+  branches: readonly { readonly id: string; readonly currency: Currency }[],
+  areas: readonly { readonly id: string; readonly branchId: string }[],
+  points: readonly { readonly id: string; readonly branchId: string }[],
+): Currency {
+  if (scope === 'branch') return branches.find((b) => b.id === nodeId)?.currency ?? 'TRY';
+  if (scope === 'area') {
+    const area = areas.find((a) => a.id === nodeId);
+    return branches.find((b) => b.id === area?.branchId)?.currency ?? 'TRY';
+  }
+  if (scope === 'point') {
+    const point = points.find((p) => p.id === nodeId);
+    return branches.find((b) => b.id === point?.branchId)?.currency ?? 'TRY';
+  }
+  return branches[0]?.currency ?? 'TRY';
+}
+
+/** Reports whether each resolved setting comes from this scope's own document or is inherited. */
+export function localSettingsFlags(doc: SettingsDocument) {
+  return {
+    orderingEnabled: doc.ordering?.enabled !== undefined,
+    staffApproval: doc.ordering?.staffApproval !== undefined,
+    notes: doc.ordering?.notes !== undefined,
+    spendLimit: doc.ordering?.spendLimitMinor !== undefined,
+    serviceHours: doc.ordering?.serviceHours !== undefined,
+    paymentMethods: doc.payment?.methods !== undefined,
+    visitMode: doc.visit?.mode !== undefined,
+    idleMinutes: doc.visit?.idleMinutes !== undefined,
+    callWaiter: doc.service?.callWaiter !== undefined,
+  };
+}

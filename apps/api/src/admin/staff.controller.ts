@@ -90,10 +90,11 @@ export class StaffController {
   @HttpCode(201)
   invite(
     @Headers('cookie') cookie: string | undefined,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
     @Body() raw: unknown,
     @Res({ passthrough: true }) res: ServerResponse,
   ) {
-    return this.staff.invite(this.token(cookie), raw, requestIdOf(res));
+    return this.staff.invite(this.token(cookie), raw, idempotencyKey, requestIdOf(res));
   }
 
   /** Any signed-in account: accepts an invitation addressed to it (staff-recovery.ts join). */

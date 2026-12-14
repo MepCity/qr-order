@@ -8,6 +8,7 @@ import { AdminAuthController } from '../../src/admin/admin-auth.controller.js';
 import { SAFE_METHODS, adminBoundary } from '../../src/admin/admin-http.js';
 import type { AdminLimits } from '../../src/admin/admin-limits.js';
 import { AreasController } from '../../src/admin/areas.controller.js';
+import { AuditController } from '../../src/admin/audit.controller.js';
 import { BranchesController } from '../../src/admin/branches.controller.js';
 import { BrandsController } from '../../src/admin/brands.controller.js';
 import { MenuBindingsController } from '../../src/admin/menu-bindings.controller.js';
@@ -71,6 +72,7 @@ describe('admin routes', () => {
     ['POST', '/v1/admin/invitations', 'admin'],
     // Joining with a signed-in account: a session route like any other.
     ['POST', '/v1/admin/invitations/join', 'admin'],
+    ['GET', '/v1/admin/audit', 'admin'],
   ])('%s %s is an admin route limited as %s', (method, path, admin) => {
     expect(matchRoute(method, path)).toMatchObject({ admin });
     expect(matchRoute(method, path)).not.toHaveProperty('token');
@@ -134,8 +136,8 @@ describe('admin boundary', () => {
 
   it('guards every served route under the prefix, and only those', () => {
     const admin = SERVED_ROUTES.filter((r) => r.route.startsWith(ADMIN_PREFIX));
-    // 86 of K1–K3, 12 of K4 (staff, invitations, joining, invitation and reset steps).
-    expect(admin.length).toBe(98);
+    // 86 of K1–K3, 12 of K4 (staff, invitations, joining, invitation and reset steps), 1 of audit.
+    expect(admin.length).toBe(99);
     for (const { verb, route } of SERVED_ROUTES) {
       const url = route
         .replace(':token', 'a'.repeat(43))
@@ -187,6 +189,7 @@ describe('admin boundary', () => {
       MenuItemsController,
       MenuOverridesController,
       MenuBindingsController,
+      AuditController,
     ]) {
       const base = Reflect.getMetadata(PATH_METADATA, controller) as string;
       expect('/' + base + '/').toMatch(new RegExp('^' + ADMIN_PREFIX));

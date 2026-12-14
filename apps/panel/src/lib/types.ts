@@ -96,7 +96,8 @@ export interface QrLinkDto {
 }
 
 export interface CreatedQrLinkDto extends QrLinkDto {
-  readonly token: string;
+  readonly token?: string;
+  readonly tokenShown: boolean;
 }
 
 export type SettingsScope = 'tenant' | 'branch' | 'area' | 'point';

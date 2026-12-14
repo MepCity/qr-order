@@ -1,14 +1,17 @@
 'use client';
 
-import { STAFF_ROLES, type StaffRole } from '@qr/domain';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import type { StaffRole } from '@qr/domain';
+import { useCallback, useEffect, useState } from 'react';
 import { useI18n } from '../../i18n/context';
 import { apiRequest } from '../../lib/client';
-import { AdminApiError, fieldErrorsOf } from '../../lib/errors';
+import { AdminApiError } from '../../lib/errors';
 import type { InvitationDto, MemberDto } from '../../lib/types';
-import { ErrorBanner, FieldError, SuccessBanner } from '../Feedback';
+import { ErrorBanner, SuccessBanner } from '../Feedback';
 import { useSession } from '../PanelShell';
 import ui from '../ui.module.css';
+import { InvitationsTable } from './InvitationsTable';
+import { InviteForm } from './InviteForm';
+import { StaffMembersTable } from './StaffMembersTable';
 
 export function StaffView() {
   const { i18n } = useI18n();
@@ -21,10 +24,6 @@ export function StaffView() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(undefined);
   const [success, setSuccess] = useState<string | null>(null);
-
-  const [inviteEmail, setInviteEmail] = useState('');
-  const [inviteRole, setInviteRole] = useState<StaffRole>('STAFF');
-  const [inviting, setInviting] = useState(false);
 
   const load = useCallback(async () => {
     if (!canManage) {
@@ -101,27 +100,6 @@ export function StaffView() {
     }
   };
 
-  const sendInvite = async (e: FormEvent) => {
-    e.preventDefault();
-    if (inviting) return;
-    setInviting(true);
-    setError(undefined);
-    setSuccess(null);
-    try {
-      await apiRequest<InvitationDto>('/invitations', {
-        method: 'POST',
-        body: { email: inviteEmail, role: inviteRole },
-      });
-      setInviteEmail('');
-      setSuccess(i18n.t('staff.inviteCreated'));
-      await load();
-    } catch (err) {
-      setError(err);
-    } finally {
-      setInviting(false);
-    }
-  };
-
   const revokeInvitation = async (id: string) => {
     if (busyId) return;
     setBusyId(id);
@@ -137,173 +115,30 @@ export function StaffView() {
     }
   };
 
-  const fields = fieldErrorsOf(error);
-
   return (
     <div className={ui.stack}>
       <h1 className={ui.pageTitle}>{i18n.t('staff.title')}</h1>
       <ErrorBanner error={error} />
       <SuccessBanner message={success} />
 
-      <section className={`${ui.card} ${ui.stack}`}>
-        <h2 className={ui.sectionTitle}>{i18n.t('staff.inviteTitle')}</h2>
-        <form onSubmit={(e) => void sendInvite(e)} className={ui.row} noValidate>
-          <div className={ui.field}>
-            <label htmlFor="invite-email">{i18n.t('auth.email')}</label>
-            <input
-              id="invite-email"
-              type="email"
-              required
-              className={ui.input}
-              value={inviteEmail}
-              disabled={inviting}
-              onChange={(e) => setInviteEmail(e.target.value)}
-            />
-            <FieldError message={fields.email} />
-          </div>
-          <div className={ui.field}>
-            <label htmlFor="invite-role">{i18n.t('staff.role')}</label>
-            <select
-              id="invite-role"
-              className={ui.select}
-              value={inviteRole}
-              disabled={inviting}
-              onChange={(e) => setInviteRole(e.target.value as StaffRole)}
-            >
-              {STAFF_ROLES.map((r) => (
-                <option key={r} value={r}>
-                  {i18n.t(`role.${r}`)}
-                </option>
-              ))}
-            </select>
-            <FieldError message={fields.role} />
-          </div>
-          <button
-            type="submit"
-            className={`${ui.button} ${ui.primary}`}
-            disabled={inviting}
-            data-testid="invite-submit-btn"
-          >
-            {inviting ? i18n.t('action.saving') : i18n.t('staff.inviteSubmit')}
-          </button>
-        </form>
-      </section>
+      <InviteForm
+        onCreated={async () => {
+          setSuccess(i18n.t('staff.inviteCreated'));
+          await load();
+        }}
+        onError={setError}
+      />
 
-      <section className={`${ui.card} ${ui.stack}`}>
-        <h2 className={ui.sectionTitle}>{i18n.t('staff.members')}</h2>
-        {loading ? (
-          <p className={ui.muted}>{i18n.t('app.loading')}</p>
-        ) : members.length === 0 ? (
-          <p className={ui.muted}>{i18n.t('app.empty')}</p>
-        ) : (
-          <div className={ui.tableWrap}>
-            <table className={ui.table}>
-              <thead>
-                <tr>
-                  <th>{i18n.t('auth.displayName')}</th>
-                  <th>{i18n.t('staff.role')}</th>
-                  <th>{i18n.t('staff.lastSeenAt')}</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {members.map((member) => {
-                  const isSelf = member.userId === me.user.id;
-                  return (
-                    <tr key={member.userId} data-testid={`member-row-${member.email}`}>
-                      <td>
-                        <strong>{member.displayName}</strong>{' '}
-                        {isSelf && <span className={ui.badge}>{i18n.t('staff.selfLabel')}</span>}
-                        {member.state === 'DISABLED' && (
-                          <span className={`${ui.badge} ${ui.badgeWarn}`}>
-                            {i18n.t('status.disabled')}
-                          </span>
-                        )}
-                        <div className={ui.muted}>{member.email}</div>
-                      </td>
-                      <td>
-                        <select
-                          aria-label={`${i18n.t('staff.role')} · ${member.email}`}
-                          className={ui.select}
-                          value={member.role}
-                          disabled={isSelf || busyId === member.userId}
-                          onChange={(e) => void changeRole(member, e.target.value as StaffRole)}
-                        >
-                          {STAFF_ROLES.map((r) => (
-                            <option key={r} value={r}>
-                              {i18n.t(`role.${r}`)}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td>
-                        {member.lastSeenAt
-                          ? i18n.dateTime(member.lastSeenAt)
-                          : i18n.t('staff.neverSeen')}
-                      </td>
-                      <td>
-                        <button
-                          type="button"
-                          className={`${ui.button} ${ui.smallBtn} ${ui.danger}`}
-                          disabled={isSelf || busyId === member.userId}
-                          onClick={() => void revokeMember(member)}
-                        >
-                          {i18n.t('action.revoke')}
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      <StaffMembersTable
+        members={members}
+        selfUserId={me.user.id}
+        loading={loading}
+        busyId={busyId}
+        onChangeRole={changeRole}
+        onRevoke={revokeMember}
+      />
 
-      <section className={`${ui.card} ${ui.stack}`}>
-        <h2 className={ui.sectionTitle}>{i18n.t('staff.invitations')}</h2>
-        {invitations.length === 0 ? (
-          <p className={ui.muted}>{i18n.t('app.empty')}</p>
-        ) : (
-          <div className={ui.tableWrap}>
-            <table className={ui.table}>
-              <thead>
-                <tr>
-                  <th>{i18n.t('auth.email')}</th>
-                  <th>{i18n.t('staff.role')}</th>
-                  <th>{i18n.t('qr.state')}</th>
-                  <th>{i18n.t('account.sessionExpires')}</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {invitations.map((inv) => (
-                  <tr key={inv.id} data-testid={`invitation-row-${inv.email}`}>
-                    <td>{inv.email}</td>
-                    <td>{i18n.t(`role.${inv.role}`)}</td>
-                    <td>
-                      <span className={ui.badge}>{i18n.t(`staff.invState.${inv.state}`)}</span>
-                    </td>
-                    <td>{i18n.dateTime(inv.expiresAt)}</td>
-                    <td>
-                      {inv.state === 'PENDING' && (
-                        <button
-                          type="button"
-                          className={`${ui.button} ${ui.smallBtn} ${ui.danger}`}
-                          disabled={busyId === inv.id}
-                          onClick={() => void revokeInvitation(inv.id)}
-                        >
-                          {i18n.t('action.revoke')}
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      <InvitationsTable invitations={invitations} busyId={busyId} onRevoke={revokeInvitation} />
     </div>
   );
 }

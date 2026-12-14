@@ -8,6 +8,8 @@ import { AdminAuthController, STAFF_COOKIE } from './admin/admin-auth.controller
 import { AdminLimits, memoryAdminLimiters, type AdminLimiters } from './admin/admin-limits.js';
 import { AreasController } from './admin/areas.controller.js';
 import { AreasService } from './admin/areas.service.js';
+import { AuditController } from './admin/audit.controller.js';
+import { AuditService } from './admin/audit.service.js';
 import { BranchesController } from './admin/branches.controller.js';
 import { BranchesService } from './admin/branches.service.js';
 import { BrandsController } from './admin/brands.controller.js';
@@ -104,6 +106,7 @@ export async function createApp(config: AppConfig, options: AppOptions = {}) {
   const menuItems = new MenuItemsService(staff);
   const menuOverrides = new MenuOverridesService(staff);
   const menuBindings = new MenuBindingsService(staff);
+  const audit = new AuditService(staff);
   @Module({
     controllers: [
       GuestController,
@@ -124,6 +127,7 @@ export async function createApp(config: AppConfig, options: AppOptions = {}) {
       MenuItemsController,
       MenuOverridesController,
       MenuBindingsController,
+      AuditController,
     ],
     providers: [
       { provide: Database, useFactory: () => database },
@@ -147,6 +151,7 @@ export async function createApp(config: AppConfig, options: AppOptions = {}) {
       { provide: MenuItemsService, useValue: menuItems },
       { provide: MenuOverridesService, useValue: menuOverrides },
       { provide: MenuBindingsService, useValue: menuBindings },
+      { provide: AuditService, useValue: audit },
       { provide: STAFF_COOKIE, useValue: config.staff.cookie },
     ],
   })

@@ -570,10 +570,29 @@ describe('K2 + K3 security matrices', () => {
       `points?areaId=${areaB.id}`,
       `menu-bindings?menuId=${menuB.id}`,
       `menu-bindings?scope=branch&scopeId=${branchB.id}`,
+      `audit?entity=brands&entityId=${brandB.id}`,
+      `audit?actorId=${ownerB.id}`,
     ]) {
       const listRes = await adminCall(api, 'GET', path, { cookie: cookieA });
       expect(listRes.status).toBe(200);
       expect(listRes.data.items).toEqual([]);
+    }
+
+    // Unfiltered audit log for tenant A never contains any entity or actor from tenant B.
+    const auditA = await adminCall(api, 'GET', 'audit?limit=100', { cookie: cookieA });
+    expect(auditA.status).toBe(200);
+    const auditAText = JSON.stringify(auditA.data.items);
+    for (const bId of [
+      brandB.id,
+      branchB.id,
+      areaB.id,
+      pointB.id,
+      qrB.id,
+      prodB.id,
+      menuB.id,
+      ownerB.id,
+    ]) {
+      expect(auditAText).not.toContain(bId);
     }
 
     // Tenant B's database state is byte-for-byte unchanged across all K2 + K3 tables.

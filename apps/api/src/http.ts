@@ -417,6 +417,7 @@ const ROUTES: readonly Route[] = [
     pattern: /^\/v1\/admin\/menu-bindings\/[^/]+\/[^/]+$/,
     route: '/v1/admin/menu-bindings/:scope/:id',
   },
+  { verb: 'GET', pattern: /^\/v1\/admin\/audit$/, route: '/v1/admin/audit' },
   { verb: 'GET', pattern: /^\/healthz$/, route: '/healthz' },
   { verb: 'GET', pattern: /^\/readyz$/, route: '/readyz' },
 ];

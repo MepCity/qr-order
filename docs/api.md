@@ -372,11 +372,11 @@ Tüm uçlar `/v1/admin/` altındadır; seçili işletme oturumdan alınır, iste
 
 ### QR bağlantıları
 
-| Yöntem | Yol                              | Davranış                                                                                                          |
-| ------ | -------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| GET    | `/v1/admin/points/{id}/qr-links` | Noktanın bağlantıları: `{ items: [{ id, pointId, state, createdAt, revokedAt, version }] }`.                      |
-| POST   | `/v1/admin/points/{id}/qr-links` | Yeni 128 bitlik anahtar üretir (201, `ETag`, `Cache-Control: no-store`). Ham `token` yalnız burada bir kez döner. |
-| POST   | `/v1/admin/qr-links/{id}/revoke` | Bağlantıyı iptal eder (200, `ETag`). `If-Match` zorunlu; zaten iptalse 409.                                       |
+| Yöntem | Yol                              | Davranış                                                                                                                                                                                                                      |
+| ------ | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/v1/admin/points/{id}/qr-links` | Noktanın bağlantıları: `{ items: [{ id, pointId, state, createdAt, revokedAt, version }] }`.                                                                                                                                  |
+| POST   | `/v1/admin/points/{id}/qr-links` | Yeni 128 bitlik anahtar üretir (201, `ETag`, `Cache-Control: no-store`, isteğe bağlı `Idempotency-Key`). İlk yanıtta `token` ve `tokenShown: true` döner; aynı anahtarla tekrarda `token` dönmez ve `tokenShown: false` olur. |
+| POST   | `/v1/admin/qr-links/{id}/revoke` | Bağlantıyı iptal eder (200, `ETag`). `If-Match` zorunlu; zaten iptalse 409.                                                                                                                                                   |
 
 Anahtarın kendisi ve SHA-256 özeti listeleme yanıtında veya denetim kaydında yer almaz. İptal edilen bağlantı misafir API’sinde 404 `UNKNOWN_POINT` alır.
 
@@ -451,16 +451,16 @@ Tüm uçlar `/v1/admin/` altındadır; seçili işletme oturumdan alınır. Okum
 
 Personel ve davet uçları `staff.manage` izni ister (yalnız `OWNER`). Kurallar `identity` işlevlerindedir (`0007_staff_admin.sql`); API ayrıştırır, çağırır, biçimlendirir.
 
-| Yöntem | Yol                                 | Davranış                                                                                                                    |
-| ------ | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/v1/admin/staff`                   | Etkin üyeler: `userId`, `email`, `displayName`, `role`, `state` (`ACTIVE`/`DISABLED`), `joinedAt`, `lastSeenAt`, `version`. |
-| GET    | `/v1/admin/staff/{userId}`          | Tek üye ve `ETag` (üyelik sürümü).                                                                                          |
-| PATCH  | `/v1/admin/staff/{userId}`          | `{ role }`; `If-Match` zorunlu. Kendi üyeliği 403, son sahip 409 `LAST_OWNER`, eski sürüm 412.                              |
-| POST   | `/v1/admin/staff/{userId}/revoke`   | Üyeliği kalıcı kapatır (204); `If-Match` zorunlu.                                                                           |
-| GET    | `/v1/admin/invitations`             | Son 200 davet; `state`: `PENDING`, `ACCEPTED`, `REVOKED`, `EXPIRED`. Anahtar hiçbir yanıtta yoktur.                         |
-| POST   | `/v1/admin/invitations`             | `{ email, role }` (201). Adresin açık daveti geri alınır; etkin üye 409 `ALREADY_MEMBER`; sınır 409 `INVITATION_LIMIT`.     |
-| POST   | `/v1/admin/invitations/{id}/revoke` | Açık daveti geri alır (204); yoksa 404.                                                                                     |
-| POST   | `/v1/admin/invitations/join`        | Her oturum: `{ token }`; davet bu hesabın adresine ise katılır (200 `{ tenantId, role }`), değilse 404 `TOKEN_INVALID`.     |
+| Yöntem | Yol                                 | Davranış                                                                                                                                                                                                                |
+| ------ | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/v1/admin/staff`                   | Etkin üyeler: `userId`, `email`, `displayName`, `role`, `state` (`ACTIVE`/`DISABLED`), `joinedAt`, `lastSeenAt`, `version`.                                                                                             |
+| GET    | `/v1/admin/staff/{userId}`          | Tek üye ve `ETag` (üyelik sürümü).                                                                                                                                                                                      |
+| PATCH  | `/v1/admin/staff/{userId}`          | `{ role }`; `If-Match` zorunlu. Kendi üyeliği 403, son sahip 409 `LAST_OWNER`, eski sürüm 412.                                                                                                                          |
+| POST   | `/v1/admin/staff/{userId}/revoke`   | Üyeliği kalıcı kapatır (204); `If-Match` zorunlu.                                                                                                                                                                       |
+| GET    | `/v1/admin/invitations`             | Son 200 davet; `state`: `PENDING`, `ACCEPTED`, `REVOKED`, `EXPIRED`. Anahtar hiçbir yanıtta yoktur.                                                                                                                     |
+| POST   | `/v1/admin/invitations`             | `{ email, role }` (201, isteğe bağlı `Idempotency-Key`). Aynı anahtarla tekrarda ikinci davet veya e-posta oluşturulmaz. Adresin açık daveti geri alınır; etkin üye 409 `ALREADY_MEMBER`; sınır 409 `INVITATION_LIMIT`. |
+| POST   | `/v1/admin/invitations/{id}/revoke` | Açık daveti geri alır (204); yoksa 404.                                                                                                                                                                                 |
+| POST   | `/v1/admin/invitations/join`        | Her oturum: `{ token }`; davet bu hesabın adresine ise katılır (200 `{ tenantId, role }`), değilse 404 `TOKEN_INVALID`.                                                                                                 |
 
 Oturumsuz adımlar `/v1/admin/auth/` altındadır, giriş sınır ailesindedir (adres başına kova, gövde okunmadan önce) ve `Origin` ile `X-QR-Panel: 1` ister:
 
@@ -475,3 +475,15 @@ Oturumsuz adımlar `/v1/admin/auth/` altındadır, giriş sınır ailesindedir (
 - **Posta:** kuyruğu worker’ın `mail` komutu `qr_mailer` rolüyle teslim eder ([kararlar.md](kararlar.md) 24). `QR_MAIL_MODE`: `log` (bağlantıyı günlüğe yazar; worker yalnız yerel kipte ve geri dönüş adresindeki panelle çalıştırır) veya `disabled` (varsayılan). `disabled` iken davet oluşturma ve sıfırlama isteği 503 `MAIL_DISABLED` döner, hiçbir kayıt açılmaz.
 - **Sınır:** sıfırlama isteği yazılan adres ve istemci başına kovadan geçer (giriş kovasıyla aynı boyut, ayrı anahtar); veritabanı hesap başına saatte en çok üç sıfırlama üretir, fazlası sessizce düşer. Davet: işletme başına saatte 50 oluşturma ve en çok 100 açık davet (409 `INVITATION_LIMIT`).
 - **Rol:** üyenin zaten sahip olduğu rol yeniden atanırsa hiçbir şey değişmez (200, sürüm ve denetim kaydı aynı kalır).
+
+## Yönetim API’si: denetim kaydı
+
+Denetim kaydı okuma ucu `audit.read` izni ister (yalnız `OWNER`, `@qr/domain`).
+
+| Yöntem | Yol               | Davranış                                                                                                                                   |
+| ------ | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| GET    | `/v1/admin/audit` | Seçili işletmenin `identity.audit_log` kayıtları: `{ items, nextCursor }`. En yeniden eskiye (`occurred_at DESC, id DESC`), `limit` 1–100. |
+
+- **Filtreler:** `entity` (tablo adı, `^[a-z][a-z_]{0,62}$`), `entityId` (1–300 karakter), `actorId` (UUID), `action` (`INSERT`, `UPDATE`, `DELETE`), `from` ve `to` (saat dilimli ISO-8601 zaman damgası; ikisi birlikte verildiğinde `from <= to` ve aralık en çok 90 gün), `limit` (varsayılan 50, en çok 100), `cursor` (opak imleç). Geçersiz parametre veya aralık 400 `INVALID_REQUEST` (`details.fields`) döner.
+- **Satır biçimi:** `{ id, occurredAt, actor, action, entity, entityId, before, after, correlationId }`. `actor` sistem veya sahip aracı yazımlarında `null`, personel yazımlarında `{ id, displayName }` biçimindedir (`displayName` etkin üyeler için `identity.list_members()` üzerinden çözülür; üyeliği kaldırılmış eski personel için `null` kalır).
+- **Gizlilik:** veritabanı tetikleyicisi `identity.audited_tables` izin listesiyle yalnızca izinli sütunları yazar; QR veya davet anahtarı, parola özeti ve tuz hiçbir zaman kayda girmez ve yanıtta yer almaz.

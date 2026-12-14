@@ -1,16 +1,18 @@
 'use client';
 
 import { CURRENCIES, type Currency } from '@qr/domain';
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useI18n } from '../../i18n/context';
 import { apiRequest } from '../../lib/client';
-import { AdminApiError, fieldErrorsOf } from '../../lib/errors';
-import { diffFields, type FieldDiff } from '../../lib/etag';
-import { createIdempotencyKey } from '../../lib/idempotency';
-import type { BranchDto, MenuDto, OptionGroupDto, PageDto, ProductDto } from '../../lib/types';
-import { ConflictBanner, ErrorBanner, FieldError, SuccessBanner } from '../Feedback';
+import { fetchAllPages } from '../../lib/pagination';
+import type { BranchDto, MenuDto, OptionGroupDto, ProductDto } from '../../lib/types';
+import { usePaginatedList } from '../../lib/use-paginated-list';
+import { ErrorBanner, SuccessBanner } from '../Feedback';
+import { ArchiveFilterSelect, SelectField, type ArchiveFilter } from '../FormPrimitives';
+import { LoadMoreBar } from '../ListPrimitives';
 import { useSession } from '../PanelShell';
 import ui from '../ui.module.css';
+import { MenuForm } from './MenuForm';
 import { MenuSectionsPanel } from './MenuSectionsPanel';
 import { MenuTabs } from './MenuTabs';
 
@@ -19,113 +21,66 @@ export function MenusView() {
   const { hasPermission } = useSession();
   const canWrite = hasPermission('menu.write');
 
-  const [menus, setMenus] = useState<MenuDto[]>([]);
   const [products, setProducts] = useState<ProductDto[]>([]);
   const [groups, setGroups] = useState<OptionGroupDto[]>([]);
   const [locales, setLocales] = useState<string[]>(['tr', 'en']);
   const [currency, setCurrency] = useState<Currency>('TRY');
-  const [archived, setArchived] = useState<'exclude' | 'include' | 'only'>('exclude');
+  const [archived, setArchived] = useState<ArchiveFilter>('exclude');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editing, setEditing] = useState<'new' | MenuDto | null>(null);
-  const [name, setName] = useState('');
-  const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<unknown>(undefined);
+  const [actionError, setActionError] = useState<unknown>(undefined);
   const [success, setSuccess] = useState<string | null>(null);
-  const [diffs, setDiffs] = useState<readonly FieldDiff[] | null>(null);
-  const idemKey = useRef(createIdempotencyKey());
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(undefined);
+  const params = useMemo(() => ({ archived }), [archived]);
+  const byId = useCallback((m: MenuDto) => m.id, []);
+  const list = usePaginatedList<MenuDto>('/menus', params, byId);
+
+  const loadRefs = useCallback(async () => {
     try {
-      const [mn, pr, gr, br] = await Promise.all([
-        apiRequest<PageDto<MenuDto>>(`/menus?archived=${archived}&limit=100`),
-        apiRequest<PageDto<ProductDto>>('/products?archived=include&limit=100'),
-        apiRequest<PageDto<OptionGroupDto>>('/option-groups?archived=include&limit=100'),
-        apiRequest<PageDto<BranchDto>>('/branches?limit=100'),
+      const [pr, gr, br] = await Promise.all([
+        fetchAllPages<ProductDto>('/products', { archived: 'include' }),
+        fetchAllPages<OptionGroupDto>('/option-groups', { archived: 'include' }),
+        fetchAllPages<BranchDto>('/branches'),
       ]);
-      setMenus([...mn.data.items]);
-      setProducts([...pr.data.items]);
-      setGroups([...gr.data.items]);
-      const branchLocales = [...new Set(br.data.items.flatMap((b) => [...b.locales]))];
+      setProducts(pr);
+      setGroups(gr);
+      const branchLocales = [...new Set(br.flatMap((b) => [...b.locales]))];
       if (branchLocales.length > 0) setLocales(branchLocales);
-      if (br.data.items[0]) setCurrency(br.data.items[0].currency);
-      setSelectedId((prev) =>
-        prev && mn.data.items.some((m) => m.id === prev) ? prev : (mn.data.items[0]?.id ?? null),
-      );
+      if (br[0]) setCurrency(br[0].currency);
     } catch (err) {
-      setError(err);
-    } finally {
-      setLoading(false);
+      setActionError(err);
     }
-  }, [archived]);
+  }, []);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    void loadRefs();
+  }, [loadRefs]);
 
-  const saveMenu = async (e: FormEvent) => {
-    e.preventDefault();
-    if (pending || !canWrite || !editing) return;
-    setPending(true);
-    setError(undefined);
-    setSuccess(null);
-    setDiffs(null);
-    try {
-      if (editing === 'new') {
-        const { data } = await apiRequest<MenuDto>('/menus', {
-          method: 'POST',
-          idempotencyKey: idemKey.current,
-          body: { name },
-        });
-        idemKey.current = createIdempotencyKey();
-        setSelectedId(data.id);
-      } else {
-        await apiRequest<MenuDto>(`/menus/${editing.id}`, {
-          method: 'PATCH',
-          ifMatch: editing.version,
-          body: { name },
-        });
-      }
-      setEditing(null);
-      setSuccess(i18n.t('app.saved'));
-      await load();
-    } catch (err) {
-      if (err instanceof AdminApiError && err.status === 412 && editing !== 'new') {
-        const fresh = await apiRequest<MenuDto>(`/menus/${editing.id}`).catch(() => null);
-        if (fresh) {
-          setDiffs(diffFields({ name }, { name: fresh.data.name }, ['name']));
-          setEditing(fresh.data);
-          setName(fresh.data.name);
-          return;
-        }
-      }
-      setError(err);
-    } finally {
-      setPending(false);
-    }
-  };
+  useEffect(() => {
+    setSelectedId((prev) =>
+      prev && list.items.some((m) => m.id === prev) ? prev : (list.items[0]?.id ?? null),
+    );
+  }, [list.items]);
 
   const toggleArchive = async (menu: MenuDto) => {
     if (pending || !canWrite) return;
     setPending(true);
-    setError(undefined);
+    setActionError(undefined);
     try {
       await apiRequest(`/menus/${menu.id}/${menu.archivedAt ? 'restore' : 'archive'}`, {
         method: 'POST',
         ifMatch: menu.version,
       });
-      await load();
+      await list.reload();
     } catch (err) {
-      setError(err);
+      setActionError(err);
     } finally {
       setPending(false);
     }
   };
 
-  const selectedMenu = menus.find((m) => m.id === selectedId) ?? null;
-  const fields = fieldErrorsOf(error);
+  const selectedMenu = list.items.find((m) => m.id === selectedId) ?? null;
 
   return (
     <div className={ui.stack}>
@@ -133,87 +88,51 @@ export function MenusView() {
       <MenuTabs />
 
       <div className={`${ui.card} ${ui.row}`}>
-        <div className={ui.field}>
-          <label htmlFor="menus-archived">{i18n.t('filter.archived')}</label>
-          <select
-            id="menus-archived"
-            className={ui.select}
-            value={archived}
-            onChange={(e) => setArchived(e.target.value as 'exclude' | 'include' | 'only')}
-          >
-            <option value="exclude">{i18n.t('filter.archived.exclude')}</option>
-            <option value="include">{i18n.t('filter.archived.include')}</option>
-            <option value="only">{i18n.t('filter.archived.only')}</option>
-          </select>
-        </div>
-        <div className={ui.field}>
-          <label htmlFor="menus-currency">{i18n.t('menu.branchCurrencyHint')}</label>
-          <select
-            id="menus-currency"
-            className={ui.select}
-            value={currency}
-            onChange={(e) => setCurrency(e.target.value as Currency)}
-          >
-            {CURRENCIES.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
-        </div>
+        <ArchiveFilterSelect id="menus-archived" value={archived} onChange={setArchived} />
+        <SelectField
+          id="menus-currency"
+          label={i18n.t('menu.branchCurrencyHint')}
+          value={currency}
+          onChange={(val) => setCurrency(val as Currency)}
+        >
+          {CURRENCIES.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </SelectField>
         {canWrite && (
           <button
             type="button"
             className={`${ui.button} ${ui.primary}`}
-            onClick={() => {
-              setEditing('new');
-              setName('');
-              setDiffs(null);
-              idemKey.current = createIdempotencyKey();
-            }}
+            onClick={() => setEditing('new')}
+            data-testid="new-menu-btn"
           >
             {i18n.t('menu.newMenu')}
           </button>
         )}
       </div>
 
-      <ErrorBanner error={error} />
+      <ErrorBanner error={actionError ?? list.error} />
       <SuccessBanner message={success} />
-      <ConflictBanner diffs={diffs} onDismiss={() => setDiffs(null)} />
 
       {editing && (
-        <form onSubmit={(e) => void saveMenu(e)} className={`${ui.card} ${ui.stack}`} noValidate>
-          <div className={ui.field}>
-            <label htmlFor="menu-name">{i18n.t('menu.menuName')}</label>
-            <input
-              id="menu-name"
-              type="text"
-              className={ui.input}
-              value={name}
-              disabled={pending}
-              onChange={(e) => setName(e.target.value)}
-            />
-            <FieldError message={fields.name} />
-          </div>
-          <div className={ui.inlineActions}>
-            <button type="submit" className={`${ui.button} ${ui.primary}`} disabled={pending}>
-              {pending ? i18n.t('action.saving') : i18n.t('action.save')}
-            </button>
-            <button
-              type="button"
-              className={ui.button}
-              onClick={() => setEditing(null)}
-              disabled={pending}
-            >
-              {i18n.t('action.cancel')}
-            </button>
-          </div>
-        </form>
+        <MenuForm
+          key={editing === 'new' ? 'new' : `${editing.id}-${editing.version}`}
+          menu={editing === 'new' ? undefined : editing}
+          onSaved={async (createdId) => {
+            if (createdId) setSelectedId(createdId);
+            setEditing(null);
+            setSuccess(i18n.t('app.saved'));
+            await list.reload();
+          }}
+          onCancel={() => setEditing(null)}
+        />
       )}
 
-      {loading ? (
+      {list.loading ? (
         <p className={ui.muted}>{i18n.t('app.loading')}</p>
-      ) : menus.length === 0 ? (
+      ) : list.items.length === 0 ? (
         <p className={ui.muted}>{i18n.t('app.empty')}</p>
       ) : (
         <div className={`${ui.card} ${ui.tableWrap}`}>
@@ -226,7 +145,7 @@ export function MenusView() {
               </tr>
             </thead>
             <tbody>
-              {menus.map((menu) => (
+              {list.items.map((menu) => (
                 <tr key={menu.id} data-testid={`menu-row-${menu.id}`}>
                   <td>
                     <strong>{menu.name}</strong>
@@ -251,11 +170,7 @@ export function MenusView() {
                           <button
                             type="button"
                             className={`${ui.button} ${ui.smallBtn}`}
-                            onClick={() => {
-                              setEditing(menu);
-                              setName(menu.name);
-                              setDiffs(null);
-                            }}
+                            onClick={() => setEditing(menu)}
                           >
                             {i18n.t('action.edit')}
                           </button>
@@ -264,6 +179,7 @@ export function MenusView() {
                             className={`${ui.button} ${ui.smallBtn}`}
                             disabled={pending}
                             onClick={() => void toggleArchive(menu)}
+                            data-testid={`archive-menu-${menu.id}`}
                           >
                             {menu.archivedAt ? i18n.t('action.restore') : i18n.t('action.archive')}
                           </button>
@@ -277,6 +193,13 @@ export function MenusView() {
           </table>
         </div>
       )}
+
+      <LoadMoreBar
+        count={list.items.length}
+        hasMore={list.nextCursor !== null}
+        loadingMore={list.loadingMore}
+        onLoadMore={() => void list.loadMore()}
+      />
 
       {selectedMenu && (
         <MenuSectionsPanel

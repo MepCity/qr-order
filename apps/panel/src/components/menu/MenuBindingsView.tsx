@@ -5,13 +5,13 @@ import { useCallback, useEffect, useState } from 'react';
 import { useI18n } from '../../i18n/context';
 import { apiRequest } from '../../lib/client';
 import { AdminApiError } from '../../lib/errors';
+import { fetchAllPages } from '../../lib/pagination';
 import type {
   AreaDto,
   BindingScope,
   BranchDto,
   MenuBindingDto,
   MenuDto,
-  PageDto,
   PointDto,
 } from '../../lib/types';
 import { ErrorBanner, SuccessBanner } from '../Feedback';
@@ -44,17 +44,17 @@ export function MenuBindingsView() {
     setError(undefined);
     try {
       const [br, ar, pt, mn, bd] = await Promise.all([
-        apiRequest<PageDto<BranchDto>>('/branches?limit=100'),
-        apiRequest<PageDto<AreaDto>>('/areas?limit=100'),
-        apiRequest<PageDto<PointDto>>('/points?limit=100'),
-        apiRequest<PageDto<MenuDto>>('/menus?limit=100'),
+        fetchAllPages<BranchDto>('/branches'),
+        fetchAllPages<AreaDto>('/areas'),
+        fetchAllPages<PointDto>('/points'),
+        fetchAllPages<MenuDto>('/menus'),
         apiRequest<{ items: MenuBindingDto[] }>('/menu-bindings'),
       ]);
       const list: BindingTarget[] = [
-        ...br.data.items.map((b) => ({ scope: 'branch' as const, id: b.id, name: b.name })),
-        ...ar.data.items.map((a) => ({ scope: 'area' as const, id: a.id, name: a.name })),
-        ...pt.data.items.map((p) => {
-          const branch = br.data.items.find((b) => b.id === p.branchId);
+        ...br.map((b) => ({ scope: 'branch' as const, id: b.id, name: b.name })),
+        ...ar.map((a) => ({ scope: 'area' as const, id: a.id, name: a.name })),
+        ...pt.map((p) => {
+          const branch = br.find((b) => b.id === p.branchId);
           return {
             scope: 'point' as const,
             id: p.id,
@@ -63,7 +63,7 @@ export function MenuBindingsView() {
         }),
       ];
       setTargets(list);
-      setMenus([...mn.data.items]);
+      setMenus(mn);
       setBindings([...bd.data.items]);
       const initial: Record<string, string> = {};
       for (const b of bd.data.items) initial[`${b.scope}:${b.scopeId}`] = b.menuId;

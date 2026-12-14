@@ -1,0 +1,38 @@
+import type { Message } from './messages';
+
+export const trAudit = {
+  'nav.audit': 'Denetim kaydı',
+  'action.loadMore': 'Daha fazla yükle',
+  'action.loadingMore': 'Yükleniyor…',
+  'action.confirm': 'Onayla',
+  'action.clearFilters': 'Filtreleri temizle',
+  'list.shownCount': { other: '{count} kayıt gösteriliyor' },
+  'qr.replayedNoToken':
+    'Bu QR bağlantısı daha önce oluşturuldu; ham bağlantı güvenlik nedeniyle tekrar gösterilmez.',
+  'settings.sourceInherited': 'Devralınan',
+  'settings.sourceLocal': 'Bu düzeyde tanımlı',
+  'staff.confirmRevokeTitle': 'Üyeliği iptal et',
+  'staff.confirmRevokeBody': '{email} hesabının bu işletmedeki üyeliği kalıcı olarak kaldırılacak.',
+  'account.confirmRevokeOthersTitle': 'Diğer oturumları kapat',
+  'account.confirmRevokeOthersBody': 'Bu oturum dışındaki tüm açık oturumlarınız kapatılacak.',
+
+  'audit.title': 'Denetim kaydı',
+  'audit.ownerOnly': 'Denetim kaydı yalnızca işletme sahipleri (OWNER) içindir.',
+  'audit.entity': 'Kayıt türü',
+  'audit.entityAll': 'Tümü',
+  'audit.entityId': 'Kayıt kimliği',
+  'audit.actor': 'İşlemi yapan',
+  'audit.actorAll': 'Tümü',
+  'audit.actorSystem': 'Sistem',
+  'audit.action': 'İşlem',
+  'audit.actionAll': 'Tümü',
+  'audit.action.INSERT': 'Oluşturma',
+  'audit.action.UPDATE': 'Güncelleme',
+  'audit.action.DELETE': 'Silme',
+  'audit.from': 'Başlangıç',
+  'audit.to': 'Bitiş',
+  'audit.occurredAt': 'Zaman',
+  'audit.changes': 'Değişiklikler',
+  'audit.noChanges': 'Alan değişikliği yok',
+  'audit.applyFilters': 'Filtrele',
+} as const satisfies Readonly<Record<string, Message>>;

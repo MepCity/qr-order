@@ -14,11 +14,11 @@
 ## Ekranlar
 
 - **Kimlik ve hesap:** `/giris`, `/sifre-unuttum`, `/sifre-sifirla`, `/davet` (yeni hesap kabulü ve mevcut hesapla katılım), `/` (işletme seçici ve özet), `/hesap` (işletme değiştirme, parola değişimi, açık oturumlar ve oturum kapatma).
-- **Yapı ve QR:** `/yapi` (marka → şube → alan → servis noktası ağacı; ekleme, düzenleme, arşivleme/geri alma) ve `/yapi/nokta/[id]` (nokta ayrıntısı, QR bağlantısı oluşturma/iptal, tek seferlik ham bağlantı kopyalama ve yazdırılabilir SVG QR çıktısı).
-- **Ayarlar:** `/ayarlar` (işletme, şube, alan ve nokta kapsamında düzenleme; yanında çözülmüş/devralınan değerler; `If-Match` ve 412 çatışma görünümü).
-- **Menü:** `/menu` (ürünler, `q` araması, çok dilli alanlar, `orderable` uyarıları, seçenek grubu bağlama ve sıralama), `/menu/secenekler` (seçenek grupları ve seçenekler, set bileşen ürünü, erişilebilir yukarı/aşağı sıralama), `/menu/menuler` (menüler, bölümler, kalem fiyatları/satış durumu, seçenek ezmeleri), `/menu/baglar` (şube/alan/nokta menü bağları).
-- **Personel:** `/personel` (yalnız `OWNER`; üye rol değişimi, üyelik iptali, davet oluşturma ve iptal).
-- **Denetim kaydı:** API henüz `/v1/admin/audit` ucu sunmadığı için bu adımda eklenmedi.
+- **Yapı ve QR:** `/yapi` (marka → şube → alan → servis noktası ağacı; ekleme, düzenleme, arşivleme/geri alma, imleç tabanlı sayfalama) ve `/yapi/nokta/[id]` (nokta ayrıntısı, `Idempotency-Key` ile QR bağlantısı oluşturma/iptal, tek seferlik ham bağlantı kopyalama ve yazdırılabilir SVG QR çıktısı).
+- **Ayarlar:** `/ayarlar` (işletme, şube, alan ve nokta kapsamında düzenleme; yanında çözülmüş/devralınan değerler ve yerel/devralınan etiketleri; `If-Match` ve 412 çatışma görünümü).
+- **Menü:** `/menu` (ürünler, gecikmeli `q` araması, imleç tabanlı sayfalama, çok dilli alanlar, `orderable` uyarıları, seçenek grubu bağlama ve sıralama), `/menu/secenekler` (seçenek grupları ve seçenekler, set bileşen ürünü, erişilebilir yukarı/aşağı sıralama, imleç sayfalama), `/menu/menuler` (menüler, bölümler, kalem fiyatları/satış durumu, seçenek ezmeleri, imleç sayfalama), `/menu/baglar` (şube/alan/nokta menü bağları).
+- **Personel:** `/personel` (yalnız `OWNER`; üye rol değişimi, onaylı üyelik iptali, `Idempotency-Key` ile davet oluşturma ve iptal).
+- **Denetim kaydı:** `/denetim` (yalnız `OWNER`; `GET /v1/admin/audit` üzerinden filtreler, okunabilir alan değişiklikleri ve imleç tabanlı sayfalama).
 
 ## QR kod üretici (`src/qr/`)
 

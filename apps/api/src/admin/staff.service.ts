@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg';
 import type { StaffRole } from '@qr/domain';
 import { notFound } from '../errors.js';
 import { parse } from '../requests.js';
+import { beginCreate, parseIdempotencyKey } from './idempotency.js';
 import { requireMail } from './mailer.js';
 import { parseIfMatch } from './preconditions.js';
 import type { StaffDatabase } from './staff-database.js';
@@ -171,10 +172,26 @@ export class StaffService {
    * Creates the invitation. The database generates its token and queues the mail; neither this
    * process nor the response ever sees the token.
    */
-  invite(token: string | undefined, raw: unknown, correlation?: string) {
+  invite(token: string | undefined, raw: unknown, rawKey?: string, correlation?: string) {
     return this.db.withStaff(token, correlation, async (db, context) => {
       requirePermission(context, 'staff.manage');
+      const tenantId = context.tenantId;
+      if (tenantId === null) throw notFound('NOT_FOUND');
       const { email, role } = parse(invitationBody, raw);
+      const key = parseIdempotencyKey(rawKey);
+      const request = await beginCreate(db, tenantId, 'invitations', key, {
+        params: {},
+        body: { email, role },
+      });
+      if (request.replay !== undefined) {
+        const { rows } = await db.query<InvitationRow>(
+          'SELECT * FROM identity.list_invitations() WHERE id = $1',
+          [request.replay],
+        );
+        const replayed = rows[0];
+        if (!replayed) throw notFound('NOT_FOUND');
+        return toInvitation(replayed, Date.now());
+      }
       requireMail(this.mail);
       const { rows } = await db.query<InvitationRow>(
         'SELECT * FROM identity.create_invitation($1, $2)',
@@ -182,6 +199,7 @@ export class StaffService {
       );
       const invitation = rows[0];
       if (!invitation) throw new Error('create_invitation returned no row');
+      await request.record(invitation.id);
       return toInvitation(invitation, Date.now());
     });
   }

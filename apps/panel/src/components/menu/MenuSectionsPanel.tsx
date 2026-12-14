@@ -1,19 +1,18 @@
 'use client';
 
 import { localize, type Currency } from '@qr/domain';
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useI18n } from '../../i18n/context';
 import { apiRequest } from '../../lib/client';
-import { AdminApiError, fieldErrorsOf } from '../../lib/errors';
-import { diffFields, type FieldDiff } from '../../lib/etag';
-import { createIdempotencyKey } from '../../lib/idempotency';
-import { canMoveDown, canMoveUp, moveItem } from '../../lib/reorder';
+import { moveItem } from '../../lib/reorder';
 import type { MenuDto, MenuSectionDto, OptionGroupDto, ProductDto } from '../../lib/types';
-import { ConflictBanner, ErrorBanner, FieldError, SuccessBanner } from '../Feedback';
-import { LocalizedInputs, cleanLocalized } from '../LocalizedInputs';
+import { ErrorBanner, SuccessBanner } from '../Feedback';
+import { ArchiveFilterSelect, type ArchiveFilter } from '../FormPrimitives';
+import { ReorderButtons } from '../ReorderButtons';
 import ui from '../ui.module.css';
 import { MenuItemsPanel } from './MenuItemsPanel';
 import { MenuOverridesPanel } from './MenuOverridesPanel';
+import { MenuSectionForm } from './MenuSectionForm';
 
 export function MenuSectionsPanel({
   menu,
@@ -32,16 +31,12 @@ export function MenuSectionsPanel({
 }) {
   const { i18n } = useI18n();
   const [sections, setSections] = useState<MenuSectionDto[]>([]);
-  const [archived, setArchived] = useState<'exclude' | 'include' | 'only'>('exclude');
+  const [archived, setArchived] = useState<ArchiveFilter>('exclude');
   const [selectedSectionId, setSelectedSectionId] = useState<string | null>(null);
   const [editing, setEditing] = useState<'new' | MenuSectionDto | null>(null);
-  const [slug, setSlug] = useState('');
-  const [name, setName] = useState<Record<string, string>>({});
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>(undefined);
   const [success, setSuccess] = useState<string | null>(null);
-  const [diffs, setDiffs] = useState<readonly FieldDiff[] | null>(null);
-  const idemKey = useRef(createIdempotencyKey());
 
   const load = useCallback(async () => {
     setError(undefined);
@@ -61,66 +56,6 @@ export function MenuSectionsPanel({
   useEffect(() => {
     void load();
   }, [load]);
-
-  const startNew = () => {
-    setEditing('new');
-    setSlug('');
-    setName({});
-    setDiffs(null);
-    setError(undefined);
-    idemKey.current = createIdempotencyKey();
-  };
-
-  const startEdit = (sec: MenuSectionDto) => {
-    setEditing(sec);
-    setSlug(sec.id);
-    setName({ ...sec.name });
-    setDiffs(null);
-    setError(undefined);
-  };
-
-  const save = async (e: FormEvent) => {
-    e.preventDefault();
-    if (pending || !canWrite || !editing) return;
-    setPending(true);
-    setError(undefined);
-    setSuccess(null);
-    setDiffs(null);
-    const cleaned = cleanLocalized(name);
-    try {
-      if (editing === 'new') {
-        await apiRequest<MenuSectionDto>(`/menus/${menu.id}/sections`, {
-          method: 'POST',
-          idempotencyKey: idemKey.current,
-          body: { ...(slug.trim() ? { id: slug.trim() } : {}), name: cleaned },
-        });
-        idemKey.current = createIdempotencyKey();
-      } else {
-        await apiRequest<MenuSectionDto>(`/menus/${menu.id}/sections/${editing.id}`, {
-          method: 'PATCH',
-          ifMatch: editing.version,
-          body: { name: cleaned },
-        });
-      }
-      setEditing(null);
-      setSuccess(i18n.t('app.saved'));
-      await load();
-    } catch (err) {
-      if (err instanceof AdminApiError && err.status === 412 && editing !== 'new') {
-        const fresh = await apiRequest<MenuSectionDto>(
-          `/menus/${menu.id}/sections/${editing.id}`,
-        ).catch(() => null);
-        if (fresh) {
-          setDiffs(diffFields({ name: cleaned }, { name: fresh.data.name }, ['name']));
-          startEdit(fresh.data);
-          return;
-        }
-      }
-      setError(err);
-    } finally {
-      setPending(false);
-    }
-  };
 
   const toggleArchive = async (sec: MenuSectionDto) => {
     if (pending || !canWrite) return;
@@ -160,7 +95,6 @@ export function MenuSectionsPanel({
   };
 
   const selectedSection = sections.find((s) => s.id === selectedSectionId) ?? null;
-  const fields = fieldErrorsOf(error);
 
   return (
     <div className={ui.stack}>
@@ -169,18 +103,19 @@ export function MenuSectionsPanel({
           <h2 className={ui.sectionTitle}>
             {i18n.t('menu.sections')} · {menu.name}
           </h2>
-          <select
-            aria-label={i18n.t('filter.archived')}
-            className={ui.select}
+          <ArchiveFilterSelect
+            id="sections-archived"
             value={archived}
-            onChange={(e) => setArchived(e.target.value as 'exclude' | 'include' | 'only')}
-          >
-            <option value="exclude">{i18n.t('filter.archived.exclude')}</option>
-            <option value="include">{i18n.t('filter.archived.include')}</option>
-            <option value="only">{i18n.t('filter.archived.only')}</option>
-          </select>
+            onChange={setArchived}
+            compact
+          />
           {canWrite && (
-            <button type="button" className={`${ui.button} ${ui.primary}`} onClick={startNew}>
+            <button
+              type="button"
+              className={`${ui.button} ${ui.primary}`}
+              onClick={() => setEditing('new')}
+              data-testid="new-section-btn"
+            >
               {i18n.t('menu.newSection')}
             </button>
           )}
@@ -188,47 +123,20 @@ export function MenuSectionsPanel({
 
         <ErrorBanner error={error} />
         <SuccessBanner message={success} />
-        <ConflictBanner diffs={diffs} onDismiss={() => setDiffs(null)} />
 
         {editing && (
-          <form onSubmit={(e) => void save(e)} className={`${ui.card} ${ui.stack}`} noValidate>
-            {editing === 'new' && (
-              <div className={ui.field}>
-                <label htmlFor="sec-id">{i18n.t('menu.productId')}</label>
-                <input
-                  id="sec-id"
-                  type="text"
-                  className={ui.input}
-                  value={slug}
-                  disabled={pending}
-                  onChange={(e) => setSlug(e.target.value)}
-                />
-                <FieldError message={fields.id} />
-              </div>
-            )}
-            <LocalizedInputs
-              idPrefix="sec-name"
-              labelKey="menu.productName"
-              locales={locales}
-              value={name}
-              onChange={setName}
-              disabled={pending}
-              error={fields.name}
-            />
-            <div className={ui.inlineActions}>
-              <button type="submit" className={`${ui.button} ${ui.primary}`} disabled={pending}>
-                {pending ? i18n.t('action.saving') : i18n.t('action.save')}
-              </button>
-              <button
-                type="button"
-                className={ui.button}
-                onClick={() => setEditing(null)}
-                disabled={pending}
-              >
-                {i18n.t('action.cancel')}
-              </button>
-            </div>
-          </form>
+          <MenuSectionForm
+            key={editing === 'new' ? 'new' : `${editing.id}-${editing.version}`}
+            menuId={menu.id}
+            section={editing === 'new' ? undefined : editing}
+            locales={locales}
+            onSaved={async () => {
+              setEditing(null);
+              setSuccess(i18n.t('app.saved'));
+              await load();
+            }}
+            onCancel={() => setEditing(null)}
+          />
         )}
 
         {sections.length === 0 ? (
@@ -270,31 +178,18 @@ export function MenuSectionsPanel({
                           {canWrite && (
                             <>
                               {activeIdx >= 0 && (
-                                <>
-                                  <button
-                                    type="button"
-                                    className={`${ui.button} ${ui.smallBtn}`}
-                                    disabled={pending || !canMoveUp(activeIdx)}
-                                    onClick={() => void reorder(activeIdx, -1)}
-                                  >
-                                    {i18n.t('action.moveUp')}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className={`${ui.button} ${ui.smallBtn}`}
-                                    disabled={
-                                      pending || !canMoveDown(activeIdx, activeSections.length)
-                                    }
-                                    onClick={() => void reorder(activeIdx, 1)}
-                                  >
-                                    {i18n.t('action.moveDown')}
-                                  </button>
-                                </>
+                                <ReorderButtons
+                                  index={activeIdx}
+                                  length={activeSections.length}
+                                  disabled={pending}
+                                  onMove={(delta) => void reorder(activeIdx, delta)}
+                                  testIdPrefix={`section-reorder-${sec.id}`}
+                                />
                               )}
                               <button
                                 type="button"
                                 className={`${ui.button} ${ui.smallBtn}`}
-                                onClick={() => startEdit(sec)}
+                                onClick={() => setEditing(sec)}
                               >
                                 {i18n.t('action.edit')}
                               </button>

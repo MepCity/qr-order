@@ -126,4 +126,207 @@ describe('admin Idempotency-Key (admin_requests)', () => {
     });
     expect([otherMenu.status, otherMenu.data.message]).toEqual([409, 'REQUEST_KEY_REUSED']);
   });
+
+  it('supports Idempotency-Key on QR links: replay omits the raw token and concurrent duplicates create one link', async () => {
+    const { fx, cookie } = await owner();
+    const otherPoint = (
+      await adminCall(api, 'POST', 'points', {
+        cookie,
+        body: { branchId: fx.branchId, kind: 'TABLE', label: { tr: 'Masa 99' } },
+      })
+    ).data;
+
+    const key = randomUUID();
+    const first = await adminCall(api, 'POST', `points/${fx.pointId}/qr-links`, {
+      cookie,
+      headers: { 'Idempotency-Key': key.toUpperCase() },
+    });
+    expect(first.status).toBe(201);
+    expect(first.data.tokenShown).toBe(true);
+    expect(typeof first.data.token).toBe('string');
+    const rawToken = first.data.token as string;
+
+    // Replay returns the same link without the raw token and sets tokenShown: false.
+    const replay = await adminCall(api, 'POST', `points/${fx.pointId}/qr-links`, {
+      cookie,
+      headers: { 'Idempotency-Key': key.toLowerCase() },
+    });
+    expect(replay.status).toBe(201);
+    expect(replay.headers.get('etag')).toBe('"1"');
+    expect(replay.data).toEqual({
+      id: first.data.id,
+      pointId: fx.pointId,
+      state: 'ACTIVE',
+      createdAt: first.data.createdAt,
+      revokedAt: null,
+      version: 1,
+      tokenShown: false,
+    });
+    expect(replay.text).not.toContain(rawToken);
+
+    // Same key on another point or another resource is refused.
+    expect(
+      await adminCall(api, 'POST', `points/${otherPoint.id}/qr-links`, {
+        cookie,
+        headers: { 'Idempotency-Key': key },
+      }),
+    ).toMatchObject({ status: 409, data: { message: 'REQUEST_KEY_REUSED' } });
+
+    // After revoke, replay reflects the updated state and ETag without leaking token.
+    await adminCall(api, 'POST', `qr-links/${first.data.id}/revoke`, {
+      cookie,
+      headers: { 'If-Match': '"1"' },
+    });
+    const afterRevoke = await adminCall(api, 'POST', `points/${fx.pointId}/qr-links`, {
+      cookie,
+      headers: { 'Idempotency-Key': key },
+    });
+    expect(afterRevoke.status).toBe(201);
+    expect(afterRevoke.headers.get('etag')).toBe('"2"');
+    expect(afterRevoke.data).toMatchObject({
+      id: first.data.id,
+      state: 'REVOKED',
+      version: 2,
+      tokenShown: false,
+    });
+    expect('token' in afterRevoke.data).toBe(false);
+
+    // Concurrent duplicate QR link creates: exactly one link row is inserted.
+    const beforeCount = (
+      await su.query<{ n: number }>(
+        'SELECT count(*)::int AS n FROM qr_links WHERE tenant_id = $1 AND point_id = $2',
+        [fx.tenant, otherPoint.id],
+      )
+    ).rows[0]!.n;
+    const raceKey = randomUUID();
+    const results = await Promise.all(
+      [1, 2, 3, 4].map(() =>
+        adminCall(api, 'POST', `points/${otherPoint.id}/qr-links`, {
+          cookie,
+          headers: { 'Idempotency-Key': raceKey },
+        }),
+      ),
+    );
+    const afterCount = (
+      await su.query<{ n: number }>(
+        'SELECT count(*)::int AS n FROM qr_links WHERE tenant_id = $1 AND point_id = $2',
+        [fx.tenant, otherPoint.id],
+      )
+    ).rows[0]!.n;
+    expect(afterCount - beforeCount).toBe(1);
+    const shown = results.filter((r) => r.status === 201 && r.data.tokenShown === true);
+    expect(shown).toHaveLength(1);
+    for (const r of results) {
+      if (r.status === 201) {
+        expect(r.data.id).toBe(shown[0]!.data.id);
+      } else {
+        expect(r.status).toBe(409);
+        expect(r.data.message).toBe('IN_PROGRESS');
+        expect(r.headers.get('retry-after')).toBe('1');
+      }
+    }
+
+    // Deterministic IN_PROGRESS when an earlier transaction still holds the key lock.
+    const lockedKey = randomUUID();
+    await su.query('BEGIN');
+    try {
+      await su.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+        `admin-create:${fx.tenant}:${lockedKey}`,
+      ]);
+      const busy = await adminCall(api, 'POST', `points/${otherPoint.id}/qr-links`, {
+        cookie,
+        headers: { 'Idempotency-Key': lockedKey },
+      });
+      expect(busy).toMatchObject({ status: 409, data: { message: 'IN_PROGRESS' } });
+      expect(busy.headers.get('retry-after')).toBe('1');
+    } finally {
+      await su.query('ROLLBACK');
+    }
+  });
+
+  it('supports Idempotency-Key on invitations: replay creates no second invitation or mail, including concurrent duplicates', async () => {
+    const { fx, cookie } = await owner();
+    const email = `idem-inv-${randomUUID().slice(0, 8)}@example.com`;
+    const key = randomUUID();
+
+    const first = await adminCall(api, 'POST', 'invitations', {
+      cookie,
+      headers: { 'Idempotency-Key': key.toUpperCase() },
+      body: { email: `  ${email.toUpperCase()}  `, role: 'MANAGER' },
+    });
+    expect(first.status).toBe(201);
+
+    const replay = await adminCall(api, 'POST', 'invitations', {
+      cookie,
+      headers: { 'Idempotency-Key': key.toLowerCase() },
+      body: { email, role: 'MANAGER' },
+    });
+    expect(replay.status).toBe(201);
+    expect(replay.data).toEqual(first.data);
+
+    const invCount = await su.query<{ n: number }>(
+      'SELECT count(*)::int AS n FROM identity.invitations WHERE tenant_id = $1 AND email = $2',
+      [fx.tenant, email],
+    );
+    const mailCount = await su.query<{ n: number }>(
+      "SELECT count(*)::int AS n FROM identity.mail_outbox WHERE recipient = $1 AND kind = 'INVITATION'",
+      [email],
+    );
+    expect(invCount.rows).toEqual([{ n: 1 }]);
+    expect(mailCount.rows).toEqual([{ n: 1 }]);
+
+    // Same key with different role or email -> 409 REQUEST_KEY_REUSED.
+    for (const badBody of [
+      { email, role: 'STAFF' },
+      { email: `other-${randomUUID().slice(0, 8)}@example.com`, role: 'MANAGER' },
+    ]) {
+      const reused = await adminCall(api, 'POST', 'invitations', {
+        cookie,
+        headers: { 'Idempotency-Key': key },
+        body: badBody,
+      });
+      expect(reused).toMatchObject({ status: 409, data: { message: 'REQUEST_KEY_REUSED' } });
+    }
+
+    // Concurrent duplicate invitations with one key create exactly one invitation and one mail.
+    const raceEmail = `race-inv-${randomUUID().slice(0, 8)}@example.com`;
+    const raceKey = randomUUID();
+    const results = await Promise.all(
+      [1, 2, 3, 4].map(() =>
+        adminCall(api, 'POST', 'invitations', {
+          cookie,
+          headers: { 'Idempotency-Key': raceKey },
+          body: { email: raceEmail, role: 'STAFF' },
+        }),
+      ),
+    );
+    const created = results.filter((r) => r.status === 201);
+    expect(created.length).toBeGreaterThanOrEqual(1);
+    const createdId = created[0]!.data.id as string;
+    for (const r of results) {
+      if (r.status === 201) {
+        expect(r.data.id).toBe(createdId);
+      } else {
+        expect(r.status).toBe(409);
+        expect(r.data.message).toBe('IN_PROGRESS');
+        expect(r.headers.get('retry-after')).toBe('1');
+      }
+    }
+    expect(
+      (
+        await su.query<{ n: number }>(
+          'SELECT count(*)::int AS n FROM identity.invitations WHERE tenant_id = $1 AND email = $2',
+          [fx.tenant, raceEmail],
+        )
+      ).rows,
+    ).toEqual([{ n: 1 }]);
+    expect(
+      (
+        await su.query<{ n: number }>(
+          "SELECT count(*)::int AS n FROM identity.mail_outbox WHERE recipient = $1 AND kind = 'INVITATION'",
+          [raceEmail],
+        )
+      ).rows,
+    ).toEqual([{ n: 1 }]);
+  });
 });

@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { checkAccessibility, expect, seedRecord, test, webOrigin } from './fixtures';
+import { verifyQrSvgWithBarcodeDetector } from './helpers';
 
 test.describe('structure, QR links, guest price change (T10), OPEN_VISITS, and 412 conflicts', () => {
   test('creates brand -> branch -> area -> point -> QR link, guest opens it, revoke breaks it', async ({
@@ -66,44 +67,7 @@ test.describe('structure, QR links, guest price change (T10), OPEN_VISITS, and 4
       new RegExp('^' + webOrigin().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '/q/'),
     );
     await expect(ownerPage.getByTestId('qr-svg').locator('path')).toHaveAttribute('d', /^M\d+/);
-
-    // If Chrome ships native BarcodeDetector (e.g. macOS Vision), verify the rendered SVG scans to guestUrl.
-    const detected = await ownerPage.evaluate(async () => {
-      const ctor = (
-        window as {
-          BarcodeDetector?: new (opts: { formats: string[] }) => {
-            detect: (src: ImageBitmapSource) => Promise<{ rawValue: string }[]>;
-          };
-        }
-      ).BarcodeDetector;
-      if (!ctor) return null;
-      const svgEl = document.querySelector('[data-testid="qr-svg"]');
-      if (!svgEl) return null;
-      const xml = new XMLSerializer().serializeToString(svgEl);
-      const blob = new Blob([xml], { type: 'image/svg+xml;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      try {
-        const img = new Image();
-        img.src = url;
-        await img.decode();
-        const canvas = document.createElement('canvas');
-        canvas.width = 360;
-        canvas.height = 360;
-        const ctx = canvas.getContext('2d')!;
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, 360, 360);
-        ctx.drawImage(img, 0, 0, 360, 360);
-        const results = await new ctor({ formats: ['qr_code'] }).detect(canvas);
-        return results[0]?.rawValue ?? '';
-      } catch {
-        return null;
-      } finally {
-        URL.revokeObjectURL(url);
-      }
-    });
-    if (detected !== null) {
-      expect(detected).toBe(guestUrl);
-    }
+    await verifyQrSvgWithBarcodeDetector(ownerPage, guestUrl, info);
 
     // Guest opens the newly created QR link on the storefront origin
     const guestCtx = await browser.newContext();

@@ -41,10 +41,16 @@ export class QrLinksController {
   @Header('Cache-Control', 'no-store')
   async create(
     @Headers('cookie') cookie: string | undefined,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
     @Param('id') pointId: string,
     @Res({ passthrough: true }) res: ServerResponse,
   ) {
-    const created = await this.qrLinks.create(this.token(cookie), pointId, requestIdOf(res));
+    const created = await this.qrLinks.create(
+      this.token(cookie),
+      pointId,
+      idempotencyKey,
+      requestIdOf(res),
+    );
     setEtag(res, created.version);
     return created;
   }

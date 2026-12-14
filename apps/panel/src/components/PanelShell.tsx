@@ -19,6 +19,7 @@ import { apiRequest, setUnauthorizedHandler } from '../lib/client';
 import type { Me } from '../lib/types';
 import { ErrorBanner } from './Feedback';
 import styles from './PanelShell.module.css';
+import { TenantPickerCard } from './TenantPickerCard';
 import ui from './ui.module.css';
 
 interface SessionContextValue {
@@ -117,6 +118,13 @@ export function PanelShell({ initialMe, children }: { initialMe: Me; children: R
         match: (p) => p.startsWith('/personel'),
       });
     }
+    if (hasPermission('audit.read')) {
+      items.push({
+        href: '/denetim',
+        label: i18n.t('nav.audit'),
+        match: (p) => p.startsWith('/denetim'),
+      });
+    }
     items.push({
       href: '/hesap',
       label: i18n.t('nav.account'),
@@ -212,24 +220,11 @@ export function PanelShell({ initialMe, children }: { initialMe: Me; children: R
           </div>
         )}
         {needsTenant ? (
-          <section className={ui.card} data-testid="tenant-picker">
-            <h1 className={ui.pageTitle}>{i18n.t('overview.selectTenantTitle')}</h1>
-            <p className={ui.muted}>{i18n.t('overview.selectTenantBody')}</p>
-            <div className={ui.stack}>
-              {me.memberships.map((m) => (
-                <div key={m.tenantId} className={ui.inlineActions}>
-                  <button
-                    type="button"
-                    className={`${ui.button} ${ui.primary}`}
-                    disabled={busy}
-                    onClick={() => void switchTenant(m.tenantId)}
-                  >
-                    {m.name} ({i18n.t(`role.${m.role}`)})
-                  </button>
-                </div>
-              ))}
-            </div>
-          </section>
+          <TenantPickerCard
+            memberships={me.memberships}
+            busy={busy}
+            onSelect={(tenantId) => void switchTenant(tenantId)}
+          />
         ) : (
           <div key={me.tenant?.id ?? 'none'}>{children}</div>
         )}
