@@ -269,13 +269,13 @@ Bağımsız Opus incelemesi E3'ü ve önceki düzeltme turlarını (borç P6, R6
 
 Bağımsız Opus incelemesi kritik bulgu çıkarmadı; rol sınırları, işletme ayrımı ve fazla tahsilat koruması sağlam bulundu. İki yüksek bulgu (tutar uyuşmazlığında askıda kalan ödeme, ön ödemede süresiz meşgul masa) ve diğerleri commit öncesinde düzeltildi.
 
-| No  | Önem | Bulgu                                                                                                                                                                                                        | Çözüm                                                                         | Aşama | Durum |
-| --- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- | ----- | ----- |
-| W1  | O    | İnceleme sonrası düzeltmeler (kararlar 55–58) ayrıca bağımsız incelenmedi.                                                                                                                                   | G kapanış incelemesinin kapsamına alınır.                                     | G     | Açık  |
-| W2  | D    | Düzeltmelerde "önce başarısız test" sırası tutulmadı; yerine altı kasıtlı hata denendi ve her biri en az bir testi düşürdü.                                                                                  | Kapanış incelemesinde test yeterliliği yeniden değerlendirilir.               | G     | Açık  |
-| W3  | D    | Gün sonu raporunun `captures` alanı yalnız birim düzeyinde sınandı; rastgele koşu `ledger_day_orders` toplamını defterle karşılaştırıyor. Kapanış sonrası tahsil rastgele koşuda sayımla zorunlu tutulmuyor. | G2'de rapor ucu testleriyle kapatılır.                                        | G     | Açık  |
-| W4  | D    | Ödeme hata adlarının HTTP eşlemeleri (`payments_*`, `refunds_*`, `payment_accounts_*`) uçlarla birlikte G2'de gelir.                                                                                         | G2.                                                                           | G     | Açık  |
-| W5  | D    | Bir kez Chrome süreci çöktüğü için panel tarayıcı testi düştü (`Mach rendezvous failed`); yeniden koşuda geçti. Makinede aynı anda başka ağır iş çalışıyordu.                                                | Yinelenirse tarayıcı testlerine tek yeniden deneme eklenmesi değerlendirilir. | I     | Açık  |
+| No  | Önem | Bulgu                                                                                                                                                                                                        | Çözüm                                                                         | Aşama | Durum               |
+| --- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- | ----- | ------------------- |
+| W1  | O    | İnceleme sonrası düzeltmeler (kararlar 55–58) ayrıca bağımsız incelenmedi.                                                                                                                                   | G kapanış incelemesinin kapsamına alınır.                                     | G     | Açık                |
+| W2  | D    | Düzeltmelerde "önce başarısız test" sırası tutulmadı; yerine altı kasıtlı hata denendi ve her biri en az bir testi düşürdü.                                                                                  | Kapanış incelemesinde test yeterliliği yeniden değerlendirilir.               | G     | Açık                |
+| W3  | D    | Gün sonu raporunun `captures` alanı yalnız birim düzeyinde sınandı; rastgele koşu `ledger_day_orders` toplamını defterle karşılaştırıyor. Kapanış sonrası tahsil rastgele koşuda sayımla zorunlu tutulmuyor. | G2'de rapor ucu testleriyle kapatılır.                                        | G     | Açık                |
+| W4  | D    | Ödeme hata adlarının HTTP eşlemeleri (`payments_*`, `refunds_*`, `payment_accounts_*`) uçlarla birlikte G2'de gelir.                                                                                         | G2.                                                                           | G     | Kapandı (`b6c7d5c`) |
+| W5  | D    | Bir kez Chrome süreci çöktüğü için panel tarayıcı testi düştü (`Mach rendezvous failed`); yeniden koşuda geçti. Makinede aynı anda başka ağır iş çalışıyordu.                                                | Yinelenirse tarayıcı testlerine tek yeniden deneme eklenmesi değerlendirilir. | I     | Açık                |
 
 ## G2a ödeme hizmeti ve simülatör (`902bc3e`, 14 Aralık 2026)
 
@@ -289,6 +289,18 @@ Bağımsız Opus incelemesi kritik bulgu çıkarmadı; mühürleme, imza doğrul
 | X4  | D    | Geçersiz olay sayacı hizmet örneği başına bellekte tutuluyor; çok örnekli çalışmada eşik örnek başınadır.                                       | İzleme (I) ile ortak ölçüye taşınır.                                       | I     | Açık  |
 | X5  | O    | Gerçek sağlayıcıda iade sorgusu yoksa belirsiz iade yalnız personel kararıyla kapanır (karar 60); iyzico ve PayTR'nin bu yeteneği doğrulanmadı. | G4 kapı koşulu: test ortamında iade sorgusu sınanır.                       | G4    | Açık  |
 | X6  | D    | Simülatör ödeme sayfası tarayıcıda elle denenmedi; yalnız HTTP düzeyinde testli.                                                                | G3 tarayıcı testleri ve demo denemesi.                                     | G     | Açık  |
+
+## G2b ödeme uçları (`b6c7d5c`, 14 Aralık 2026)
+
+Uçları Neon yazdı; bağımsız Opus incelemesi kritik açık bulmadı. Üç engelleyici bulgu (eksik olumsuz testler, eksik sürüm ve doğrulama testleri, elle iade yinelemesinde çift kayıt riski) ve diğerleri commit öncesinde Opus tarafından düzeltildi; sözleşmeye `refund_detail`, `payment_by_return` ve ödeme listesinde durum süzgeci eklendi.
+
+| No  | Önem | Bulgu                                                                                                             | Çözüm                                             | Aşama | Durum |
+| --- | ---- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ----- | ----- |
+| Y1  | O    | İnceleme sonrası düzeltmeler ve üç sözleşme eki ayrıca bağımsız incelenmedi.                                      | G kapanış incelemesinin kapsamına alınır.         | G     | Açık  |
+| Y2  | D    | Ödeme hesabını kapatma ile güncelleme aynı anda gelirse güncelleme yeni hesap açabilir (dar yarış).               | Hesap yazımı işletme satırı kilidi altına alınır. | G     | Açık  |
+| Y3  | D    | `refund_detail` için sorgu planı testi yok (birincil anahtarla arama).                                            | Plan testine eklenir.                             | G     | Açık  |
+| Y4  | D    | `payments-e2e-support.ts` 324 satır.                                                                              | Bölünür.                                          | G     | Açık  |
+| Y5  | O    | `QR_PAYMENTS_RETURN_BASE` API ve ödeme hizmetinde aynı olmalı; açılışta denetlenemiyor, yalnız README'de yazıyor. | Dağıtım yapılandırmasında tek kaynaktan üretilir. | I     | Açık  |
 
 ## Dış denetim (`a91ada8`, 14 Aralık 2026)
 
