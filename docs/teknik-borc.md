@@ -277,6 +277,19 @@ Bağımsız Opus incelemesi kritik bulgu çıkarmadı; rol sınırları, işletm
 | W4  | D    | Ödeme hata adlarının HTTP eşlemeleri (`payments_*`, `refunds_*`, `payment_accounts_*`) uçlarla birlikte G2'de gelir.                                                                                         | G2.                                                                           | G     | Açık  |
 | W5  | D    | Bir kez Chrome süreci çöktüğü için panel tarayıcı testi düştü (`Mach rendezvous failed`); yeniden koşuda geçti. Makinede aynı anda başka ağır iş çalışıyordu.                                                | Yinelenirse tarayıcı testlerine tek yeniden deneme eklenmesi değerlendirilir. | I     | Açık  |
 
+## G2a ödeme hizmeti ve simülatör (`902bc3e`, 14 Aralık 2026)
+
+Bağımsız Opus incelemesi kritik bulgu çıkarmadı; mühürleme, imza doğrulama ve "internetten tahsil üretilemez" kuralı sağlam bulundu. Bir yüksek bulgu (kullanılamayan hesabın olay kuyruğunu aç bırakması) ve diğerleri commit öncesinde düzeltildi.
+
+| No  | Önem | Bulgu                                                                                                                                           | Çözüm                                                                      | Aşama | Durum |
+| --- | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ----- | ----- |
+| X1  | O    | İnceleme sonrası düzeltmeler (kira jetonu, adil sıra, iade çözümü, kararlar 59–61) ayrıca bağımsız incelenmedi.                                 | G kapanış incelemesinin kapsamına alınır.                                  | G     | Açık  |
+| X2  | O    | Düzeltme testlerinin düzeltmeden önce düştüğü yalnız birinde görüldü; diğerleri tasarımdan çıkarıldı.                                           | Kapanış incelemesinde kasıtlı hata denemeleriyle test yeterliliği sınanır. | G     | Açık  |
+| X3  | D    | "İki hizmet örneği ve yavaş sağlayıcı" testi zamanlamaya bağlı; üç ardışık tam koşuda geçti.                                                    | Titrerse sağlayıcı gecikmesi olaya bağlanır.                               | I     | Açık  |
+| X4  | D    | Geçersiz olay sayacı hizmet örneği başına bellekte tutuluyor; çok örnekli çalışmada eşik örnek başınadır.                                       | İzleme (I) ile ortak ölçüye taşınır.                                       | I     | Açık  |
+| X5  | O    | Gerçek sağlayıcıda iade sorgusu yoksa belirsiz iade yalnız personel kararıyla kapanır (karar 60); iyzico ve PayTR'nin bu yeteneği doğrulanmadı. | G4 kapı koşulu: test ortamında iade sorgusu sınanır.                       | G4    | Açık  |
+| X6  | D    | Simülatör ödeme sayfası tarayıcıda elle denenmedi; yalnız HTTP düzeyinde testli.                                                                | G3 tarayıcı testleri ve demo denemesi.                                     | G     | Açık  |
+
 ## Dış denetim (`a91ada8`, 14 Aralık 2026)
 
 İkinci yapay zekânın bağımsız denetimi. Dört bulgu kendi testleriyle gösterildi; ilgili kod ana oturumca okunarak doğrulandı. C aşaması bu kalemler kapanmadan kapatılmaz.
