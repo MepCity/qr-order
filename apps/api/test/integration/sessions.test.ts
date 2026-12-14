@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { client, fixture, owned, sha, tenantOf, tokenOf, useApi } from './support.js';
+import { client, finishWork, fixture, owned, sha, tenantOf, tokenOf, useApi } from './support.js';
 
 const api = useApi();
 const { request, guest, submit, cartFor } = client(api);
@@ -17,6 +17,7 @@ describe('sessions', () => {
     const cart = await cartFor(v.token);
     const r = await submit(v.token, a, cart);
     expect(r.status).toBe(201);
+    await finishWork(api, v.tenant, v.pointId);
     await owned(api, v.tenant, 'UPDATE visits SET closed_at = now() WHERE point_id = $1', [
       v.pointId,
     ]);

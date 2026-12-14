@@ -266,6 +266,38 @@ export async function fixture(api: Api, options: FixtureOptions = {}): Promise<F
   };
 }
 
+/**
+ * Ends the work at the point's open visit as staff would (stage E staff API): live tickets are
+ * served, which completes their rounds, and waiting rounds rejected. A busy visit is never
+ * closed, by staff, the cleanup job or a new guest's scan (close_guard, 0009_operations.sql), so
+ * tests that close or age a visit with orders on it finish its work first.
+ */
+export async function finishWork(api: Api, tenant: string, pointId: string) {
+  const open = 'SELECT id FROM visits WHERE point_id = $1 AND closed_at IS NULL';
+  for (const [from, to] of [
+    ['NEW', 'IN_PROGRESS'],
+    ['IN_PROGRESS', 'READY'],
+    ['READY', 'SERVED'],
+  ])
+    await owned(
+      api,
+      tenant,
+      `UPDATE tickets SET state = $2, started_at = coalesce(started_at, now()),
+         ready_at = CASE WHEN $2 IN ('READY', 'SERVED') THEN coalesce(ready_at, now()) END,
+         served_at = CASE WHEN $2 = 'SERVED' THEN now() END
+       WHERE state = $3 AND visit_id IN (${open})`,
+      [pointId, to, from],
+    );
+  await owned(
+    api,
+    tenant,
+    `UPDATE rounds SET state = 'REJECTED', ended_at = now(), end_reason = 'test'
+     WHERE state IN ('AWAITING_STAFF', 'AWAITING_ROOM_APPROVAL', 'AWAITING_PAYMENT')
+       AND visit_id IN (${open})`,
+    [pointId],
+  );
+}
+
 /** Moves a visit's clock back by `minutes`, as if nothing had happened at it since. */
 export async function ageVisit(api: Api, tenant: string, pointId: string, minutes: number) {
   await owned(

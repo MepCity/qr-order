@@ -15,21 +15,37 @@ CREATE TABLE visits (
   tenant_id uuid NOT NULL,
   id uuid NOT NULL,
   point_id uuid NOT NULL,
+  -- The point's branch, filled in by visits_hold_hierarchy (a point never changes branch). Left
+  -- NULL only for a point that does not exist, which the foreign key then refuses.
+  branch_id uuid,
   mode text NOT NULL DEFAULT 'STAFF' CHECK (mode IN ('AUTO', 'STAFF', 'STAY')),
   -- Mirrors IDLE_MINUTES in @qr/domain.
   idle_minutes integer CHECK (idle_minutes BETWEEN 5 AND 1440),
+  -- Raised by visits_version (0009_operations.sql) when the visit opens or closes, not on
+  -- activity, so a guest's activity never invalidates a staff If-Match.
+  version integer NOT NULL DEFAULT 1,
   opened_at timestamptz NOT NULL DEFAULT now(),
+  -- The staff user who opened or closed it; NULL for the guest API, the cleanup job and tooling.
+  opened_by uuid,
   last_activity_at timestamptz NOT NULL DEFAULT now(),
   closed_at timestamptz,
+  closed_by uuid,
+  -- Why a visit closed with an amount still due (close_visit, 0010_operations_api.sql).
+  close_reason text CONSTRAINT visits_close_reason_text
+    CHECK (btrim(close_reason) <> '' AND char_length(close_reason) <= 200),
   PRIMARY KEY (tenant_id, id),
   -- Lets a round prove that it was ordered at its visit's point.
   UNIQUE (tenant_id, id, point_id),
   CHECK ((mode = 'AUTO') = (idle_minutes IS NOT NULL)),
   CHECK (last_activity_at >= opened_at),
   CHECK (closed_at >= last_activity_at),
-  FOREIGN KEY (tenant_id, point_id) REFERENCES service_points (tenant_id, id)
+  CHECK (closed_at IS NOT NULL OR (closed_by IS NULL AND close_reason IS NULL)),
+  FOREIGN KEY (tenant_id, point_id) REFERENCES service_points (tenant_id, id),
+  FOREIGN KEY (tenant_id, branch_id) REFERENCES branches (tenant_id, id)
 );
 CREATE UNIQUE INDEX visits_one_open ON visits (tenant_id, point_id) WHERE closed_at IS NULL;
+-- Open visits of a branch (staff bill list).
+CREATE INDEX visits_branch_open ON visits (tenant_id, branch_id, opened_at) WHERE closed_at IS NULL;
 CREATE INDEX visits_point ON visits (tenant_id, point_id, opened_at);
 -- The cleanup job scans open AUTO visits of every tenant by age.
 CREATE INDEX visits_idle ON visits (last_activity_at) WHERE closed_at IS NULL AND mode = 'AUTO';
@@ -82,6 +98,7 @@ BEGIN
   SELECT p.area_id, p.branch_id, p.archived_at INTO place FROM public.service_points AS p
   WHERE (p.tenant_id, p.id) = (NEW.tenant_id, NEW.point_id)
   FOR SHARE;
+  NEW.branch_id := place.branch_id;
   IF FOUND AND (place.archived_at IS NOT NULL
       OR NOT public.hold_ancestors(NEW.tenant_id, place.area_id, place.branch_id, NULL)) THEN
     RAISE EXCEPTION 'a visit needs a live service point'
@@ -219,21 +236,46 @@ CREATE TABLE rounds (
   settings_version text NOT NULL CHECK (settings_version ~ '^[a-f0-9]{32}$'),
   -- ResolvedSettings (@qr/domain) as applied to this round.
   settings jsonb NOT NULL CHECK (jsonb_typeof(settings) = 'object'),
-  state text NOT NULL CHECK (state IN ('AWAITING_PAYMENT', 'AWAITING_ROOM_APPROVAL', 'AWAITING_STAFF')),
+  -- Mirrors ROUND_STATES in @qr/domain; the state machine is in 0009_operations.sql.
+  state text NOT NULL CONSTRAINT rounds_state CHECK (state IN ('AWAITING_PAYMENT',
+    'AWAITING_ROOM_APPROVAL', 'AWAITING_STAFF', 'ACCEPTED', 'COMPLETED', 'REJECTED', 'CANCELLED',
+    'WITHDRAWN')),
   -- Equal to the sum of the lines; checked at commit by round_total_matches_lines.
   total_minor bigint NOT NULL CHECK (total_minor > 0),
   note text NOT NULL CHECK (char_length(note) <= 300),
   created_at timestamptz NOT NULL DEFAULT now(),
+  -- Short number staff call the round by: per branch and business day, from 1. NULL until the
+  -- transaction that recorded the round commits (feed_assign, 0009_operations.sql).
+  -- Server-controlled like everything below.
+  business_day date NOT NULL,
+  number integer CHECK (number > 0),
+  version integer NOT NULL DEFAULT 1,
+  -- Transition stamps (0009_operations.sql). *_by is the staff user, NULL for the database itself
+  -- (automatic acceptance, completion) and for the guest (withdrawal).
+  accepted_at timestamptz,
+  accepted_by uuid,
+  -- An outside reference given with a room charge approval (PMS folio, stage H).
+  approval_ref text CONSTRAINT rounds_approval_ref
+    CHECK (btrim(approval_ref) <> '' AND char_length(approval_ref) <= 64),
+  completed_at timestamptz,
+  ended_at timestamptz,
+  ended_by uuid,
+  end_reason text CONSTRAINT rounds_end_reason
+    CHECK (btrim(end_reason) <> '' AND char_length(end_reason) <= 200),
   PRIMARY KEY (tenant_id, id),
   -- Idempotency is scoped to the visit, not the session: tabs of one browser that copied the
   -- same draft open separate sessions but send its one key (docs/kararlar.md 13).
   CONSTRAINT rounds_request_key_per_visit UNIQUE (tenant_id, visit_id, request_key),
-  -- The state a round starts in follows from its payment method. Mirrors initialRoundState in
-  -- @qr/domain, the source of truth (a schema test compares the two). Stage E adds later states.
-  CONSTRAINT rounds_state_follows_method CHECK (state = CASE payment_method
-    WHEN 'ONLINE' THEN 'AWAITING_PAYMENT'
-    WHEN 'ROOM_CHARGE' THEN 'AWAITING_ROOM_APPROVAL'
-    ELSE 'AWAITING_STAFF' END),
+  CONSTRAINT rounds_number_per_day UNIQUE (tenant_id, branch_id, business_day, number),
+  -- Each stamp belongs to the states that went through its transition. A rejection or
+  -- cancellation always says why; a withdrawal by the guest never does.
+  CONSTRAINT rounds_stamps CHECK (
+    (accepted_at IS NOT NULL) = (state IN ('ACCEPTED', 'COMPLETED', 'CANCELLED'))
+    AND (completed_at IS NOT NULL) = (state = 'COMPLETED')
+    AND (ended_at IS NOT NULL) = (state IN ('REJECTED', 'CANCELLED', 'WITHDRAWN'))
+    AND (end_reason IS NOT NULL) = (state IN ('REJECTED', 'CANCELLED'))
+    AND (accepted_by IS NULL OR accepted_at IS NOT NULL)
+    AND (ended_by IS NULL OR ended_at IS NOT NULL)),
   FOREIGN KEY (tenant_id, visit_id, guest_id) REFERENCES guests (tenant_id, visit_id, id),
   FOREIGN KEY (tenant_id, visit_id, point_id) REFERENCES visits (tenant_id, id, point_id),
   FOREIGN KEY (tenant_id, branch_id) REFERENCES branches (tenant_id, id),
@@ -246,8 +288,39 @@ CREATE INDEX rounds_guest ON rounds (tenant_id, guest_id);
 CREATE INDEX rounds_point ON rounds (tenant_id, point_id, created_at);
 CREATE INDEX rounds_branch ON rounds (tenant_id, branch_id, created_at);
 CREATE INDEX rounds_menu ON rounds (tenant_id, menu_id);
+-- Rounds waiting for staff, room approval or payment (the staff inbox).
+CREATE INDEX rounds_awaiting ON rounds (tenant_id, branch_id, created_at)
+  WHERE state IN ('AWAITING_PAYMENT', 'AWAITING_ROOM_APPROVAL', 'AWAITING_STAFF');
 ALTER TABLE rounds ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON rounds USING (tenant_id = (SELECT current_tenant()));
+
+-- The state a round starts in follows from its payment method; everything a later transition
+-- stamps starts empty. Mirrors initialRoundState in @qr/domain, the source of truth (a schema
+-- test compares the two). Checked at insert only: later states belong to the transitions of
+-- 0009_operations.sql, and no role but the owner may update rounds at all.
+CREATE FUNCTION round_initial_state() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog
+AS $$
+BEGIN
+  IF NEW.state IS DISTINCT FROM (CASE NEW.payment_method
+      WHEN 'ONLINE' THEN 'AWAITING_PAYMENT'
+      WHEN 'ROOM_CHARGE' THEN 'AWAITING_ROOM_APPROVAL'
+      ELSE 'AWAITING_STAFF' END) THEN
+    RAISE EXCEPTION 'a % round starts in another state than %', NEW.payment_method, NEW.state
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'rounds_state_follows_method';
+  END IF;
+  NEW.accepted_at := NULL;
+  NEW.accepted_by := NULL;
+  NEW.approval_ref := NULL;
+  NEW.completed_at := NULL;
+  NEW.ended_at := NULL;
+  NEW.ended_by := NULL;
+  NEW.end_reason := NULL;
+  RETURN NEW;
+END
+$$;
+CREATE TRIGGER initial_state BEFORE INSERT ON rounds
+  FOR EACH ROW EXECUTE FUNCTION round_initial_state();
 
 -- Admits a new round only for an open, usable visit at its point and a live session of that visit
 -- (the visit row is locked FOR NO KEY UPDATE until commit, so nobody closes it meanwhile and a
@@ -469,7 +542,7 @@ BEGIN
   RETURN NULL;
 END
 $$;
-CREATE CONSTRAINT TRIGGER total_matches_lines AFTER INSERT OR UPDATE ON rounds
+CREATE CONSTRAINT TRIGGER total_matches_lines AFTER INSERT OR UPDATE OF total_minor ON rounds
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION round_total_matches_lines();
 CREATE CONSTRAINT TRIGGER total_matches_lines AFTER INSERT OR UPDATE OR DELETE ON lines
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION round_total_matches_lines();
@@ -485,9 +558,12 @@ CREATE TABLE outbox (
   created_at timestamptz NOT NULL DEFAULT now(),
   processed_at timestamptz CHECK (processed_at >= created_at),
   attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  -- One row per event, however often the change that reports it is retried: a round has one
+  -- ROUND_SUBMITTED but may have several LINE_VOIDED. Filled in by outbox_dedupe when a writer
+  -- leaves it out: the event type and its round, else the event's own id.
+  dedupe_key text NOT NULL CHECK (char_length(dedupe_key) BETWEEN 1 AND 200),
   PRIMARY KEY (tenant_id, id),
-  -- One event of each type per round, however often the order request is retried.
-  UNIQUE (tenant_id, round_id, event_type),
+  CONSTRAINT outbox_dedupe UNIQUE (tenant_id, dedupe_key),
   -- Round events always name their round, and their payload names the same one.
   CHECK (
     event_type NOT LIKE 'ROUND\_%'
@@ -496,8 +572,20 @@ CREATE TABLE outbox (
   FOREIGN KEY (tenant_id, round_id) REFERENCES rounds (tenant_id, id)
 );
 CREATE INDEX outbox_pending ON outbox (created_at) WHERE processed_at IS NULL;
+CREATE INDEX outbox_round ON outbox (tenant_id, round_id) WHERE round_id IS NOT NULL;
 ALTER TABLE outbox ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON outbox USING (tenant_id = (SELECT current_tenant()));
+
+CREATE FUNCTION outbox_dedupe() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog
+AS $$
+BEGIN
+  NEW.dedupe_key := coalesce(NEW.dedupe_key,
+    NEW.event_type || ':' || coalesce(NEW.round_id::text, NEW.id::text));
+  RETURN NEW;
+END
+$$;
+CREATE TRIGGER dedupe BEFORE INSERT ON outbox FOR EACH ROW EXECUTE FUNCTION outbox_dedupe();
 
 -- The ROUND_SUBMITTED event of every round, written by the database from the round row itself, so
 -- no writer can forge its content (the total is the round's, which must match its lines at
@@ -506,10 +594,10 @@ CREATE FUNCTION round_submitted_event() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog
 AS $$
 BEGIN
-  INSERT INTO public.outbox (tenant_id, id, event_type, round_id, payload)
+  INSERT INTO public.outbox (tenant_id, id, event_type, round_id, payload, dedupe_key)
   VALUES (NEW.tenant_id, gen_random_uuid(), 'ROUND_SUBMITTED', NEW.id, jsonb_build_object(
     'roundId', NEW.id, 'visitId', NEW.visit_id, 'pointId', NEW.point_id,
-    'totalMinor', NEW.total_minor, 'state', NEW.state));
+    'totalMinor', NEW.total_minor, 'state', NEW.state), 'ROUND_SUBMITTED:' || NEW.id);
   RETURN NULL;
 END
 $$;

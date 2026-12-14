@@ -29,7 +29,7 @@ export async function guestMenu(db: PoolClient, p: Point, choice: LocaleChoice) 
     at: new Date(),
   });
   const menu: Catalog = menuId
-    ? await loadCatalog(db, menuId, null)
+    ? await loadCatalog(db, menuId, p.branchId, null)
     : { sections: [], items: [], options: new Map() };
   const text = (value: Readonly<Record<string, string>>) => localize(value, locale, defaultLocale);
   return {

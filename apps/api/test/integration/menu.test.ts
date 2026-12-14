@@ -405,3 +405,48 @@ describe('tenant isolation', () => {
     }
   });
 });
+
+describe('stock stops', () => {
+  it('show a stopped product unavailable at its branch and refuse ordering it', async () => {
+    const v = await fixture(api, {
+      products: [
+        { id: 'iced-latte', price: 18000 },
+        { id: 'tea', price: 5000 },
+      ],
+    });
+    const available = async () =>
+      Object.fromEntries(itemsOf(await menu(v.token)).map((i) => [i.id, i.available]));
+    expect(await available()).toEqual({ 'iced-latte': true, tea: true });
+    // As staff stop it (set_stock_out, 0010_operations_api.sql; the endpoint comes in E2).
+    await owned(
+      api,
+      v.tenant,
+      `INSERT INTO branch_stock_outs (tenant_id, branch_id, product_id, created_by)
+       VALUES ($1, $2, 'tea', $3)`,
+      [v.tenant, v.branchId, randomUUID()],
+    );
+    expect(await available()).toEqual({ 'iced-latte': true, tea: false });
+    const g = await guest(v.token);
+    const cart = await cartFor(v.token);
+    const r = await submit(v.token, g, {
+      ...cart,
+      items: [
+        { productId: 'iced-latte', expectedUnitMinor: 18000, quantity: 1 },
+        { productId: 'tea', expectedUnitMinor: 5000, quantity: 1 },
+      ],
+    });
+    expect(r.status).toBe(409);
+    expect(r.data).toMatchObject({
+      message: 'ITEM_UNAVAILABLE',
+      details: { items: [{ index: 1, productId: 'tea', reason: 'ITEM_UNAVAILABLE' }] },
+    });
+    // A stop that has ended stops nothing.
+    await owned(
+      api,
+      v.tenant,
+      "UPDATE branch_stock_outs SET until = now() + interval '1 second' WHERE product_id = 'tea'",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    expect(await available()).toEqual({ 'iced-latte': true, tea: true });
+  });
+});

@@ -120,6 +120,17 @@ export interface BranchDefinition {
   readonly areas: readonly AreaDefinition[];
   /** Points that belong to no area. */
   readonly points?: readonly PointDefinition[];
+  /**
+   * Stations besides the default one every branch gets ("Mutfak", which takes every routing key
+   * not routed elsewhere; 0009_operations.sql), each with the routing keys sent to it.
+   */
+  readonly stations?: readonly StationDefinition[];
+}
+
+export interface StationDefinition {
+  readonly name: string;
+  /** Routing keys (products' `station`, e.g. `BAR`) whose lines go to this station. */
+  readonly routingKeys: readonly string[];
 }
 
 export interface AreaDefinition {
@@ -332,6 +343,20 @@ export function checkTenantDefinition(definition: TenantDefinition): string[] {
       if (!(CURRENCIES as readonly string[]).includes(branch.currency))
         issues.push(at + ': unsupported currency');
       if (!isTimeZone(branch.timeZone)) issues.push(at + ': unknown time zone');
+      const routed = new Set<string>();
+      for (const station of branch.stations ?? []) {
+        if (
+          !station.name.trim() ||
+          station.name.trim() !== station.name ||
+          station.name.length > 60
+        )
+          issues.push(`${at}: invalid station name ${JSON.stringify(station.name)}`);
+        for (const key of station.routingKeys) {
+          if (!/^[A-Z][A-Z0-9_]{0,31}$/.test(key)) issues.push(`${at}: invalid routing key ${key}`);
+          if (routed.has(key)) issues.push(`${at}: routing key ${key} routed twice`);
+          routed.add(key);
+        }
+      }
       if (!branch.locales.every(isLocale) || !branch.locales.includes(branch.defaultLocale))
         issues.push(at + ': default locale must be one of its locales');
       for (const { point } of allPoints(branch)) {
@@ -589,6 +614,20 @@ export async function writeTenant(
             branch.defaultLocale,
           ],
         );
+        for (const [index, station] of (branch.stations ?? []).entries()) {
+          const stationId = randomUUID();
+          await client.query(
+            `INSERT INTO stations (tenant_id, id, branch_id, name, position)
+             VALUES ($1, $2, $3, $4, $5)`,
+            [tenantId, stationId, branchId, station.name, index + 1],
+          );
+          for (const key of station.routingKeys)
+            await client.query(
+              `INSERT INTO station_routes (tenant_id, id, branch_id, routing_key, station_id)
+               VALUES ($1, $2, $3, $4, $5)`,
+              [tenantId, randomUUID(), branchId, key, stationId],
+            );
+        }
         await bindMenu(client, tenantId, 'BRANCH', branchId, branch.menu && menus[branch.menu]);
         if (branch.settings)
           await putSettings(

@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ageVisit,
   client,
+  finishWork,
   fixture,
   ownerUrl,
   owned,
@@ -73,6 +74,14 @@ describe('AUTO visits', () => {
     expect(late).toMatchObject({ status: 401, data: { message: 'SESSION_INVALID' } });
     expect((await request(v.token, 'orders/' + round.data.id, 'GET', first)).status).toBe(401);
 
+    // Its round's ticket is not served yet: the table is neither handed to a new guest (who would
+    // join the old bill) nor reopened. The guest is asked to call the staff.
+    expect((await request(v.token, 'sessions', 'POST')).data).toEqual({
+      statusCode: 409,
+      message: 'TABLE_BUSY',
+    });
+    expect(await visitsAt(v)).toEqual([expect.objectContaining({ closed_at: null })]);
+    await finishWork(api, v.tenant, v.pointId);
     const next = await guest(v.token);
     const visits = await visitsAt(v);
     expect(visits).toHaveLength(2);
@@ -174,6 +183,7 @@ describe('visit mode changes', () => {
     expect(await visitsAt(v)).toEqual([
       expect.objectContaining({ mode: 'AUTO', idle_minutes: 30, closed_at: null }),
     ]);
+    await finishWork(api, v.tenant, v.pointId);
     await ageVisit(api, v.tenant, v.pointId, 31);
     expect((await request(v.token, 'sessions', 'POST')).data).toEqual({
       statusCode: 409,
@@ -194,6 +204,7 @@ describe('visit mode changes', () => {
     expect(await visitsAt(v)).toEqual([
       expect.objectContaining({ mode: 'STAFF', idle_minutes: null, closed_at: null }),
     ]);
+    await finishWork(api, v.tenant, v.pointId);
     await owned(
       api,
       v.tenant,

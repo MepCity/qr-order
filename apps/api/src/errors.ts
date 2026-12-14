@@ -11,6 +11,7 @@ export type ErrorCode =
   | 'ORDER_NOT_FOUND'
   | 'NOT_FOUND'
   | 'POINT_CLOSED'
+  | 'TABLE_BUSY'
   | 'ORDERING_CLOSED'
   | 'NOTES_DISABLED'
   | 'SPEND_LIMIT'

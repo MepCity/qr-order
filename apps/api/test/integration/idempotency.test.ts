@@ -5,6 +5,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { roundLockKey } from '../../src/orders.js';
 import {
   ageVisit,
+  finishWork,
   client,
   config,
   fixture,
@@ -55,7 +56,7 @@ async function countFor(tenantId: string, key: string) {
     tenantId,
     `SELECT (SELECT count(*)::int FROM rounds WHERE request_key = $1) AS rounds,
             (SELECT count(*)::int FROM outbox o JOIN rounds r ON r.id = o.round_id
-             WHERE r.request_key = $1) AS events`,
+             WHERE r.request_key = $1 AND o.event_type = 'ROUND_SUBMITTED') AS events`,
     [key],
   );
   return rows[0];
@@ -98,7 +99,14 @@ describe('idempotency', () => {
       (await owned(api, tenant, 'SELECT * FROM lines WHERE round_id = $1', [r.id])).rowCount,
     ).toBe(2);
     expect(
-      (await owned(api, tenant, 'SELECT * FROM outbox WHERE round_id = $1', [r.id])).rowCount,
+      (
+        await owned(
+          api,
+          tenant,
+          "SELECT * FROM outbox WHERE round_id = $1 AND event_type = 'ROUND_SUBMITTED'",
+          [r.id],
+        )
+      ).rowCount,
     ).toBe(1);
     expect((await submit(cafe, a, cart, key)).status).toBe(409);
     expect((await submit(cafe, a, body)).data.id).not.toBe(r.id);
@@ -213,7 +221,11 @@ describe('idempotency', () => {
     }
     expect((await submit(v.token, a, body, key)).status).toBe(201);
     await withTenant(api.admin, v.tenant, async () => {
-      expect((await api.admin.query('SELECT 1 FROM outbox')).rowCount).toBe(1);
+      // Submitted, and accepted at commit: these tenants ask for no staff approval
+      // (release_round, 0009_operations.sql).
+      expect(
+        (await api.admin.query('SELECT event_type FROM outbox ORDER BY event_type')).rows,
+      ).toEqual([{ event_type: 'ROUND_ACCEPTED' }, { event_type: 'ROUND_SUBMITTED' }]);
     });
   });
   it('replays one key across the sessions of one visit: one round, one event, one receipt', async () => {
@@ -261,12 +273,17 @@ describe('idempotency', () => {
     expect(rows[0].fingerprint).toMatch(/^v4:[a-f0-9]{64}$/);
     // A round written by a server that knew another version (rolled back since): neither the
     // same order (another order's receipt) nor a different one (the client would send again).
-    await owned(
-      api,
-      v.tenant,
-      "UPDATE rounds SET fingerprint = 'v9:' || fingerprint WHERE id = $1",
-      [first.data.id],
-    );
+    // A recorded round is immutable but for its state (round_transition, 0009_operations.sql),
+    // so the forgery lifts that trigger for its own transaction only.
+    await withTenant(api.admin, v.tenant, async () => {
+      await api.admin.query('ALTER TABLE rounds DISABLE TRIGGER transition');
+      await api.admin.query("UPDATE rounds SET fingerprint = 'v9:' || fingerprint WHERE id = $1", [
+        first.data.id,
+      ]);
+      // The update queued its feed row (assign_seq); ALTER TABLE needs the queue empty.
+      await api.admin.query('SET CONSTRAINTS ALL IMMEDIATE');
+      await api.admin.query('ALTER TABLE rounds ENABLE TRIGGER transition');
+    });
     const internal = { status: 500, data: { statusCode: 500, message: 'INTERNAL' } };
     expect(await submit(v.token, a, body, key)).toMatchObject(internal);
     expect(await submit(v.token, a, { ...body, note: 'Başka' }, key)).toMatchObject(internal);
@@ -298,9 +315,14 @@ describe('idempotency', () => {
     const body = await cartFor(v.token);
     const first = await submit(v.token, a, body, key);
     expect(first.status).toBe(201);
-    // The first visit ends; the session can still learn what it ordered.
+    // The first visit ends (its work done); the session can still learn what it ordered.
+    await finishWork(api, v.tenant, v.pointId);
     await ageVisit(api, v.tenant, v.pointId, 31);
-    expect((await submit(v.token, a, body, key)).data).toEqual(first.data);
+    // A replay answers the round as it is now (served meanwhile: COMPLETED).
+    expect((await submit(v.token, a, body, key)).data).toEqual({
+      ...first.data,
+      state: 'COMPLETED',
+    });
     const later = await guest(v.token);
     expect(await visitOf(later, v.tenant)).not.toBe(await visitOf(a, v.tenant));
     const fresh = await submit(v.token, later, body, key);

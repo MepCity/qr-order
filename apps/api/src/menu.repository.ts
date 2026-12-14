@@ -58,11 +58,16 @@ export interface Catalog {
  * @qr/domain, here in SQL); a choice whose component product is archived is unavailable; an
  * optional group without a live choice is dropped (offeredGroups). Ties are broken by id.
  *
+ * A product stopped at the point's branch (branch_stock_outs, 0009_operations.sql) is unavailable
+ * there, as an item and as a set menu component; the menu itself may be shared with branches
+ * that still sell it.
+ *
  * `productIds` limits the read to those products (an order); null reads the whole menu.
  */
 export async function loadCatalog(
   db: PoolClient,
   menuId: string,
+  branchId: string,
   productIds: readonly string[] | null,
 ): Promise<Catalog> {
   const ids = productIds ? [...new Set(productIds)] : null;
@@ -71,9 +76,13 @@ export async function loadCatalog(
     items: MenuItemRow[];
     options: OptionRow[];
   }>(
-    `WITH item AS (
+    `WITH stopped AS (
+       SELECT so.product_id FROM branch_stock_outs so
+       WHERE so.branch_id = $3 AND (so.until IS NULL OR so.until > now())
+     ), item AS (
        SELECT i.product_id AS "productId", i.section_id AS "sectionId", i.position, p.name,
-              p.description, i.price_minor AS "priceMinor", i.available,
+              p.description, i.price_minor AS "priceMinor",
+              i.available AND i.product_id NOT IN (SELECT product_id FROM stopped) AS available,
               p.tax_rate_bp AS "taxRateBp", p.station
        FROM menu_items i
        JOIN menu_sections s ON (s.tenant_id, s.menu_id, s.id) = (i.tenant_id, i.menu_id, i.section_id)
@@ -86,7 +95,8 @@ export async function loadCatalog(
               g.name AS group_name, g.min_select, g.max_select,
               c.position AS choice_position, c.id AS choice_id, c.name AS choice_name,
               coalesce(o.price_delta_minor, c.price_delta_minor) AS price_delta_minor,
-              coalesce(o.available, c.available) AND cp.archived_at IS NULL AS available,
+              coalesce(o.available, c.available) AND cp.archived_at IS NULL
+                AND (cp.id IS NULL OR cp.id NOT IN (SELECT product_id FROM stopped)) AS available,
               cp.id AS component_id, cp.station AS component_station
        FROM product_option_groups pog
        JOIN option_groups g ON (g.tenant_id, g.id) = (pog.tenant_id, pog.group_id)
@@ -108,7 +118,7 @@ export async function loadCatalog(
        (SELECT coalesce(jsonb_agg(to_jsonb(opt) ORDER BY opt.product_id, opt.group_position,
                   opt.group_id, opt.choice_position, opt.choice_id), '[]')
         FROM opt) AS options`,
-    [menuId, ids],
+    [menuId, ids, branchId],
   );
   const row = rows[0];
   if (!row) throw new Error('Catalog query returned no row');

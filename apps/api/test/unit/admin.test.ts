@@ -247,6 +247,8 @@ describe('staff permission and error mapping', () => {
     [{ code: '54000', constraint: 'invitations_limit' }, '409 INVITATION_LIMIT'],
     [{ code: '23505', constraint: 'staff_users_email_exists' }, '409 ACCOUNT_EXISTS'],
     [{ code: '23502', constraint: 'invitations_password_required' }, '422 PASSWORD_REQUIRED'],
+    // A required value sent as NULL (e.g. create_station without a name).
+    [{ code: '23502' }, '400 INVALID_REQUEST'],
     [{ code: '23505', constraint: 'brands_pkey' }, '409 CONFLICT'],
     [{ code: '23503' }, '409 CONFLICT'],
     [{ code: '22P02' }, '400 INVALID_REQUEST'],

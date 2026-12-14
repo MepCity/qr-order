@@ -1,7 +1,7 @@
 /**
  * Staff roles and what each may do (docs/kimlik-ve-yonetim.md). This table is the single source:
  * the admin API and the panel ask `can`, and the database enforces the same table in its row
- * policies (staff_permits in 0006_identity.sql; a schema test compares the two).
+ * policies (identity.permits, last replaced in 0010_operations_api.sql; a schema test compares the two).
  */
 export const STAFF_ROLES = ['OWNER', 'MANAGER', 'STAFF'] as const;
 export type StaffRole = (typeof STAFF_ROLES)[number];
@@ -9,8 +9,17 @@ export type StaffRole = (typeof STAFF_ROLES)[number];
 export const STAFF_ACTIONS = [
   // Read the hierarchy, QR links, settings and the menu.
   'catalog.read',
-  // Read visits, rounds and their lines.
+  // Read visits, rounds and their lines, boards, bills and the live feed.
   'orders.read',
+  // Accept and reject rounds, move tickets, answer calls, open and close visits, stop sales
+  // (docs/operasyon.md).
+  'orders.manage',
+  // Void items and cancel rounds, force a busy visit closed.
+  'orders.void',
+  // Record a round as collected at the till, approve a room charge.
+  'orders.settle',
+  // Stations and their routes.
+  'stations.write',
   // Brands, branches, areas, service points and QR links.
   'structure.write',
   // Settings documents.
@@ -29,12 +38,16 @@ const PERMISSIONS: Readonly<Record<StaffRole, ReadonlySet<StaffAction>>> = Objec
   MANAGER: new Set<StaffAction>([
     'catalog.read',
     'orders.read',
+    'orders.manage',
+    'orders.void',
+    'orders.settle',
+    'stations.write',
     'structure.write',
     'settings.write',
     'menu.write',
   ]),
-  // Stage E adds order and bill handling; in stage D staff only read.
-  STAFF: new Set<StaffAction>(['catalog.read', 'orders.read']),
+  // Staff run the floor (orders.manage); voids, money and setup stay with managers.
+  STAFF: new Set<StaffAction>(['catalog.read', 'orders.read', 'orders.manage']),
 });
 
 export function isStaffRole(value: unknown): value is StaffRole {

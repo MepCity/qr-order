@@ -21,6 +21,8 @@ export interface CleanupResult {
   readonly deletedSessions: number;
   /** Idempotency records of admin creates older than 24 hours (0008_admin_requests.sql). */
   readonly expiredRequestKeys: number;
+  /** Change feed rows older than 48 hours, as a prefix per branch (0009_operations.sql). */
+  readonly purgedFeedRows: number;
 }
 
 /** A pg Pool or Client connected as qr_worker. */
@@ -31,13 +33,16 @@ export interface Queryable {
 /**
  * Closes AUTO visits whose idle time has passed, at the moment they became idle (not at the
  * moment the job noticed). Rows locked by a running order are skipped and picked up next time;
- * the order itself extends the visit if it commits.
+ * the order itself extends the visit if it commits. A busy visit (a round waiting for staff or a
+ * ticket not finished: visit_busy) stays open until its work is done; staff acting on it count as
+ * activity, so it closes one idle period after the last of that.
  */
 const closeIdleVisits = `
   WITH due AS (
     SELECT tenant_id, id FROM visits
     WHERE mode = 'AUTO' AND closed_at IS NULL
       AND idle_deadline(last_activity_at, idle_minutes) <= now()
+      AND NOT visit_busy(tenant_id, id)
     ORDER BY last_activity_at
     LIMIT $1
     FOR UPDATE SKIP LOCKED
@@ -73,6 +78,13 @@ const deleteOldRequestKeys = `
     FOR UPDATE SKIP LOCKED
   )
   DELETE FROM admin_requests AS r USING old WHERE (r.tenant_id, r.key) = (old.tenant_id, old.key)`;
+
+/**
+ * Purges the change feed after 48 hours, per branch a prefix of its positions so a reader never
+ * skips a hole (feed_purge, 0009_operations.sql; the job has no right on the feed itself). A
+ * screen asking for a purged position gets `reset` and reloads (feed_read, 0010).
+ */
+const purgeOldFeed = 'SELECT * FROM feed_purge($1)';
 
 function checkOptions(options: CleanupOptions): void {
   const { batchSize, maxBatches, sessionGraceMinutes } = options;
@@ -118,5 +130,6 @@ export async function runCleanup(
     options,
   );
   const expiredRequestKeys = await inBatches(db, deleteOldRequestKeys, (n) => [n], options);
-  return { closedVisits, deletedSessions, expiredRequestKeys };
+  const purgedFeedRows = await inBatches(db, purgeOldFeed, (n) => [n], options);
+  return { closedVisits, deletedSessions, expiredRequestKeys, purgedFeedRows };
 }

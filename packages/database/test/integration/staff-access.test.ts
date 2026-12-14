@@ -195,6 +195,18 @@ describe('the staff policy table', () => {
     const closed = (await allTables()).filter((t) => !(t in READS));
     expect(closed.sort()).toEqual(
       [
+        // Operations (0009_operations.sql): staff reach them only through the definer
+        // functions of 0010_operations_api.sql, which ask the live session themselves.
+        'branch_feed',
+        'branch_feed_heads',
+        'branch_stock_outs',
+        'line_voids',
+        'round_settlements',
+        'service_calls',
+        'station_routes',
+        'stations',
+        'ticket_items',
+        'tickets',
         'guests',
         'identity.audited_tables',
         'identity.auth_events',

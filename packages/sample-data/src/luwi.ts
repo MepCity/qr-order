@@ -116,12 +116,19 @@ const branch = {
   timeZone: 'Europe/Istanbul',
   locales: ['tr', 'en'],
   defaultLocale: 'tr',
+  // Drinks go to the bar; kitchen and counter items to the default station (Mutfak).
+  stations: [{ name: 'Bar', routingKeys: ['BAR'] }],
 } as const;
 
 export const luwi: TenantDefinition = {
   name: 'Luwi House Coffee',
   capabilities: ['ONLINE', 'PAY_LATER', 'ROOM_CHARGE'],
-  settings: { ...methods('ONLINE', 'PAY_LATER', 'ROOM_CHARGE'), visit: AUTO_TABLES },
+  // Staff confirm every pay-later order before it reaches the stations (docs/operasyon.md).
+  settings: {
+    ...methods('ONLINE', 'PAY_LATER', 'ROOM_CHARGE'),
+    visit: AUTO_TABLES,
+    ordering: { staffApproval: true },
+  },
   products: luwiProducts(),
   optionGroups: LUWI_OPTION_GROUPS,
   menus: [

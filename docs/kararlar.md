@@ -165,3 +165,87 @@ Anahtarın API sürecine hiç girmemesi için postayı veritabanı kuyruğa koya
 ## 26 · Yönetim yazmaları misafir siparişini bekletmez
 
 Misafir siparişi başvurduğu satırları (seçenek, ürün, menü, ziyaret) yabancı anahtar denetimiyle `FOR KEY SHARE` tutar. Karar: anahtar olmayan sütunları değiştiren yönetim kilitleri `FOR NO KEY UPDATE`’tir; yeniden sıralama da öyle (konum anahtar değildir). `FOR UPDATE` yalnız silinebilecek satırlarda kalır (`product_option_groups`; ona hiçbir yabancı anahtar başvurmaz). Test: bir bağlantı seçenek ve bölümleri `FOR KEY SHARE` tutarken API yeniden sıralaması beklemeden 200 döner. Kilit uyumu simetrik olduğundan açık bir yeniden sıralama da siparişi bekletmez.
+
+## 27 · Tur yalnız geçiş işlevleriyle değişir
+
+Tur, misafirin onayladığı siparişin kaydıdır. Karar: başlangıç durumu ödeme yöntemine göre kayıt anında bir tetikleyiciyle denetlenir (`rounds_state_follows_method` adı korunur); kayıttan sonra yalnız durum, o geçişin damgaları (`accepted_at/by`, `approval_ref`, `completed_at`, `ended_at/by`, `end_reason`) ve sürüm değişebilir (`rounds_immutable`), geçiş de yalnız izin verilen yönde (`rounds_transition`, `@qr/domain` `ROUND_TRANSITIONS`). Bu sahip rolü için de geçerlidir. Misafir rolü turu güncelleyemez; geri çekme `guest_withdraw_round` işlevindedir. Yeni durum `WITHDRAWN`.
+
+## 28 · Personel onayı istenmeyen tur işlem sonunda kabul edilir
+
+Tur satırlarından önce yazıldığı için fişler kayıt anında üretilemez. Karar: `release_round` ertelenmiş bir tetikleyicidir; ayar görüntüsünde `ordering.staffApproval` `true` değilse `AWAITING_STAFF` turu işlem sonunda `ACCEPTED` yapar (eylemci boş). Misafir yolu seçimlerden sonra `SET CONSTRAINTS release_round IMMEDIATE` çalıştırır; ilk yanıt ve tekrarları aynı durumu gösterir. Ayarın varsayılanı `false` kaldı; örnek işletme Luwi `true` kullanır, böylece örnek veri ve tarayıcı testleri onay bekleyen turu görmeye devam eder.
+
+## 29 · Fiş, istasyon ve yönlendirme
+
+Fiş tur başına istasyon başına birdir (`tickets_one_per_station`); yinelenen kabul ikinci fiş üretmez. Satırın istasyonu yönlendirmeden bulunur: önce alan ve anahtar, sonra yalnız anahtar, sonra yalnız alan, en son şubenin varsayılan yönlendirmesi (`route_station`). Set menü bileşeni ancak satırınkinden başka bir istasyona düşüyorsa ayrı kalem olur; aynı istasyondaysa satır kaleminin seçenekleri arasında görünür. Her şube "Mutfak" adlı varsayılan istasyon ve silinemeyen varsayılan yönlendirmeyle doğar (`branches` tetikleyicisi); şube başına en çok 20 canlı istasyon. İstasyonun sürümü vardır; yönlendirme ve satış durdurma yazmaları sürümsüzdür, aynı çağrıyı yinelemek aynı sonucu verir.
+
+## 30 · İptal satır düzeyindedir; turun sonu satırlardan çıkar
+
+Para etkisi olan iptal satırdır: `line_voids` yalnız eklenen bir defterdir (satır başına bir kayıt), satırın bütün istasyonlardaki kalemleri düşer; bileşen kalemi iptali yalnız hazırlığı durdurur. Borç saklanmaz: `round_due` = (kabul edilmiş, tamamlanmış ya da iptal edilmiş turda) toplam − iptaller − tahsil kayıtları. Son canlı fiş bitince tur, bütün satırları iptal edilmişse `CANCELLED` (eylemci ve neden son iptalden), değilse `COMPLETED` olur. Tamamlanmış turda sonradan yapılan iptal durumu değiştirmez, borcu değiştirir. `ticket_items` ve `line_voids` tablolarından `lines` tablosuna yabancı anahtar yoktur: satırlar zaten değişmez ve silinemez (toplam denetimi), anahtar yalnız sahip araçlarının silme denemesinin hata kodunu değiştirirdi. Personel (`orders.manage`) yalnız etkilenen bütün kalemleri `NEW` fişte olan iptali yapabilir; ötesi `orders.void`.
+
+## 31 · Elle tahsil kaydı ödenmemiş her tura yazılır
+
+Tasarım elle kaydı ön ödemeli turun kabul kapısı olarak tanımlıyordu. Karar: aynı işlev (`record_manual_settlement`) kabul edilmiş ya da tamamlanmış sonra-öde turunun hesabının kasada ödendiğini de kaydeder; tutar her zaman borcun tamamıdır (`round_settlements_amount`), tur başına tek kayıt (`round_settlements_once`), kaynak `MANUAL`. Yöntemler çevrimiçi tahsille karışmayacak adlardadır: `CASH`, `CARD_TERMINAL` (işletmenin kendi kart cihazı), `OTHER`. G aşaması sağlayıcı sonuçlarını kendi kaynağıyla yazar, bu işlevi kullanmaz. Oda hesabına yazılan tur bu kayda giremez (karar 41). Kapanmış ziyaretin turuna geç ödeme kaydı yazılabilir ve `after_close` ile işaretlenir (karar 42). Kısmi ödeme ve iade G'nin ödeme defterine kalır. Tahsilden sonra iptal ve aynı kişinin hem tahsil hem iptal yapması adisyon ayrıntısında işaretlenir.
+
+## 32 · Akış numarası satır başına, işlem sonunda verilir
+
+`branch_feed` satırı değişiklikle aynı işlemde numarasız yazılır; ertelenmiş `assign_seq` tetikleyicisi işlem sonunda şube sayacını (`branch_feed_heads`) kilitleyip işlemin satırlarını ardışık numaralar. Sayaç kilidi işlem bitene kadar sürdüğü için bir şubenin işlemleri numara sırasıyla görünür hale gelir: düşük numara yüksek numaradan sonra görünmez, geri alınan işlem numara tüketmez. Sıradan bir dizi (sequence) her iki özelliği de bozar; akış testi bunu doğrular (20 yazarla, geri alma olmadan tek şubede dizi ile denendi: okuyucu henüz görünmeyen numarayı atlayıp `reset` aldı). Akış testinin ikinci çeşidi gerçek siparişlerle (ertelenmiş kabul, fişler, tur numarası) aynı özelliği sınar. Tasarımdaki "işlem başına bir numara" yerine satır başına numara seçildi: okuyucu her satırı ayrı olay olarak alır. Bildirim yükü yalnız şube kimliğidir.
+
+## 33 · Ziyaret sürümü yalnız açılış ve kapanışta değişir
+
+Misafir etkinliği (`last_activity_at`) her siparişte değişir; sürüm de değişseydi adisyon ekranındaki `If-Match` sürekli eskirdi. Karar: `visits.version` yalnız `closed_at` değişince artar. Personelin bir ziyarete dokunan her eylemi etkinlik sayılır (`operations_hold_visit`). Meşguliyet kuralı (bekleyen tur ya da canlı fiş; açık çağrı sayılmaz) tek işlevdedir: `qr_directory`'nin `visit_busy` işlevi. Temizlik işi onu süzgeç olarak çağırır; kapanışı ise `visits` üzerindeki `close_guard` tetikleyicisi (sahibi yine `qr_directory`) her kapatan için denetler (karar 40). `close_visit` kuralın kopyasını taşımaz; eski `operations_visit_busy` kaldırıldı.
+
+## 34 · Personel operasyon tablolarına doğrudan dokunmaz
+
+Fiş, istasyon, çağrı, iptal, tahsil, satış durdurma ve akış tablolarında `qr_staff` için yetki ve politika yoktur. Her şey `0010_operations_api.sql` işlevlerinden geçer: işlev canlı oturumu ve rolü yeniden sorar (`operations_actor`), işletmeyi oturumdan alır, satır güvenliği başka işletmenin kaydını görünmez kılar ve işlev `NULL` döndürür (404). Tur, ziyaret ve satırların okuma politikaları D'den kalır. Matris testi `qr_staff` ve `qr_runtime`'ın çalıştırabildiği bütün işlevleri katalogdan çıkarır; listede olmayan yeni işlev testi bozar.
+
+## 35 · İş günü ve kısa tur numarası
+
+Mutfak ekranında uuid okunmaz. Karar: tur, şube ve iş günü başına 1'den başlayan bir numara alır (`rounds_number_per_day`); iş günü şubenin yerel saatiyle 05:00'te döner (`business_day`, `OPERATION_LIMITS.businessDayStartHour`), gece yarısını geçen servis aynı günde kalır. Numara işlem sonunda, şubenin akış sayacı kilidi altında verilir (karar 43).
+
+## 36 · Olay kaydında tekillik anahtarı
+
+Bir turda birden çok satır iptali olabildiği için `UNIQUE (tenant, round, event_type)` kaldırıldı. Karar: her olay bir `dedupe_key` taşır (`<TÜR>:<tur>` ya da `LINE_VOIDED:<tur>:<satır>`, `VISIT_CLOSED:<ziyaret>`), işletme içinde tekildir (`outbox_dedupe`). Anahtar verilmezse tetikleyici `<tür>:<tur ya da kayıt kimliği>` yazar.
+
+## 37 · Satış durdurma şubededir ve iki kez denetlenir
+
+Menü kaleminin uygunluğu menüye aittir ve menü şubeler arasında paylaşılabilir. Karar: `branch_stock_outs (şube, ürün, bitiş)` yalnız o şubeyi durdurur, ürün olarak da set menü bileşeni olarak da. Menü okuması durdurulmuş ürünü `available: false` gösterir; sipariş yolu katalogdan `ITEM_UNAVAILABLE` alır, katalog okunduktan sonra gelen durdurmayı satır tetikleyicisi yakalar (`lines_stocked_out`, ayrıntıda satır sırası) ve API aynı yanıtı verir. Durdurma işlenirken yazılan sipariş geçer; durdurma kaydedildikten sonra yazılan satır reddedilir.
+
+## 38 · Kapanışta borç E'de engel değil, neden ister
+
+Ödenmemiş adisyon kapatılabilir ama neden zorunludur (`visits_close_reason`) ve kapanış olayı ile denetim kaydında görünür. Meşgul ziyaret yalnız `orders.void` ile ve nedenle zorla kapanır: bekleyen turlar reddedilir, canlı fişlerin kalemleri iptal edilir. Kapanışta açık çağrılar `DONE` olur ve `VISIT_CLOSED` olayı yazılır; kapatan personel, misafir yolu ya da temizlik işi olabilir. Onaylanmış oda hesabı turu kasada borç sayılmaz, nedensiz kapanışı engellemez (karar 41).
+
+## 39 · Hazırlanmış yemeği STAFF iptal edemez
+
+Fiş bir adım geri alınabildiği için `IN_PROGRESS` → `NEW` hazırlık izini siliyordu; `orders.void` yetkisi olmayan garson önce geri alıp sonra iptal ederek hazırlanmış yemeği hesaptan düşürebilirdi. Karar: `tickets.first_started_at` ilk başlamada yazılır, hiçbir yazıcı (sahibi dahil) silemez ya da değiştiremez (tetikleyici eski değeri korur). STAFF yalnız hiç başlamamış fişin kalemini iptal edebilir (`NEW` ve `first_started_at` boş). `IN_PROGRESS` → `NEW` geri alma ayrıca `orders.void` ister; `READY` → `IN_PROGRESS` `orders.manage` ile kalır.
+
+## 40 · Meşgul ziyaret kimse tarafından kapatılmaz; yeni misafire devredilmez
+
+Misafir yolu boşta kalan `AUTO` ziyareti, bekleyen turu ya da servis edilmemiş fişi olsa bile kapatıyordu; ardından kapalı ziyaretin turu kabul edilebiliyor, adisyon açık listeden düşüyordu. Karar: `visits` üzerindeki `close_guard` tetikleyicisi meşgul ziyaretin kapanışını her yazıcı için reddeder (`visits_busy`): misafir yolu, temizlik işi (süzgecinin ardında ikinci savunma) ve personel (`close_visit` zorlamasızsa reddeder, zorlamada önce işi bitirir). Tetikleyici kapatanın ziyaret satırını tuttuğu anda çalışır; kayıt sırasında turu yazan işlem de aynı satırı tuttuğu için (`round_admission`) kaydedilen tur görülür. Yeni okutmada anlamı: ziyaretin boşta kalma süresi dolmamışsa (meşgul olsun olmasın) yeni misafir ona katılır; süre dolmuş ve meşgulse ziyaret kapatılmaz, yeni misafir eski adisyona katılmaz, yeni ziyaret de açılmaz: `POST /sessions` 409 `TABLE_BUSY` döner, vitrin "personele başvurun" der (metin E3). Personel servis edince ya da masayı kapatınca sonraki okutma yeni ziyaret açar. Personelin ziyarete dokunan her eylemi etkinlik sayıldığı için çalışılan masa zaten boşta kalmaz.
+
+## 41 · Oda hesabı kasada borç değildir
+
+Onaylanmış oda hesabı turu otelin folyosuna aittir (H aşaması), kasada tahsil edilmez. Karar: `round_due` oda hesabı turu için 0'dır; `record_manual_settlement` onu reddeder (`round_settlements_room_charge`); yalnız oda hesabı olan ziyaretin borcu 0'dır ve nedensiz kapanır. Odaya yazılan tutar ayrı işlevlerdedir (`round_room_charge`, `visit_room_charge`) ve okuma modellerinde `roomChargeMinor` olarak görünür. Tutarın ortak kısmı (`round_value`: kabulden sonra toplam − iptaller) iki hesapta da aynıdır.
+
+## 42 · Kapanmış ziyarete yazı yapılmaz, geç ödeme dışında
+
+Kapanış sonrası kabul, ret, iptal, fiş geçişi ve çağrı eylemleri tutarsız durum doğurur. Karar: `operations_hold_visit` sonucunu her işlev kullanır; kapalı ziyaretin turuna, fişine ya da çağrısına dokunan her personel yazısı `visits_closed` (409 `VISIT_CLOSED`) alır, durum ya da sürüm denetiminden önce. Tek istisna elle tahsil kaydıdır: kapanmış ziyaretin borcu sonradan kasada ödenebilir, kayıt `after_close = true` taşır ve adisyon ayrıntısında `afterClose` olarak görünür. Kapalı ziyarette bekleyen tur ya da canlı fiş kalmaz: tur kaydı açık ziyaret ister (`round_admission`), kapanış meşgul ziyareti reddeder (karar 40), zorla kapanış önce işi bitirir.
+
+## 43 · Tur numarası işlem sonunda, akış kilidi altında verilir
+
+`round_numbers` sayaç satırı tur yazılınca kilitlenip işlem sonuna kadar tutuluyordu; bu, bir şubenin bütün misafir siparişlerini sipariş işleminin tamamı boyunca sıraya sokuyordu. Karar: sayaç tablosu kaldırıldı. Tur numarasız (`NULL`) yazılır; ertelenmiş `assign_seq` tetikleyicisi şubenin akış sayacını kilitledikten sonra o işlemin turlarını numaralar: kilit şubenin önceki bütün işlemlerinin tamamlandığını garanti ettiği için iş günündeki en büyük numara + 1 boştur, numaralar boşluksuzdur (geri alınan işlem numara tüketmez). Kilit zaten işlem sonunda alınan akış kilididir; ek bir sıralama noktası yoktur. Numaralama turun kaydının parçasıdır: sürüm artmaz, denetim ve akış satırı yazılmaz; satırı numarasız gören başka işlem yoktur. Misafirin ilk yanıtında numara yoktur (misafir yanıtı zaten numara taşımıyordu); personel ekranları kayıttan sonra okur. Test: açık bir sipariş işlemi başka bir siparişi bekletmez ve numaralar tamamlanma sırasını izler.
+
+## 44 · Bildirim işlem başına şube başına birdir; tamamlanma kilidinin maliyeti ölçülecek
+
+`pg_notify` aynı işlemde aynı kanal ve yükle birden çok çağrılırsa PostgreSQL bildirimi bir kez teslim eder; `feed_assign` şube başına bir çağrı yapar, ertelenmiş bir kabulün sonradan eklediği satırlar ikinci bir bildirim üretmez (test). Bilinen maliyet: `NOTIFY` yapan her işlem tamamlanırken küme genelinde bir bildirim kuyruğu kilidi alır, yani bildirimli işlemlerin tamamlanması sıralanır. E'de sipariş hızında sorun beklenmiyor; yük testinde (E4 ya da yayın öncesi) ölçülecek, gerekirse bildirim ayrı bir dağıtıcıya taşınır.
+
+## 45 · Akış temizliği şube başına önektir
+
+Temizlik `at` sırasıyla siliyordu; `at` işlemin başlangıç anıdır ve numara sırasıyla aynı değildir, bu yüzden numaralar arasında delik kalabiliyordu ve delikten sonra okuyan ekran olayı sessizce atlayabilirdi. Karar: işin akışa doğrudan yetkisi yoktur; `qr_directory`'nin `feed_purge(batch)` işlevini çağırır. İşlev her şubede, 48 saatten genç ilk satırın öncesine kadar olan satırları siler: yalnız numara önekleri gider, delik kalmaz; gençten sonra gelen eski satır bir sonraki temizliği bekler. `feed_read` önekin gerisinde kalan okuyucuya `reset` verir.
+
+## 46 · Fiş üretimi yönlendirmeyi tutar; satırsız tur serbest bırakılamaz
+
+Fiş, yönlendirmenin gösterdiği istasyona yazılırken eşzamanlı bir yönlendirme silme ve istasyon arşivleme fişi arşivli istasyona düşürebilirdi. Karar: `route_station` kullandığı yönlendirme satırını işlem sonuna kadar `FOR SHARE` tutar. Silme ya da taşıma bu sürümü bekler; önce tamamlanmışsa yönlendirme atlanır ve sıradaki eşleşme (en son şube varsayılanı) kullanılır. Arşiv yönlendirmesi olan (`stations_routed`; varsayılan istasyon hep yönlendirilmiştir) ya da canlı fişi olan (`stations_busy`) istasyonu reddeder. Ayrıca serbest bırakma hiç fiş üretmezse (satırlar yazılmadan kabul) reddedilir (`rounds_released_without_lines`); böyle tur hiç tamamlanamazdı.
+
+## 47 · Çağrı sayısı ziyaret başına sınırlıdır; dinleme kanalı kısıtlanamaz
+
+Çağır ve geri çek döngüsü personel ekranlarını ve akışı doldurabilirdi. Karar: bir ziyaret 10 dakikada en çok 10 çağrı açar (`service_calls_rate`, `OPERATION_LIMITS.callsPerWindow`, `callWindowMinutes`); sayım ziyaret satırı kilidi altındadır. Açık çağrıyı döndüren ikinci basış sayılmaz. `LISTEN qr_feed`: PostgreSQL'de `LISTEN` için yetki yoktur, veritabanına bağlanabilen her rol her kanalı dinleyebilir ve kaldırılacak bir hak yoktur. Bu veritabanına bağlanabilen roller yalnız uygulamanın kendi rolleridir (`qr_owner`, `qr_runtime`, `qr_staff`, `qr_worker`, `qr_mailer`); yük yalnız şube kimliğidir (işletme, içerik ya da kişi bilgisi yok). Dışarıya açılacak bir okuma rolü eklenirse bildirim ayrı veritabanına ya da dağıtıcıya taşınır.

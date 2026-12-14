@@ -17,7 +17,7 @@ Yollar birebir eşleşir: büyük harfli (`/V1/Q/…`), çift veya sondaki eğik
 
 Oturum açma, noktanın çözülmüş `visit.mode` ayarına göre davranır:
 
-- `AUTO` (kafe masası): açık ziyaret yoksa ilk `POST /sessions` bir ziyaret açar. Aynı anda okutan telefonlar aynı ziyarete katılır. Ziyaret son hareketten `visit.idleMinutes` dakika sonra kapanır; hareket, oturum açılması veya tur verilmesidir. Menü okumak hareket sayılmaz. Kapanış süresi ziyaret açılırken ayardan kopyalanır.
+- `AUTO` (kafe masası): açık ziyaret yoksa ilk `POST /sessions` bir ziyaret açar. Aynı anda okutan telefonlar aynı ziyarete katılır. Ziyaret son hareketten `visit.idleMinutes` dakika sonra kapanır; hareket, oturum açılması veya tur verilmesidir. Menü okumak hareket sayılmaz. Kapanış süresi ziyaret açılırken ayardan kopyalanır. Boşta kalma süresi dolmuş ama işi bitmemiş (personel kararı bekleyen tur ya da servis edilmemiş fiş) ziyaret kapatılmaz ve yeni okutana devredilmez: `POST /sessions` 409 `TABLE_BUSY` alır; vitrin "Lütfen personele başvurun" der. Personel servis edip ya da masayı kapatınca sonraki okutma yeni ziyaret açar. Süresi dolmamış meşgul ziyarete katılınır.
 - `STAFF`: yalnız personelin açtığı ziyarete katılınır. Açık ziyaret yoksa 409 `POINT_CLOSED`.
 - `STAY` (oda): şimdilik `STAFF` ile aynıdır; konaklama doğrulaması H aşamasında gelir.
 
@@ -227,6 +227,7 @@ Her hata aynı gövdeyle döner: `{ "statusCode": 409, "message": "PRICE_CHANGED
 | 409  | `CURRENCY_CHANGED`                              | Şubenin para birimi değişti. Menüyü yenileyin, sepeti koruyup yeniden onay isteyin.                          |
 | 409  | `ORDERING_CLOSED`                               | Sipariş kapalı; neden `details.reason` içinde (menü yanıtıyla aynı kodlar).                                  |
 | 409  | `POINT_CLOSED`                                  | `STAFF`/`STAY` noktasında açık ziyaret yok. Personele başvurun.                                              |
+| 409  | `TABLE_BUSY`                                    | Masanın önceki ziyareti boşta kaldı ama işi bitmedi. Personele başvurun (vitrin metni E3).                   |
 | 409  | `REQUEST_KEY_REUSED`                            | Anahtar bu ziyarette (yönetimde: bu işletmede, 24 saat) başka içerikle kullanılmış. Yeni anahtar.            |
 | 409  | `IN_PROGRESS`                                   | Aynı anahtarla ilk istek sürüyor. `Retry-After` sonrası aynı anahtar ve gövdeyle yeniden deneyin.            |
 | 413  | `PAYLOAD_TOO_LARGE`                             | Gövde `ORDER_BODY_LIMIT_BYTES` (447 KiB) sınırını aşıyor. Gövde okunmadı; bkz. aşağı.                        |

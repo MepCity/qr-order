@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ResolvedSettings } from '@qr/domain';
 import type { PoolClient } from 'pg';
-import { notFound } from './errors.js';
+import { conflict, notFound } from './errors.js';
 import type { Point } from './point.repository.js';
 
 /**
@@ -11,12 +11,12 @@ import type { Point } from './point.repository.js';
 const USABLE = `closed_at IS NULL
   AND (idle_minutes IS NULL OR idle_deadline(last_activity_at, idle_minutes) > now())`;
 
-/** The database refused a visit because the point or a node above it is archived. */
-const isArchivedPoint = (error: unknown) =>
+/** A check violation of the named constraint. */
+const violates = (error: unknown, constraint: string) =>
   typeof error === 'object' &&
   error !== null &&
   (error as { code?: unknown }).code === '23514' &&
-  (error as { constraint?: unknown }).constraint === 'visits_live_point';
+  (error as { constraint?: unknown }).constraint === constraint;
 
 /** The usable visit at the point, if any. Read-only (menu). */
 export async function usableVisitId(db: PoolClient, p: Point): Promise<string | null> {
@@ -32,7 +32,11 @@ export async function usableVisitId(db: PoolClient, p: Point): Promise<string | 
  * last_activity_at. Steps, each one statement:
  *
  * 1. An AUTO visit at the point that went idle is closed, at the moment it became idle, so it no
- *    longer blocks the "one open visit per point" index.
+ *    longer blocks the "one open visit per point" index. The database refuses to close one that
+ *    is still busy (visits_busy: a round waiting for staff or a ticket not served, 0009
+ *    close_guard). Such a table is not handed to a new guest, who would join the old bill, nor
+ *    reopened: the scan answers 409 TABLE_BUSY ("please ask the staff") until staff serve or
+ *    close it. A visit that is busy but not idle is simply joined (step 3).
  * 2. With resolved mode AUTO a new visit is inserted unless one is open. Two phones scanning at
  *    the same moment both reach this insert; the unique index lets one win and the other waits
  *    for it and inserts nothing (ON CONFLICT DO NOTHING), so both join the same visit.
@@ -50,12 +54,16 @@ export async function joinVisit(
   p: Point,
   visit: ResolvedSettings['visit'],
 ): Promise<string | null> {
-  await db.query(
-    `UPDATE visits SET closed_at = idle_deadline(last_activity_at, idle_minutes)
-     WHERE point_id = $1 AND closed_at IS NULL AND mode = 'AUTO'
-       AND idle_deadline(last_activity_at, idle_minutes) <= now()`,
-    [p.id],
-  );
+  await db
+    .query(
+      `UPDATE visits SET closed_at = idle_deadline(last_activity_at, idle_minutes)
+       WHERE point_id = $1 AND closed_at IS NULL AND mode = 'AUTO'
+         AND idle_deadline(last_activity_at, idle_minutes) <= now()`,
+      [p.id],
+    )
+    .catch((error: unknown) => {
+      throw violates(error, 'visits_busy') ? conflict('TABLE_BUSY') : error;
+    });
   if (visit.mode === 'AUTO')
     await db
       .query(
@@ -65,7 +73,7 @@ export async function joinVisit(
         [p.tenantId, randomUUID(), p.id, visit.idleMinutes],
       )
       .catch((error: unknown) => {
-        throw isArchivedPoint(error) ? notFound('UNKNOWN_POINT') : error;
+        throw violates(error, 'visits_live_point') ? notFound('UNKNOWN_POINT') : error;
       });
   const { rows } = await db.query<{ id: string }>(
     `UPDATE visits SET last_activity_at = greatest(last_activity_at, clock_timestamp())
@@ -90,11 +98,13 @@ export async function touchVisit(db: PoolClient, visitId: string): Promise<boole
   return rowCount === 1;
 }
 
-/** Sum of all rounds recorded for the visit so far, in minor units. */
+/**
+ * What the visit's rounds count against its spend limit, in minor units: rejected, withdrawn and
+ * cancelled rounds count nothing, voided lines are taken off (visit_spend, 0009_operations.sql).
+ */
 export async function visitSpend(db: PoolClient, visitId: string): Promise<number> {
-  const { rows } = await db.query<{ total: string }>(
-    'SELECT coalesce(sum(total_minor), 0)::text AS total FROM rounds WHERE visit_id = $1',
-    [visitId],
-  );
+  const { rows } = await db.query<{ total: string }>('SELECT visit_spend($1)::text AS total', [
+    visitId,
+  ]);
   return Number(rows[0]?.total ?? 0);
 }

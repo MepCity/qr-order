@@ -54,19 +54,37 @@ export function snapshotPayment(
   });
 }
 
+/**
+ * Every state of a round (docs/operasyon.md). A round starts in one of the first three
+ * (initialRoundState); the transitions are ROUND_TRANSITIONS in operations.ts, mirrored by the
+ * database (round_transition_allowed, 0009_operations.sql).
+ */
 export const ROUND_STATES = Object.freeze([
   'AWAITING_PAYMENT',
   'AWAITING_ROOM_APPROVAL',
   'AWAITING_STAFF',
+  'ACCEPTED',
+  'COMPLETED',
+  'REJECTED',
+  'CANCELLED',
+  'WITHDRAWN',
 ] as const);
 export type RoundState = (typeof ROUND_STATES)[number];
 
+/** The states a round can start in. */
+export const INITIAL_ROUND_STATES = Object.freeze([
+  'AWAITING_PAYMENT',
+  'AWAITING_ROOM_APPROVAL',
+  'AWAITING_STAFF',
+] as const satisfies readonly RoundState[]);
+export type InitialRoundState = (typeof INITIAL_ROUND_STATES)[number];
+
 /**
  * The state a new round starts in. Prepayment waits for the payment, a room charge for the stay's
- * approval, everything else for staff. The single source of truth: the database CHECK
- * rounds_state_follows_method mirrors it and a schema test compares the two.
+ * approval, everything else for staff. The single source of truth: the database trigger
+ * round_initial_state (rounds_state_follows_method) mirrors it and a schema test compares the two.
  */
-export function initialRoundState(method: PaymentMethod): RoundState {
+export function initialRoundState(method: PaymentMethod): InitialRoundState {
   switch (method) {
     case 'ONLINE':
       return 'AWAITING_PAYMENT';

@@ -120,15 +120,34 @@ async function guest(t: Tenant, visitId: string, expiredFor: number): Promise<st
   return id;
 }
 
-/** A round with one line; the guest session must still be live (round_admission). */
-async function round(t: Tenant, point: number, visitId: string, guestId: string): Promise<void> {
+/**
+ * A round with one line; the guest session must still be live (round_admission). Without staff
+ * approval it is accepted at commit and its ticket opens (release_round, 0009_operations.sql).
+ */
+async function round(
+  t: Tenant,
+  point: number,
+  visitId: string,
+  guestId: string,
+  staffApproval = false,
+): Promise<string> {
   const id = randomUUID();
   await asOwner(t, async () => {
     await owner.query(
       `INSERT INTO rounds (tenant_id, id, visit_id, guest_id, point_id, menu_id, request_key,
          fingerprint, payment_method, settings_version, settings, state, total_minor, note)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, 'f', 'PAY_LATER', $8, '{}', 'AWAITING_STAFF', 5000, '')`,
-      [t.id, id, visitId, guestId, t.points[point]?.id, t.menuId, randomUUID(), '0'.repeat(32)],
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 'f', 'PAY_LATER', $8, $9, 'AWAITING_STAFF', 5000, '')`,
+      [
+        t.id,
+        id,
+        visitId,
+        guestId,
+        t.points[point]?.id,
+        t.menuId,
+        randomUUID(),
+        '0'.repeat(32),
+        { ordering: { staffApproval } },
+      ],
     );
     await owner.query(
       `INSERT INTO lines (tenant_id, round_id, position, product_id, name, base_minor, unit_minor,
@@ -137,6 +156,7 @@ async function round(t: Tenant, point: number, visitId: string, guestId: string)
       [t.id, id],
     );
   });
+  return id;
 }
 
 /** Lets a session expire `expiredFor` minutes ago, after it was used. */
@@ -230,6 +250,98 @@ describe('cleanup job', () => {
       owner.query<{ n: number }>('SELECT count(*)::int AS n FROM guests WHERE visit_id = $1', [v]),
     );
     expect(rows[0]?.n).toBe(0);
+  });
+
+  it('leaves a busy AUTO visit open, however idle, and closes it once its work is done', async () => {
+    const t = await tenant();
+    // Its guest ordered while the visit was fresh, then nobody touched it for an hour.
+    const waiting = await visit(t, 0, { idleFor: 0 });
+    const cooking = await visit(t, 1, { idleFor: 0 });
+    const awaitingRound = await round(t, 0, waiting, await guest(t, waiting, -60), true);
+    await round(t, 1, cooking, await guest(t, cooking, -60));
+    await asOwner(t, () =>
+      owner.query(
+        `UPDATE visits SET opened_at = now() - interval '2 hours',
+           last_activity_at = now() - interval '1 hour' WHERE id = ANY ($1)`,
+        [[waiting, cooking]],
+      ),
+    );
+    const busy = await worker.query<{ busy: boolean }>(
+      'SELECT visit_busy($1, v) AS busy FROM unnest($2::uuid[]) AS v',
+      [t.id, [waiting, cooking]],
+    );
+    expect(busy.rows).toEqual([{ busy: true }, { busy: true }]);
+
+    await runCleanup(worker);
+    expect((await visitState(t, waiting))?.closed_at).toBeNull();
+    expect((await visitState(t, cooking))?.closed_at).toBeNull();
+
+    // The round is rejected and the ticket served (by hand here; staff functions in E2).
+    await asOwner(t, async () => {
+      await owner.query(
+        `UPDATE rounds SET state = 'REJECTED', ended_at = now(), end_reason = 'test' WHERE id = $1`,
+        [awaitingRound],
+      );
+      for (const state of ['IN_PROGRESS', 'READY', 'SERVED'])
+        await owner.query(
+          `UPDATE tickets SET state = $2,
+             started_at = coalesce(started_at, now()),
+             ready_at = CASE WHEN $2 IN ('READY', 'SERVED') THEN coalesce(ready_at, now()) END,
+             served_at = CASE WHEN $2 = 'SERVED' THEN now() END
+           WHERE visit_id = $1`,
+          [cooking, state],
+        );
+    });
+    await runCleanup(worker);
+    for (const id of [waiting, cooking]) {
+      const after = await visitState(t, id);
+      expect(after?.closed_at).toEqual(after?.deadline);
+    }
+  });
+
+  it('purges the change feed after 48 hours as a prefix per branch, never leaving a hole', async () => {
+    const t = await tenant();
+    const branch = t.points[0]?.branchId;
+    const seqs = async () =>
+      (
+        await asOwner(t, () =>
+          owner.query<{ seq: number }>(
+            'SELECT seq::int AS seq FROM branch_feed WHERE branch_id = $1 ORDER BY seq',
+            [branch],
+          ),
+        )
+      ).rows.map((r) => r.seq);
+    // A feed of known shape after the tenant's own (young) setup rows: old, old, young, old.
+    // Commit order is not age, so the last old row sits behind a young one. A row is sealed once
+    // numbered, so the rows are written numbered.
+    const head = await asOwner(t, async () => {
+      await owner.query('DELETE FROM branch_feed WHERE branch_id = $1', [branch]);
+      const { rows } = await owner.query<{ seq: number }>(
+        'SELECT seq::int AS seq FROM branch_feed_heads WHERE branch_id = $1',
+        [branch],
+      );
+      const at = rows[0]!.seq;
+      await owner.query(
+        `INSERT INTO branch_feed (tenant_id, branch_id, seq, kind, entity_id, at)
+         SELECT $1, $2, $3 + n, 'STOCK', 'x' || n,
+                CASE WHEN n = 3 THEN now() ELSE now() - make_interval(hours => 48 + n) END
+         FROM generate_series(1, 4) AS n`,
+        [t.id, branch, at],
+      );
+      await owner.query('UPDATE branch_feed_heads SET seq = $2 WHERE branch_id = $1', [
+        branch,
+        at + 4,
+      ]);
+      return at;
+    });
+    // The job has no right on the feed itself, only feed_purge.
+    expect(
+      await worker.query('DELETE FROM branch_feed WHERE seq IS NOT NULL').catch((e) => e.code),
+    ).toBe('42501');
+    const result = await runCleanup(worker);
+    expect(result.purgedFeedRows).toBeGreaterThanOrEqual(2);
+    expect(await seqs()).toEqual([head + 3, head + 4]);
+    expect((await runCleanup(worker)).purgedFeedRows).toBe(0);
   });
 
   it('forgets admin Idempotency-Keys after 24 hours and cannot touch younger ones', async () => {
@@ -475,6 +587,7 @@ describe('cleanup command against the lab database', () => {
         closedVisits: expect.any(Number),
         deletedSessions: expect.any(Number),
         expiredRequestKeys: expect.any(Number),
+        purgedFeedRows: expect.any(Number),
       },
     ]);
   });

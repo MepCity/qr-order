@@ -4,6 +4,7 @@ import { ORDER_LIMITS } from '@qr/domain';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   client,
+  finishWork,
   fixture,
   owned,
   setSettings,
@@ -234,6 +235,7 @@ describe('stale baskets', () => {
     const body = await cartFor(v.token);
     const r = await submit(v.token, a, body, key);
     expect(r.status).toBe(201);
+    await finishWork(api, v.tenant, v.pointId);
     await owned(
       api,
       v.tenant,
@@ -242,7 +244,8 @@ describe('stale baskets', () => {
     );
     // A retry whose first response was lost still learns that the order went through.
     const replay = await submit(v.token, a, body, key);
-    expect(replay).toMatchObject({ status: 201, data: r.data });
+    // As the round is now: its work was done before the visit closed.
+    expect(replay).toMatchObject({ status: 201, data: { ...r.data, state: 'COMPLETED' } });
     expect((await submit(v.token, a, body)).data).toEqual({
       statusCode: 401,
       message: 'SESSION_INVALID',
@@ -372,12 +375,13 @@ describe('currency', () => {
       constraint: 'branches_currency_open_visit',
     });
     const { rows } = await owned(api, v.tenant, 'SELECT id FROM visits WHERE closed_at IS NULL');
+    await finishWork(api, v.tenant, v.pointId);
     await withTenant(api.admin, v.tenant, () => closeVisit(api.admin, rows[0].id));
     await setCurrency(v, 'EUR');
     // The session outlives its visit: replaying the same key still returns the first receipt.
     const replay = await submit(v.token, g, body, key);
     expect(replay.status).toBe(201);
-    expect(replay.data).toEqual(first.data);
+    expect(replay.data).toEqual({ ...first.data, state: 'COMPLETED' });
     expect(await rounds(v)).toEqual([{ currency: 'TRY', total: 18000 }]);
   });
 });

@@ -235,6 +235,7 @@ export async function place(db: PoolClient, p: Point, g: Session, key: string, i
   const read = await loadCatalog(
     db,
     menuId,
+    p.branchId,
     input.items.map((i) => i.productId),
   );
   const products = new Map(read.items.map((item) => [item.productId, item]));
@@ -339,6 +340,52 @@ export async function place(db: PoolClient, p: Point, g: Session, key: string, i
     if (isOtherCurrency(error)) throw conflict('CURRENCY_CHANGED');
     throw error;
   }
+  try {
+    await insertLines(db, p.tenantId, id, lines, selections);
+  } catch (error) {
+    const line = stockedOutLine(error);
+    if (line === null) throw error;
+    // Stopped at the branch after the catalog was read: the answer the read would have given.
+    throw conflict('ITEM_UNAVAILABLE', {
+      items: [
+        {
+          index: line,
+          productId: input.items[line]?.productId ?? '',
+          reason: 'ITEM_UNAVAILABLE',
+        },
+      ],
+    });
+  }
+  // A round that needs no staff approval is accepted when its transaction ends (release_round,
+  // 0009_operations.sql); checked now, so this answer and every replay show the same state.
+  await db.query('SET CONSTRAINTS release_round IMMEDIATE');
+  return receipt(db, g, id);
+}
+
+/** The line a stock stop refused (lines_stock_check, 0009_operations.sql), or null. */
+function stockedOutLine(error: unknown): number | null {
+  if (typeof error !== 'object' || error === null) return null;
+  const { code, constraint, detail } = error as {
+    code?: unknown;
+    constraint?: unknown;
+    detail?: unknown;
+  };
+  if (
+    code !== '23514' ||
+    (constraint !== 'lines_stocked_out' && constraint !== 'line_selections_stocked_out')
+  )
+    return null;
+  const line = Number(detail);
+  return Number.isInteger(line) && line >= 0 ? line : null;
+}
+
+async function insertLines(
+  db: PoolClient,
+  tenantId: string,
+  id: string,
+  lines: readonly Record<string, unknown>[],
+  selections: readonly Record<string, unknown>[],
+): Promise<void> {
   await db.query(
     `INSERT INTO lines (tenant_id, round_id, position, product_id, name, base_minor, unit_minor,
        tax_rate_bp, station, quantity, note)
@@ -347,7 +394,7 @@ export async function place(db: PoolClient, p: Point, g: Session, key: string, i
      FROM jsonb_to_recordset($3::jsonb)
        AS x(position int, product_id text, name text, base_minor int, unit_minor int,
          tax_rate_bp int, station text, quantity int, note text)`,
-    [p.tenantId, id, JSON.stringify(lines)],
+    [tenantId, id, JSON.stringify(lines)],
   );
   if (selections.length)
     await db.query(
@@ -358,7 +405,6 @@ export async function place(db: PoolClient, p: Point, g: Session, key: string, i
        FROM jsonb_to_recordset($3::jsonb)
          AS s(line_position int, position int, group_id text, choice_id text, group_name text,
            choice_name text, price_delta_minor int, product_id text, station text)`,
-      [p.tenantId, id, JSON.stringify(selections)],
+      [tenantId, id, JSON.stringify(selections)],
     );
-  return receipt(db, g, id);
 }

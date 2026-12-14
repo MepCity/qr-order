@@ -409,6 +409,9 @@ async function runLocked(mode, e2e) {
     '-e',
     'POSTGRES_PASSWORD=' + root,
     'postgres:16-alpine',
+    // The feed test holds 50 writers while the other test files run (feed.test.ts).
+    '-c',
+    'max_connections=300',
   );
   let web,
     edge,

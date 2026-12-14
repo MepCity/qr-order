@@ -10,16 +10,22 @@ import {
 } from '../src/index.js';
 
 describe('can', () => {
-  it('gives the owner everything, the manager no staff or audit access, staff only reads', () => {
+  it('gives the owner everything, the manager no staff or audit access, staff reads and runs the floor', () => {
     expect(permissionsOf('OWNER')).toEqual([...STAFF_ACTIONS]);
     expect(permissionsOf('MANAGER')).toEqual([
       'catalog.read',
       'orders.read',
+      'orders.manage',
+      'orders.void',
+      'orders.settle',
+      'stations.write',
       'structure.write',
       'settings.write',
       'menu.write',
     ]);
-    expect(permissionsOf('STAFF')).toEqual(['catalog.read', 'orders.read']);
+    // Stage E (docs/operasyon.md): staff accept, move tickets and answer calls; voids, money and
+    // station setup stay with managers.
+    expect(permissionsOf('STAFF')).toEqual(['catalog.read', 'orders.read', 'orders.manage']);
   });
 
   it('allows nothing without a role', () => {

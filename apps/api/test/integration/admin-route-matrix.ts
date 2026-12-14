@@ -792,7 +792,24 @@ export const ADMIN_ROUTE_CASES: Readonly<Record<string, RouteCase>> = {
         defaultLocale: 'tr',
       },
     }),
-    { audit: created('branches') },
+    {
+      // A branch comes with its default station and route (default_station, 0009_operations.sql),
+      // written in the same transaction and recorded like any other change.
+      audit: async (c) => {
+        const branchId = stringField(c.response.data, 'id');
+        const station = await defaultStationOf(c.t, branchId);
+        return [
+          { tenant: c.t.fx.tenant, entity: 'branches', entityId: branchId, action: 'INSERT' },
+          { tenant: c.t.fx.tenant, entity: 'stations', entityId: station.id, action: 'INSERT' },
+          {
+            tenant: c.t.fx.tenant,
+            entity: 'station_routes',
+            entityId: station.routeId,
+            action: 'INSERT',
+          },
+        ];
+      },
+    },
   ),
   ...topLevel('branches', 'branches', 'structure.write', branch, { name: 'Renamed' }),
   'GET /v1/admin/areas': listRoute('catalog.read', 'areas'),
@@ -1144,6 +1161,18 @@ export const ADMIN_ROUTE_CASES: Readonly<Record<string, RouteCase>> = {
   // ---- Audit (K6): audit.read, OWNER only.
   'GET /v1/admin/audit': listRoute('audit.read', 'audit'),
 };
+
+async function defaultStationOf(t: Tenant, branchId: string) {
+  const { rows } = await t.su.query<{ id: string; route_id: string }>(
+    `SELECT s.id, r.id AS route_id FROM stations s
+     JOIN station_routes r ON (r.tenant_id, r.station_id) = (s.tenant_id, s.id)
+     WHERE s.branch_id = $1 AND r.area_id IS NULL AND r.routing_key IS NULL`,
+    [branchId],
+  );
+  const station = rows[0];
+  if (!station) throw new Error('no default station for branch ' + branchId);
+  return { id: station.id, routeId: station.route_id };
+}
 
 async function accountOf(t: Tenant, email: string): Promise<string> {
   const { rows } = await t.su.query<{ id: string }>(

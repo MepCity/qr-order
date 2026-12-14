@@ -215,7 +215,9 @@ describe('roles', () => {
         'visits.tenant_id:SELECT',
       ].sort(),
     );
-    // Whether a session has rounds comes from guest_has_rounds, never from reading rounds.
+    // Whether a session has rounds comes from guest_has_rounds, never from reading rounds;
+    // whether a visit is busy from visit_busy (0009_operations.sql), never from reading tickets;
+    // the feed is purged by feed_purge, a prefix per branch, never by reading the feed.
     const routines = await owner.query<{ name: string }>(
       `SELECT p.oid::regprocedure::text AS name FROM pg_proc AS p
        JOIN pg_namespace AS n ON n.oid = p.pronamespace
@@ -224,8 +226,10 @@ describe('roles', () => {
     );
     expect(routines.rows.map((r) => r.name)).toEqual([
       'current_tenant()',
+      'feed_purge(integer)',
       'guest_has_rounds(uuid,uuid)',
       'idle_deadline(timestamp with time zone,integer)',
+      'visit_busy(uuid,uuid)',
     ]);
   });
 
@@ -337,8 +341,9 @@ describe('row-level security', () => {
                           AND NOT att.attisdropped) ORDER BY 1) AS extra
          FROM identity.audited_tables a ORDER BY 1`,
       );
-      // 15 public tables, identity.memberships and identity.invitations (0007).
-      expect(rows).toHaveLength(17);
+      // 15 public tables, identity.memberships and identity.invitations (0007), and the 10
+      // operations tables of 0009_operations.sql.
+      expect(rows).toHaveLength(27);
       for (const { table_name, missing, extra } of rows)
         expect({ table_name, missing, extra }).toEqual({ table_name, missing: [], extra: [] });
       // Every table with an audit trigger is listed, and the secret stays out of the trail.
@@ -1039,7 +1044,12 @@ describe('row versions', () => {
     'products',
     'qr_links',
     'service_points',
+    'stations',
   ];
+  // Operations rows (0009_operations.sql) compared with If-Match by the transition functions.
+  // Rounds, tickets and calls take a new version with every update; visits only when they open
+  // or close (operations.test.ts).
+  const OPERATIONS_VERSIONED = ['rounds', 'service_calls', 'tickets', 'visits'];
 
   it('exist on every management-editable table, and no role may write them', async () => {
     const { rows } = await owner.query(
@@ -1050,14 +1060,20 @@ describe('row versions', () => {
     // settings keeps its own counter (settings_next_version), settings_history copies it; the
     // migration runner numbers its files.
     expect(rows.map((r) => r.name as string).sort()).toEqual(
-      [...VERSIONED, 'schema_migrations', 'settings', 'settings_history'].sort(),
+      [
+        ...VERSIONED,
+        ...OPERATIONS_VERSIONED,
+        'schema_migrations',
+        'settings',
+        'settings_history',
+      ].sort(),
     );
     const writable = await owner.query(
       `SELECT r.role, t.name FROM unnest($1::text[]) AS t(name),
          unnest(ARRAY['qr_runtime', 'qr_worker', 'qr_directory', 'qr_staff']) AS r(role)
        WHERE has_column_privilege(r.role, t.name, 'version', 'INSERT')
           OR has_column_privilege(r.role, t.name, 'version', 'UPDATE')`,
-      [VERSIONED],
+      [[...VERSIONED, ...OPERATIONS_VERSIONED]],
     );
     expect(writable.rows).toEqual([]);
   });
@@ -1452,6 +1468,20 @@ describe('rounds at the database', () => {
   /** An open visit at the point with a live guest session, written by the owner. */
   async function session(pointId: string) {
     return withTenant(owner, c.tenantId, async () => {
+      // A busy visit is never closed (close_guard, 0009_operations.sql): its rounds were accepted
+      // at commit and their tickets are still live, so they are ended first.
+      await owner.query(
+        `UPDATE tickets SET state = 'CANCELLED', cancelled_at = now(), cancel_reason = 'test'
+         WHERE state IN ('NEW', 'IN_PROGRESS', 'READY') AND visit_id IN (
+           SELECT id FROM visits WHERE point_id = $1 AND closed_at IS NULL)`,
+        [pointId],
+      );
+      await owner.query(
+        `UPDATE rounds SET state = 'REJECTED', ended_at = now(), end_reason = 'test'
+         WHERE state IN ('AWAITING_STAFF', 'AWAITING_ROOM_APPROVAL', 'AWAITING_PAYMENT')
+           AND visit_id IN (SELECT id FROM visits WHERE point_id = $1 AND closed_at IS NULL)`,
+        [pointId],
+      );
       await owner.query(
         `UPDATE visits SET closed_at = greatest(now(), last_activity_at)
          WHERE point_id = $1 AND closed_at IS NULL`,
@@ -1555,7 +1585,7 @@ describe('rounds at the database', () => {
         [id],
       );
       const events = await owner.query(
-        'SELECT event_type, payload FROM outbox WHERE round_id = $1',
+        'SELECT event_type, payload FROM outbox WHERE round_id = $1 ORDER BY event_type DESC',
         [id],
       );
       return { round: round.rows[0], events: events.rows };
@@ -1580,6 +1610,20 @@ describe('rounds at the database', () => {
           pointId: point().id,
           totalMinor: 10000,
           state: 'AWAITING_STAFF',
+        },
+      },
+      // The test tenant asks for no staff approval: accepted at commit (release_round), with
+      // its own event (0009_operations.sql).
+      {
+        event_type: 'ROUND_ACCEPTED',
+        payload: {
+          roundId: result.id,
+          visitId,
+          pointId: point().id,
+          totalMinor: 10000,
+          state: 'ACCEPTED',
+          actor: null,
+          reason: null,
         },
       },
     ]);
@@ -1653,6 +1697,8 @@ describe('rounds at the database', () => {
   it('holds the visit row while a round is being admitted, so closing it waits', async () => {
     // A second connection with a short lock_timeout either waits (and gives up) or, once the
     // other side committed, is refused: never a round in a visit closed under it.
+    // A fresh visit: the earlier rounds of this one are accepted and would keep it open.
+    ({ visitId, guestId } = await session(point().id));
     const [inserter, closer] = [await connect(db.runtime), await connect(db.owner)];
     const begin = async (client: pg.Client) => {
       await client.query('BEGIN');
@@ -1798,10 +1844,17 @@ describe('rounds at the database', () => {
       code: '23514',
       constraint: 'rounds_total_matches_lines',
     });
+    // Without staff approval the round is released at commit first, and a release needs lines.
     expect(await submit({ ...menu, total_minor: 5000 }, 0)).toEqual({
       code: '23514',
-      constraint: 'rounds_total_matches_lines',
+      constraint: 'rounds_released_without_lines',
     });
+    expect(
+      await submit(
+        { ...menu, total_minor: 5000, settings: { ordering: { staffApproval: true } } },
+        0,
+      ),
+    ).toEqual({ code: '23514', constraint: 'rounds_total_matches_lines' });
     expect(await submit({ ...menu, total_minor: 5000 }, 2)).toEqual({
       code: '23514',
       constraint: 'rounds_total_matches_lines',

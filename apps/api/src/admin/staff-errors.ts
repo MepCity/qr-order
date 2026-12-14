@@ -88,6 +88,7 @@ const isDatabaseError = (error: unknown): error is DatabaseError =>
  * The single SQLSTATE → HTTP mapping of the staff pool (StaffDatabase.withStaff applies it):
  * - a known constraint name: its own answer (KNOWN_CONSTRAINTS);
  * - 42501 insufficient_privilege, which row policies and missing grants raise: 403;
+ * - 23502 not_null_violation, a required value sent as NULL: 400 INVALID_REQUEST;
  * - other integrity violations (class 23: unique, check, foreign key, exclusion): 409 CONFLICT;
  * - data exceptions (class 22: bad value, out of range): 400 INVALID_REQUEST;
  * - serialization failure, deadlock, lock not available: 409 TRY_AGAIN with Retry-After 1;
@@ -100,6 +101,7 @@ export function staffError(error: unknown): unknown {
   const known = error.constraint === undefined ? undefined : KNOWN_CONSTRAINTS[error.constraint];
   if (known) return new ApiError(known.status, known.code, known.details, known.retryAfterSeconds);
   if (error.code === '42501') return forbidden('PERMISSION_DENIED');
+  if (error.code === '23502') return new ApiError(400, 'INVALID_REQUEST');
   if (error.code.startsWith('23')) return new ApiError(409, 'CONFLICT');
   if (error.code.startsWith('22')) return new ApiError(400, 'INVALID_REQUEST');
   if (['40001', '40P01', '55P03'].includes(error.code))

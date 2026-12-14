@@ -754,7 +754,8 @@ describe('roles', () => {
           "SELECT table_name FROM identity.audited_tables WHERE table_name NOT LIKE '%.%'",
         )
       ).rows.map((r) => r.table_name);
-      expect(audited).toHaveLength(15);
+      // 15 of stage D, 10 operations tables (0009_operations.sql).
+      expect(audited).toHaveLength(25);
       const refused: Record<string, string | null> = {};
       for (const table of audited) {
         refused['disable ' + table] = await asOwner(`ALTER TABLE ${table} DISABLE TRIGGER audit`);
