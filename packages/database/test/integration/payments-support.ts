@@ -131,13 +131,18 @@ export async function more(w: World, url: string, n: number): Promise<pg.Client[
 
 export const fingerprint = () => 'fp-' + randomBytes(6).toString('hex');
 
+let credentialVersion = 0;
+/** A credential version higher than any written before (ledger.set_payment_account). */
+export const nextCredentialVersion = () => ++credentialVersion;
+
 /** The tenant's simulator account, as the admin API sets it (a fake sealed credential). */
 export const setAccount = (w: World, who: Login, provider = 'SIMULATOR', mode = 'TEST') =>
-  op(w.staff, who, 'ledger.set_payment_account($1, $2, $3, 1, $4)', [
+  op(w.staff, who, 'ledger.set_payment_account($1, $2, $3, 1, $4, $5)', [
     provider,
     mode,
     randomBytes(48),
     fingerprint(),
+    nextCredentialVersion(),
   ]);
 
 /**
@@ -240,6 +245,22 @@ export const start = (
   ]);
 
 /** One payments-service call, in its own transaction. */
+/**
+ * The token of the service's claim on a payment, refund or event (NULL when nobody holds it):
+ * every service write names it (ledger.claim_ok, decision 61).
+ */
+export async function claimOf(
+  w: World,
+  table: 'payments' | 'refunds' | 'payment_events',
+  id: string,
+): Promise<string | null> {
+  const { rows } = await w.su.query<{ t: string | null }>(
+    `SELECT claim_token AS t FROM ledger.${table} WHERE id = $1`,
+    [id],
+  );
+  return rows[0]?.t ?? null;
+}
+
 export async function service<T = Json>(
   w: World,
   call: string,
@@ -255,21 +276,27 @@ export const capture = (
   w: World,
   payment: string,
   amount: number,
-  options: { currency?: string; at?: Date | null; client?: pg.Client } = {},
+  options: { currency?: string; at?: Date | null; client?: pg.Client; claim?: string } = {},
 ) =>
   service(
     w,
-    "ledger.record_outcome($1, 'CAPTURED', $2, $3, NULL, $4)",
-    [payment, amount, options.currency ?? 'TRY', options.at ?? null],
+    "ledger.record_outcome($1, 'CAPTURED', $2, $3, NULL, $4, claim => $5)",
+    [payment, amount, options.currency ?? 'TRY', options.at ?? null, options.claim ?? null],
     options.client,
   );
 
 /** The service opens the provider session of a created payment. */
-export async function open(w: World, payment: string, ref = 'ref-' + randomUUID()) {
-  return service(w, 'ledger.mark_session_opened($1, $2, $3)', [
+export async function open(
+  w: World,
+  payment: string,
+  ref = 'ref-' + randomUUID(),
+  claim: string | null = null,
+) {
+  return service(w, 'ledger.mark_session_opened($1, $2, $3, $4)', [
     payment,
     ref,
     { url: 'https://sim.invalid/pay/' + payment },
+    claim,
   ]);
 }
 

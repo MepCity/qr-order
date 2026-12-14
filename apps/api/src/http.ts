@@ -575,6 +575,13 @@ const ROUTES: readonly Route[] = [
     pattern: /^\/v1\/admin\/calls\/[^/]+\/done$/,
     route: '/v1/admin/calls/:id/done',
   },
+  // Payment providers' notifications (hooks/hooks-http.ts): no token, no admin family, no guest
+  // limit; the endpoint applies its own limits and needs no session or Origin.
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/hooks\/payments\/[^/]+$/,
+    route: '/v1/hooks/payments/:accountId',
+  },
   { verb: 'GET', pattern: /^\/healthz$/, route: '/healthz' },
   { verb: 'GET', pattern: /^\/readyz$/, route: '/readyz' },
 ];

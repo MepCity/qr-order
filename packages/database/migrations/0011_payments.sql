@@ -130,41 +130,48 @@ AS $$
 $$;
 
 -- Mirrors REFUND_TRANSITIONS in @qr/domain. REQUESTED → FAILED: never sent (the account is gone).
--- UNKNOWN is asked about, never sent again.
+-- SENDING → REQUESTED: the service knows the send never left its process (ledger.release_refund,
+-- 0012). UNKNOWN is asked about, never sent again.
 CREATE FUNCTION ledger.refund_transition_allowed(from_state text, to_state text) RETURNS boolean
 LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path = pg_catalog, pg_temp
 AS $$
   SELECT coalesce(CASE from_state
     WHEN 'REQUESTED' THEN to_state IN ('SENDING', 'FAILED')
-    WHEN 'SENDING' THEN to_state IN ('SUCCEEDED', 'FAILED', 'UNKNOWN')
+    WHEN 'SENDING' THEN to_state IN ('REQUESTED', 'SUCCEEDED', 'FAILED', 'UNKNOWN')
     WHEN 'UNKNOWN' THEN to_state IN ('SUCCEEDED', 'FAILED')
   END, false)
 $$;
 
 -- ---------------------------------------------------------------------------------------------
--- Platform switches (decision 58)
+-- Platform switches (decisions 58, 59)
 
--- One row, both switches off by default; only qr_platform changes them
--- (ledger.set_platform_switch, 0012): payments.liveEnabled (LIVE accounts; stage I turns it on)
--- and payments.simulatorEnabled (the simulator; the lab, the tests and the demo turn it on). A
+-- One row, every switch off by default; only qr_platform changes them
+-- (ledger.set_platform_switch, 0012): payments.liveEnabled (LIVE accounts; stage I turns it on),
+-- payments.simulatorEnabled (the simulator; the lab, the tests and the demo turn it on), and one
+-- per real provider, payments.iyzicoEnabled and payments.paytrEnabled (decision 59: a provider
+-- without an adapter does not exist for the system; G4 turns each on with its adapter). A
 -- provider and mode that is not enabled cannot be written as an active account, cannot be paid
 -- with, and its work is skipped by the payments service's claims (ledger.mode_enabled).
 CREATE TABLE ledger.platform_settings (
   id boolean PRIMARY KEY DEFAULT true CHECK (id),
   live_enabled boolean NOT NULL DEFAULT false,
   simulator_enabled boolean NOT NULL DEFAULT false,
+  iyzico_enabled boolean NOT NULL DEFAULT false,
+  paytr_enabled boolean NOT NULL DEFAULT false,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 INSERT INTO ledger.platform_settings DEFAULT VALUES;
 
--- Whether accounts of this provider and mode may be used now: the simulator by its switch, any
--- LIVE account by the live switch; a real provider's TEST account always.
+-- Whether accounts of this provider and mode may be used now: the simulator by its switch, a real
+-- provider by its own switch, and a LIVE account also by the live switch.
 CREATE FUNCTION ledger.mode_enabled(provider text, account_mode text) RETURNS boolean
 LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp
 AS $$
-  SELECT CASE WHEN provider = 'SIMULATOR' THEN s.simulator_enabled
-              WHEN account_mode = 'LIVE' THEN s.live_enabled
-              ELSE true END
+  SELECT CASE provider WHEN 'SIMULATOR' THEN s.simulator_enabled
+                       WHEN 'IYZICO' THEN s.iyzico_enabled
+                       WHEN 'PAYTR' THEN s.paytr_enabled
+                       ELSE false END
+         AND (account_mode <> 'LIVE' OR s.live_enabled)
   FROM ledger.platform_settings AS s
 $$;
 
@@ -173,10 +180,15 @@ $$;
 
 -- A tenant's account at a provider. The credential is sealed by the admin API with the payments
 -- service's public key (docs/tahsilat.md "Mühürleme": X25519, HKDF-SHA-256, AES-256-GCM, the
--- tenant and account id as additional data); only the payments service can open it, and no
--- function returns it to anyone else. The fingerprint and the creation time are what the panel
--- shows. One active account per tenant; a disabled one is kept, credential included, for the
--- refund period (400 days, then ledger.purge_payment_data drops the credential).
+-- tenant, provider, mode and credential_version as additional data); only the payments service
+-- can open it, and no function returns it to anyone else. credential_version rises with every
+-- credential written for the tenant, provider and mode (ledger.set_payment_account), so an old
+-- sealed credential cannot be written back: sealed under its own version, it does not open under a
+-- newer one. buyer_fields: what the provider requires of the buyer with this credential (the admin
+-- API derives it from the credential; guests see it in guest_bill). The fingerprint and the
+-- creation time are what the panel shows. One active account per tenant; a disabled one is kept,
+-- credential included, for the refund period (400 days, then ledger.purge_payment_data drops the
+-- credential).
 CREATE TABLE ledger.payment_accounts (
   tenant_id uuid NOT NULL REFERENCES public.tenants (id),
   id uuid NOT NULL DEFAULT gen_random_uuid(),
@@ -187,6 +199,12 @@ CREATE TABLE ledger.payment_accounts (
   credential bytea CONSTRAINT payment_accounts_credential
     CHECK (octet_length(credential) BETWEEN 1 AND 8192),
   key_version integer NOT NULL CONSTRAINT payment_accounts_key_version CHECK (key_version > 0),
+  credential_version integer NOT NULL CONSTRAINT payment_accounts_credential_version
+    CHECK (credential_version > 0),
+  -- Mirrors BuyerField in @qr/payments.
+  buyer_fields text[] NOT NULL DEFAULT '{}' CONSTRAINT payment_accounts_buyer_fields
+    CHECK (buyer_fields <@ ARRAY['name', 'surname', 'email', 'phone', 'identityNumber',
+      'address'] AND cardinality(buyer_fields) <= 6 AND array_position(buyer_fields, NULL) IS NULL),
   fingerprint text NOT NULL CONSTRAINT payment_accounts_fingerprint
     CHECK (fingerprint ~ '^[A-Za-z0-9_-]{8,64}$'),
   version integer NOT NULL DEFAULT 1,
@@ -210,9 +228,10 @@ CREATE INDEX payment_accounts_disabled ON ledger.payment_accounts (disabled_at)
   WHERE credential IS NOT NULL AND disabled_at IS NOT NULL;
 
 -- Provider and mode never change (a new account is a new row); a credential is replaced while the
--- account is active (rotation) and removed only by the purge; an account is disabled once and
--- for good. An active account needs its provider and mode enabled on the platform, now
--- (payment_accounts_live_disabled, payment_accounts_simulator_disabled).
+-- account is active (rotation), always with a higher credential_version, and removed only by the
+-- purge; an account is disabled once and for good. An active account needs its provider and mode
+-- enabled on the platform, now (payment_accounts_provider_disabled, payment_accounts_live_disabled,
+-- payment_accounts_simulator_disabled).
 CREATE FUNCTION ledger.payment_accounts_guard() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp
 AS $$
@@ -224,17 +243,30 @@ BEGIN
        OR (OLD.credential_purged_at IS NOT NULL
            AND NEW.credential_purged_at IS DISTINCT FROM OLD.credential_purged_at)
        OR (NEW.credential IS DISTINCT FROM OLD.credential AND NEW.credential IS NOT NULL
-           AND OLD.disabled_at IS NOT NULL) THEN
+           AND OLD.disabled_at IS NOT NULL)
+       OR (NEW.credential IS NULL AND NEW.credential_version <> OLD.credential_version)
+       OR (NEW.credential IS NULL AND NEW.buyer_fields IS DISTINCT FROM OLD.buyer_fields) THEN
       RAISE EXCEPTION 'a payment account changes only its credential, once its state'
         USING ERRCODE = 'check_violation', CONSTRAINT = 'payment_accounts_immutable';
+    END IF;
+    IF NEW.credential IS NOT NULL AND NEW.credential IS DISTINCT FROM OLD.credential
+       AND NEW.credential_version <= OLD.credential_version THEN
+      RAISE EXCEPTION 'a new credential has a higher credential version'
+        USING ERRCODE = 'check_violation', CONSTRAINT = 'payment_accounts_credential_version';
     END IF;
     NEW.version := OLD.version + 1;
     NEW.updated_at := now();
   END IF;
-  IF NEW.disabled_at IS NULL AND NOT ledger.mode_enabled(NEW.provider, NEW.mode) THEN
+  -- An unknown provider or mode is left to the table's checks (payment_accounts_provider).
+  IF NEW.disabled_at IS NULL AND NEW.provider IN ('SIMULATOR', 'IYZICO', 'PAYTR')
+     AND NOT ledger.mode_enabled(NEW.provider, NEW.mode) THEN
     IF NEW.provider = 'SIMULATOR' THEN
       RAISE EXCEPTION 'the payment simulator is not enabled on this platform'
         USING ERRCODE = 'check_violation', CONSTRAINT = 'payment_accounts_simulator_disabled';
+    END IF;
+    IF NOT ledger.mode_enabled(NEW.provider, 'TEST') THEN
+      RAISE EXCEPTION 'this payment provider is not enabled on this platform'
+        USING ERRCODE = 'check_violation', CONSTRAINT = 'payment_accounts_provider_disabled';
     END IF;
     RAISE EXCEPTION 'live payment accounts are not enabled on this platform'
       USING ERRCODE = 'check_violation', CONSTRAINT = 'payment_accounts_live_disabled';
@@ -329,9 +361,17 @@ CREATE TABLE ledger.payments (
   unallocated_minor bigint NOT NULL DEFAULT 0
     CHECK (unallocated_minor >= 0 AND unallocated_minor <= coalesce(captured_minor, 0)),
   version integer NOT NULL DEFAULT 1,
-  -- The payments service's lease on the row (claims, 0012). Not a change of the payment.
+  -- The payments service's lease on the row (claims, 0012) and the token of its holder: a write
+  -- naming another token is refused (STALE). Not a change of the payment.
   claimed_until timestamptz,
+  claim_token uuid,
   attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  -- Back-off: an item the service could not finish waits until not_before (ledger.defer_claim);
+  -- deferrals counts the waits.
+  not_before timestamptz,
+  deferrals integer NOT NULL DEFAULT 0 CHECK (deferrals >= 0),
+  -- The guest's return page asked the service to ask the provider now (guest_check_payment).
+  check_requested_at timestamptz,
   PRIMARY KEY (tenant_id, id),
   CONSTRAINT payments_request_key UNIQUE (tenant_id, visit_id, request_key),
   CONSTRAINT payments_order_code UNIQUE (account_id, order_code),
@@ -387,13 +427,15 @@ CREATE INDEX payments_account_captured ON ledger.payments (account_id, captured_
 
 -- A payment changes only by its transitions (ledger.payment_transition_allowed): the state and
 -- what that transition stamps. Outside a transition only the provider reference and the guest's
--- cancel request may be filled in once and the service's lease may move. Buyer data are only ever
--- removed. The version rises with every change but the lease.
+-- cancel request may be filled in once and the service's lease (claim, token, back-off, the
+-- guest's check request) may move. Buyer data are only ever removed. The version rises with every
+-- change but the lease.
 CREATE FUNCTION ledger.payments_guard() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
-  lease constant text[] := ARRAY['claimed_until', 'attempts', 'version'];
+  lease constant text[] := ARRAY['claimed_until', 'claim_token', 'attempts', 'not_before',
+    'deferrals', 'check_requested_at', 'version'];
   stamps constant text[] := ARRAY['state', 'opened_at', 'ended_at', 'redirect', 'buyer_sealed',
     'buyer_key_version', 'captured_at', 'captured_day', 'late', 'after_close',
     'unallocated_minor', 'captured_minor', 'captured_currency', 'outcome_event_id'];
@@ -562,10 +604,17 @@ CREATE TABLE ledger.refunds (
   completed_day date,
   version integer NOT NULL DEFAULT 1,
   claimed_until timestamptz,
+  claim_token uuid,
   attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
   attempt_no smallint NOT NULL DEFAULT 1 CHECK (attempt_no BETWEEN 1 AND 5),
+  -- Not sent (or asked) before this: a retry's delay, or the back-off of a deferral.
   not_before timestamptz,
+  deferrals integer NOT NULL DEFAULT 0 CHECK (deferrals >= 0),
   retry_of uuid,
+  -- An UNKNOWN refund staff settled by hand (ledger.resolve_refund, decision 60): who and why.
+  resolved_by uuid,
+  resolution_reason text CONSTRAINT refunds_resolution_reason
+    CHECK (btrim(resolution_reason) <> '' AND char_length(resolution_reason) <= 200),
   PRIMARY KEY (tenant_id, id),
   CONSTRAINT refunds_in_visit UNIQUE (tenant_id, visit_id, id),
   CONSTRAINT refunds_retry CHECK ((retry_of IS NULL) = (attempt_no = 1)
@@ -582,7 +631,9 @@ CREATE TABLE ledger.refunds (
     (completed_at IS NOT NULL) = (state IN ('SUCCEEDED', 'FAILED'))
     AND (completed_day IS NOT NULL) = (state IN ('SUCCEEDED', 'FAILED'))
     AND (state NOT IN ('SENDING', 'UNKNOWN') OR sent_at IS NOT NULL)
-    AND (state <> 'REQUESTED' OR sent_at IS NULL)),
+    AND (state <> 'REQUESTED' OR sent_at IS NULL)
+    AND (resolved_by IS NULL) = (resolution_reason IS NULL)
+    AND (resolved_by IS NULL OR (state IN ('SUCCEEDED', 'FAILED') AND source = 'PROVIDER'))),
   CONSTRAINT refunds_payment FOREIGN KEY (tenant_id, visit_id, payment_id)
     REFERENCES ledger.payments (tenant_id, visit_id, id),
   FOREIGN KEY (tenant_id, visit_id) REFERENCES public.visits (tenant_id, id),
@@ -604,17 +655,20 @@ CREATE INDEX refunds_completed ON ledger.refunds (completed_at)
   WHERE payment_id IS NOT NULL AND completed_at IS NOT NULL;
 
 -- Born REQUESTED (provider) or SUCCEEDED (manual); changes only by its transitions
--- (ledger.refund_transition_allowed), the provider reference filled in once, and the lease.
+-- (ledger.refund_transition_allowed), the provider reference filled in once, and the lease
+-- (claim, token, back-off).
 CREATE FUNCTION ledger.refunds_guard() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
-  lease constant text[] := ARRAY['claimed_until', 'attempts', 'version'];
+  lease constant text[] := ARRAY['claimed_until', 'claim_token', 'attempts', 'not_before',
+    'deferrals', 'version'];
   free text[] := lease;
 BEGIN
   IF TG_OP = 'INSERT' THEN
     IF NEW.state <> (CASE NEW.source WHEN 'PROVIDER' THEN 'REQUESTED' ELSE 'SUCCEEDED' END)
-       OR NEW.sent_at IS NOT NULL OR NEW.provider_ref IS NOT NULL THEN
+       OR NEW.sent_at IS NOT NULL OR NEW.provider_ref IS NOT NULL
+       OR NEW.resolved_by IS NOT NULL THEN
       RAISE EXCEPTION 'a provider refund starts REQUESTED, a manual one SUCCEEDED'
         USING ERRCODE = 'check_violation', CONSTRAINT = 'refunds_transition';
     END IF;
@@ -625,7 +679,8 @@ BEGIN
       RAISE EXCEPTION 'a refund cannot go from % to %', OLD.state, NEW.state
         USING ERRCODE = 'check_violation', CONSTRAINT = 'refunds_transition';
     END IF;
-    free := free || ARRAY['state', 'sent_at', 'completed_at', 'completed_day'];
+    free := free || ARRAY['state', 'sent_at', 'completed_at', 'completed_day', 'resolved_by',
+      'resolution_reason'];
   END IF;
   IF OLD.provider_ref IS NULL THEN
     free := free || 'provider_ref'::text;
@@ -667,11 +722,13 @@ CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON ledger.refund_allocations
 -- ---------------------------------------------------------------------------------------------
 -- Provider events and reconciliation
 
--- Every notification the hooks endpoint accepted for an account: the SHA-256 of the raw body
--- (one row per body, payment_events_digest), the body sealed like credentials (the hooks
--- endpoint cannot verify it: it has no key), and once the payments service verified it, only
--- the allow-listed fields it parsed (reference, amount, currency, status, time). The sealed body
--- is removed after 30 days (ledger.purge_payment_data); the digest and the parsed fields stay.
+-- Every notification the hooks endpoint accepted for an account: the SHA-256 of the stored
+-- envelope (headers of the profile and raw body; one row per envelope, payment_events_digest), the
+-- envelope sealed like credentials (the hooks endpoint cannot verify it: it has no key), and once
+-- the payments service verified it, only the allow-listed fields it parsed (reference, amount,
+-- currency, status, time). The sealed body is removed when the event is marked INVALID, otherwise
+-- after 30 days (ledger.purge_payment_data); the digest and the parsed fields stay. An account has
+-- at most PAYMENT_LIMITS.receivedEventsPerAccount events RECEIVED (ledger.hook_record).
 CREATE TABLE ledger.payment_events (
   tenant_id uuid NOT NULL,
   id uuid NOT NULL DEFAULT gen_random_uuid(),
@@ -694,7 +751,10 @@ CREATE TABLE ledger.payment_events (
   parsed_at timestamptz,
   payment_id uuid,
   claimed_until timestamptz,
+  claim_token uuid,
   attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  not_before timestamptz,
+  deferrals integer NOT NULL DEFAULT 0 CHECK (deferrals >= 0),
   PRIMARY KEY (tenant_id, id),
   CONSTRAINT payment_events_digest UNIQUE (account_id, digest),
   CONSTRAINT payment_events_stamps CHECK (
@@ -706,6 +766,9 @@ CREATE TABLE ledger.payment_events (
 );
 CREATE INDEX payment_events_to_process ON ledger.payment_events (received_at)
   WHERE state = 'RECEIVED';
+-- The per-account cap on unprocessed events and the claims' fair order across accounts.
+CREATE INDEX payment_events_received_account ON ledger.payment_events (account_id, received_at)
+  WHERE state = 'RECEIVED';
 CREATE INDEX payment_events_with_body ON ledger.payment_events (received_at)
   WHERE body_sealed IS NOT NULL;
 CREATE INDEX payment_events_payment ON ledger.payment_events (tenant_id, payment_id)
@@ -716,7 +779,7 @@ CREATE FUNCTION ledger.payment_events_guard() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
-  free text[] := ARRAY['claimed_until', 'attempts'];
+  free text[] := ARRAY['claimed_until', 'claim_token', 'attempts', 'not_before', 'deferrals'];
 BEGIN
   IF NEW.state IS DISTINCT FROM OLD.state THEN
     IF OLD.state <> 'RECEIVED' THEN
@@ -743,8 +806,9 @@ CREATE TRIGGER no_delete BEFORE DELETE ON ledger.payment_events
 CREATE TRIGGER notify AFTER INSERT ON ledger.payment_events
   FOR EACH ROW EXECUTE FUNCTION ledger.notify_service('EVENT');
 
--- A difference between our records and the provider's (docs/tahsilat.md "Mutabakat"), or a run
--- of events that failed verification. Never corrected automatically; append-only, one row per
+-- A difference between our records and the provider's (docs/tahsilat.md "Mutabakat"), a run of
+-- events that failed verification, an account the service cannot use, an unknown refund it cannot
+-- settle, or a full notification backlog. Never corrected automatically; append-only, one row per
 -- dedupe key (the same difference found again is not a new finding). details: allow-listed keys
 -- only (0012, ledger.record_finding).
 CREATE TABLE ledger.reconciliation_findings (
@@ -754,7 +818,7 @@ CREATE TABLE ledger.reconciliation_findings (
   -- Mirrors FINDING_KINDS in @qr/domain.
   kind text NOT NULL CONSTRAINT reconciliation_findings_kind CHECK (kind IN ('MISSING_PROVIDER',
     'MISSING_LOCAL', 'AMOUNT_MISMATCH', 'CURRENCY_MISMATCH', 'STATE_MISMATCH', 'INVALID_EVENTS',
-    'REFERENCE_CONFLICT', 'REFUND_STUCK')),
+    'REFERENCE_CONFLICT', 'REFUND_STUCK', 'ACCOUNT_UNUSABLE', 'REFUND_UNRESOLVED', 'HOOK_BACKLOG')),
   payment_id uuid,
   refund_id uuid,
   provider_ref text CHECK (provider_ref ~ '^[\x21-\x7e]{1,128}$'),
@@ -770,7 +834,26 @@ CREATE TABLE ledger.reconciliation_findings (
 );
 CREATE INDEX reconciliation_findings_list ON ledger.reconciliation_findings
   (tenant_id, created_at, id);
+-- An account's findings of a kind (the panel's account status: ACCOUNT_UNUSABLE).
+CREATE INDEX reconciliation_findings_account ON ledger.reconciliation_findings
+  (account_id, kind, created_at);
 CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON ledger.reconciliation_findings
+  FOR EACH ROW EXECUTE FUNCTION ledger.reject_change();
+
+-- Reconciliation progress per account (docs/tahsilat.md "Mutabakat"): the last UTC day compared,
+-- and the lease of the service instance comparing the next one (ledger.claim_reconciliation).
+CREATE TABLE ledger.reconciliation_state (
+  tenant_id uuid NOT NULL,
+  account_id uuid NOT NULL,
+  reconciled_through date,
+  claimed_until timestamptz,
+  claim_token uuid,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, account_id),
+  CONSTRAINT reconciliation_state_account UNIQUE (account_id),
+  FOREIGN KEY (tenant_id, account_id) REFERENCES ledger.payment_accounts (tenant_id, id)
+);
+CREATE TRIGGER no_delete BEFORE DELETE ON ledger.reconciliation_state
   FOR EACH ROW EXECUTE FUNCTION ledger.reject_change();
 
 -- The stored notification an outcome was recorded from (payments.outcome_event_id).
@@ -804,7 +887,8 @@ BEGIN
       ('refunds', '''qr_payments'''),
       ('refund_allocations', '''qr_payments'''),
       ('payment_events', '''qr_payments'', ''qr_hooks'', ''qr_worker'''),
-      ('reconciliation_findings', '''qr_payments''')) AS x (name, roles)
+      ('reconciliation_findings', '''qr_payments'', ''qr_hooks'''),
+      ('reconciliation_state', '''qr_payments''')) AS x (name, roles)
   LOOP
     EXECUTE format(
       'ALTER TABLE ledger.%I ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY', t.name);
@@ -1190,15 +1274,17 @@ INSERT INTO identity.audited_tables (table_name, key_columns, audited, unaudited
     'unallocated_minor,captured_minor,captured_currency,cancel_requested_at,outcome_event_id,'
     'version}',
     '{tenant_id,guest_id,account_id,request_key,fingerprint,order_code,return_code,redirect,'
-    'buyer_sealed,buyer_key_version,created_at,business_day,expires_at,claimed_until,attempts}'),
+    'buyer_sealed,buyer_key_version,created_at,business_day,expires_at,claimed_until,'
+    'claim_token,attempts,not_before,deferrals,check_requested_at}'),
   ('ledger.refunds', '{id}',
     '{id,branch_id,visit_id,payment_id,source,method,amount_minor,unallocated_minor,currency,'
     'state,reason_code,reason,reference,requested_by,provider_ref,created_at,business_day,'
-    'sent_at,completed_at,completed_day,attempt_no,not_before,retry_of,version}',
-    '{tenant_id,claimed_until,attempts}'),
+    'sent_at,completed_at,completed_day,attempt_no,not_before,retry_of,resolved_by,'
+    'resolution_reason,version}',
+    '{tenant_id,claimed_until,claim_token,attempts,deferrals}'),
   ('ledger.payment_accounts', '{id}',
-    '{id,provider,mode,key_version,fingerprint,version,created_at,disabled_at,'
-    'credential_purged_at}',
+    '{id,provider,mode,key_version,credential_version,buyer_fields,fingerprint,version,'
+    'created_at,disabled_at,credential_purged_at}',
     '{tenant_id,credential,updated_at}');
 CREATE TRIGGER audit AFTER UPDATE OF state ON ledger.payments
   FOR EACH ROW EXECUTE FUNCTION identity.audit_change();

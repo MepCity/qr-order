@@ -82,6 +82,25 @@ BEGIN
 END
 $$;
 
+-- Whether a service write may touch a row the claims lease out: with a token, only the holder of
+-- that token (the row's lease may have run out, as long as nobody claimed it since); without
+-- one, only a row nobody holds now. Anything else is a stale claimer: the caller gets the named
+-- result STALE and nothing changes.
+CREATE FUNCTION ledger.claim_ok(row_token uuid, row_until timestamptz, given uuid)
+RETURNS boolean
+LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp
+AS $$
+  SELECT CASE WHEN given IS NOT NULL THEN given = row_token
+              ELSE row_until IS NULL OR row_until < now() END
+$$;
+
+-- The wait of the n-th deferral (PAYMENT_LIMITS.deferral): min(600, 10 · 2^n) seconds.
+CREATE FUNCTION ledger.backoff(deferrals integer) RETURNS interval
+LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, pg_temp
+AS $$
+  SELECT make_interval(secs => least(600, 10 * power(2, least(greatest(deferrals, 0), 10))))
+$$;
+
 -- A page size of the staff lists: 1–100 (default 50).
 CREATE FUNCTION ledger.page_size(requested integer) RETURNS integer
 LANGUAGE plpgsql IMMUTABLE SET search_path = pg_catalog, pg_temp
@@ -120,7 +139,8 @@ AS $$
     'reasonCode', f.reason_code, 'reason', f.reason, 'reference', f.reference,
     'requestedBy', f.requested_by, 'providerRef', f.provider_ref, 'createdAt', f.created_at,
     'businessDay', f.business_day, 'sentAt', f.sent_at, 'completedAt', f.completed_at,
-    'completedDay', f.completed_day,
+    'completedDay', f.completed_day, 'resolvedBy', f.resolved_by,
+    'resolutionReason', f.resolution_reason,
     'allocations', coalesce((SELECT jsonb_agg(jsonb_build_object('roundId', a.round_id,
         'amountMinor', a.amount_minor) ORDER BY a.round_id)
       FROM ledger.refund_allocations AS a
@@ -153,13 +173,24 @@ AS $$
       WHERE (h.tenant_id, h.payment_id) = (p.tenant_id, p.id)), '[]'))
 $$;
 
+-- What staff see of an account, with what the panel shows of its health: whether its provider and
+-- mode are enabled on the platform, its unprocessed notifications, its last reconciled day and the
+-- time of its last ACCOUNT_UNUSABLE finding (the service could not use it). Never the credential.
 CREATE FUNCTION ledger.account_json(a ledger.payment_accounts) RETURNS jsonb
 LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp
 AS $$
   SELECT jsonb_build_object('id', a.id, 'version', a.version, 'provider', a.provider,
-    'mode', a.mode, 'keyVersion', a.key_version, 'fingerprint', a.fingerprint,
+    'mode', a.mode, 'keyVersion', a.key_version, 'credentialVersion', a.credential_version,
+    'buyerFields', to_jsonb(a.buyer_fields), 'fingerprint', a.fingerprint,
     'createdAt', a.created_at, 'updatedAt', a.updated_at, 'disabledAt', a.disabled_at,
-    'credentialPurged', a.credential IS NULL)
+    'credentialPurged', a.credential IS NULL,
+    'enabled', ledger.mode_enabled(a.provider, a.mode),
+    'receivedEvents', (SELECT count(*) FROM ledger.payment_events AS e
+      WHERE e.account_id = a.id AND e.state = 'RECEIVED'),
+    'reconciledThrough', (SELECT r.reconciled_through FROM ledger.reconciliation_state AS r
+      WHERE r.account_id = a.id),
+    'unusableAt', (SELECT max(f.created_at) FROM ledger.reconciliation_findings AS f
+      WHERE (f.tenant_id, f.account_id) = (a.tenant_id, a.id) AND f.kind = 'ACCOUNT_UNUSABLE'))
 $$;
 
 -- What the payments service needs back from a write.
@@ -203,7 +234,7 @@ DECLARE
 BEGIN
   UPDATE ledger.payments AS p
   SET state = outcome, ended_at = now(), buyer_sealed = NULL, buyer_key_version = NULL,
-      claimed_until = NULL, outcome_event_id = event
+      claimed_until = NULL, check_requested_at = NULL, outcome_event_id = event
   WHERE (p.tenant_id, p.id) = (pay.tenant_id, pay.id)
   RETURNING * INTO ended;
   IF ended.prepaid AND ledger.round_held(ended.tenant_id, ended.scope_round_id) = 0 THEN
@@ -241,8 +272,9 @@ $$;
 -- scope OWN, TABLE or ROUND (`round`); `amount` NULL pays everything the scope may still be
 -- paid, else that much of it, at least payment.minAmountMinor unless it pays everything, spread
 -- over the scope's rounds oldest first. A prepaid round (waiting for payment) is paid in full.
--- Buyer data, sealed by the API, when the provider requires some. Writes the payment (CREATED)
--- and its holds; the payments service opens the provider session (notify qr_payments).
+-- Buyer data, sealed by the API, when the account's provider requires some (its buyer_fields,
+-- shown in guest_bill: required then, payments_buyer_required). Writes the payment (CREATED) and
+-- its holds; the payments service opens the provider session (notify qr_payments).
 -- The same request key returns the same payment (a different request with it: REQUEST_KEY_
 -- REUSED). Errors: see the contract.
 CREATE FUNCTION ledger.guest_start_payment(session_hash text, request_key uuid, pay_scope text,
@@ -308,6 +340,9 @@ BEGIN
   IF NOT coalesce(cfg.online, false) OR acct.id IS NULL
      OR NOT ledger.mode_enabled(acct.provider, acct.mode) THEN
     PERFORM ledger.fail('payments_online_disabled', 'online payment is not available here');
+  END IF;
+  IF cardinality(acct.buyer_fields) > 0 AND buyer IS NULL THEN
+    PERFORM ledger.fail('payments_buyer_required', 'this provider needs the buyer''s details');
   END IF;
   IF (SELECT count(*) FROM ledger.payments AS p
       WHERE (p.tenant_id, p.visit_id) = (me.tenant_id, me.visit_id)
@@ -434,7 +469,42 @@ BEGIN
     PERFORM ledger.fail('payments_transition', 'the payment has ended');
   END IF;
   IF pay.cancel_requested_at IS NULL THEN
-    UPDATE ledger.payments AS p SET cancel_requested_at = now()
+    -- A back-off in force no longer delays it: the guest is waiting.
+    UPDATE ledger.payments AS p SET cancel_requested_at = now(), not_before = NULL
+    WHERE (p.tenant_id, p.id) = (pay.tenant_id, pay.id) RETURNING * INTO pay;
+    PERFORM pg_notify('qr_payments', 'PAYMENT');
+  END IF;
+  RETURN ledger.guest_payment_json(pay);
+END
+$$;
+
+-- The guest's return page asks for its payment to be settled now (docs/tahsilat.md "G2b için
+-- kesin kurallar"): a PENDING payment of the session's visit, found by its return code, is marked
+-- for the payments service to ask the provider at once (claim_payments: ASK, any back-off
+-- skipped), at most once per PAYMENT_LIMITS.checkEverySeconds; the service is woken. So a guest
+-- whose notification never arrives does not wait for the expiry. Returns the payment as
+-- guest_payment_by_return does; NULL for any other.
+CREATE FUNCTION ledger.guest_check_payment(session_hash text, code text) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+  me record;
+  pay ledger.payments%ROWTYPE;
+BEGIN
+  PERFORM ledger.write_check();
+  SELECT * INTO me FROM public.ledger_guest(session_hash, false);
+  IF NOT FOUND OR code IS NULL THEN
+    RETURN NULL;
+  END IF;
+  SELECT * INTO pay FROM ledger.payments AS p
+  WHERE p.return_code = code AND (p.tenant_id, p.visit_id) = (me.tenant_id, me.visit_id)
+  FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN NULL;
+  END IF;
+  IF pay.state = 'PENDING' AND (pay.check_requested_at IS NULL
+       OR pay.check_requested_at < now() - interval '30 seconds') THEN
+    UPDATE ledger.payments AS p SET check_requested_at = now(), not_before = NULL
     WHERE (p.tenant_id, p.id) = (pay.tenant_id, pay.id) RETURNING * INTO pay;
     PERFORM pg_notify('qr_payments', 'PAYMENT');
   END IF;
@@ -470,6 +540,9 @@ BEGIN
         SELECT 1 FROM ledger.payment_accounts AS a
         WHERE a.tenant_id = me.tenant_id AND a.disabled_at IS NULL
           AND ledger.mode_enabled(a.provider, a.mode)),
+      'buyerFields', coalesce((SELECT to_jsonb(a.buyer_fields) FROM ledger.payment_accounts AS a
+        WHERE a.tenant_id = me.tenant_id AND a.disabled_at IS NULL
+          AND ledger.mode_enabled(a.provider, a.mode)), '[]'),
       'minAmountMinor', cfg.min_amount_minor,
       'own', coalesce((SELECT jsonb_agg(jsonb_build_object('roundId', r.id, 'number', r.number,
           'state', r.state, 'totalMinor', r.total_minor, 'payableMinor', r.payable_minor,
@@ -839,11 +912,16 @@ END
 $$;
 
 -- Sets the tenant's active payment account (payments.configure): the credential arrives sealed
--- (the API seals it; it is never returned). The same provider and mode as the active account
--- replaces its credential (rotation); another one disables the active account and creates a
--- new one. LIVE needs the platform switch (payment_accounts_live_disabled).
+-- (the API seals it; it is never returned) under `credential_version`, which must be higher than
+-- every credential version the tenant ever wrote for this provider and mode
+-- (payment_accounts_credential_version): a credential sealed earlier cannot be written back.
+-- `buyer_fields`: what the provider requires of the buyer with this credential. The same provider
+-- and mode as the active account replaces its credential (rotation); another one disables the
+-- active account and creates a new one. The provider (payment_accounts_provider_disabled) and LIVE
+-- (payment_accounts_live_disabled) need their platform switches.
 CREATE FUNCTION ledger.set_payment_account(provider text, account_mode text, credential bytea,
-  key_version integer, fingerprint text) RETURNS jsonb
+  key_version integer, fingerprint text, credential_version integer,
+  buyer_fields text[] DEFAULT '{}') RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
@@ -856,12 +934,28 @@ BEGIN
     PERFORM ledger.fail('payment_accounts_credential', 'a sealed credential is required',
       'invalid_parameter_value');
   END IF;
+  IF buyer_fields IS NULL THEN
+    PERFORM ledger.fail('payment_accounts_buyer_fields', 'buyer fields are a list',
+      'invalid_parameter_value');
+  END IF;
   SELECT * INTO acct FROM ledger.payment_accounts AS a
   WHERE a.tenant_id = tenant AND a.disabled_at IS NULL FOR UPDATE;
+  -- Every account of the tenant, provider and mode counts, disabled ones too (the active one is
+  -- locked above: two writers of the tenant queue there).
+  IF set_payment_account.credential_version IS NULL
+     OR set_payment_account.credential_version <= coalesce((
+       SELECT max(a.credential_version) FROM ledger.payment_accounts AS a
+       WHERE (a.tenant_id, a.provider, a.mode)
+             = (tenant, set_payment_account.provider, account_mode)), 0) THEN
+    PERFORM ledger.fail('payment_accounts_credential_version',
+      'the credential version must be higher than any before it');
+  END IF;
   IF FOUND AND (acct.provider, acct.mode) = (provider, account_mode) THEN
     UPDATE ledger.payment_accounts AS a
     SET credential = set_payment_account.credential,
         key_version = set_payment_account.key_version,
+        credential_version = set_payment_account.credential_version,
+        buyer_fields = set_payment_account.buyer_fields,
         fingerprint = set_payment_account.fingerprint
     WHERE (a.tenant_id, a.id) = (tenant, acct.id) RETURNING * INTO acct;
     RETURN ledger.account_json(acct);
@@ -871,10 +965,51 @@ BEGIN
     WHERE (a.tenant_id, a.id) = (tenant, acct.id);
   END IF;
   INSERT INTO ledger.payment_accounts (tenant_id, provider, mode, credential, key_version,
-    fingerprint)
-  VALUES (tenant, provider, account_mode, credential, key_version, fingerprint)
+    credential_version, buyer_fields, fingerprint)
+  VALUES (tenant, provider, account_mode, credential, key_version, credential_version,
+    buyer_fields, fingerprint)
   RETURNING * INTO acct;
   RETURN ledger.account_json(acct);
+END
+$$;
+
+-- Settles an UNKNOWN refund by hand (payments.refund, decision 60): staff checked at the provider
+-- (its panel, a statement) whether the money went back. SUCCEEDED or FAILED, with a reason; who
+-- and why are kept on the refund and in the audit trail. A FAILED automatic (UNALLOCATED) refund
+-- is requested again as complete_refund does. Only for an UNKNOWN refund (refunds_not_unknown);
+-- `expected_version`: the refund version the caller read (refunds_version).
+CREATE FUNCTION ledger.resolve_refund(refund uuid, expected_version integer, outcome text,
+  reason text) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+  actor uuid := ledger.staff_actor('payments.refund');
+  why text := ledger.reason(reason);
+  tenant uuid := ledger.current_tenant();
+  f ledger.refunds%ROWTYPE;
+  result jsonb;
+BEGIN
+  PERFORM ledger.write_check();
+  IF outcome IS NULL OR outcome NOT IN ('SUCCEEDED', 'FAILED') THEN
+    PERFORM ledger.fail('refunds_outcome', 'an outcome is SUCCEEDED or FAILED',
+      'invalid_parameter_value');
+  END IF;
+  SELECT * INTO f FROM ledger.refunds AS x
+  WHERE (x.tenant_id, x.id) = (tenant, refund) AND x.source = 'PROVIDER';
+  IF NOT FOUND THEN
+    RETURN NULL;
+  END IF;
+  PERFORM 1 FROM public.ledger_visit(tenant, f.visit_id, true);
+  SELECT * INTO f FROM ledger.refunds AS x WHERE (x.tenant_id, x.id) = (tenant, refund)
+  FOR UPDATE;
+  IF expected_version IS NULL OR f.version <> expected_version THEN
+    PERFORM ledger.fail('refunds_version', 'the refund changed meanwhile');
+  END IF;
+  IF f.state <> 'UNKNOWN' THEN
+    PERFORM ledger.fail('refunds_not_unknown', 'only an unknown refund is settled by hand');
+  END IF;
+  result := ledger.finish_refund(f, outcome, NULL, actor, why);
+  RETURN result - 'result';
 END
 $$;
 
@@ -944,18 +1079,27 @@ $$;
 -- share the work), each with what to do: OPEN (CREATED, never tried: open the provider session
 -- with the buyer data), CANCEL (PENDING, the guest gave it up: ask the provider, close the
 -- session where the adapter can, record CANCELLED or the capture), ASK (a session may exist:
--- CREATED after a try, or PENDING past its expiry: ask the provider by order code or reference),
--- EXPIRE (CREATED, never tried, past its expiry: no session exists, record EXPIRED). Sessions to
--- open first, then cancellations, then payments past their expiry, each oldest first. Returns
--- the account's sealed credential. Payments of an account whose provider and mode are switched
--- off on the platform (decision 58) are skipped; instead one row per such account that has
--- payments under way reports it: action BLOCKED, the account's columns, no payment, no
--- credential, nothing leased.
+-- CREATED after a try, PENDING past its expiry, or PENDING whose guest asked for a check
+-- (guest_check_payment): ask the provider by order code or reference), EXPIRE (CREATED, never
+-- tried, past its expiry: no session exists, record EXPIRED). A payment deferred by the service
+-- (defer_claim) waits until its not_before, unless the guest gave it up or asked for a check since.
+--
+-- Fair across accounts: candidates are ranked within their account (sessions to open first, then
+-- cancellations, then payments to ask, each oldest first) and the batch takes every account's
+-- first before any account's second, so one account's backlog never fills a batch while another
+-- waits. Each row carries a fresh claim_token (every write of the service names it; a stale
+-- holder gets STALE) and lease_ms, the lease as granted. Returns the account's sealed credential
+-- and its credential_version, and the payment's request_key (the buyer data's sealing context).
+-- Payments of an account whose provider and mode are switched off on the platform (decisions 58,
+-- 59) are skipped; instead one row per such account that has payments under way reports it:
+-- action BLOCKED, the account's columns, no payment, no credential, nothing leased.
 CREATE FUNCTION ledger.claim_payments(batch integer, lease_seconds integer DEFAULT 60)
 RETURNS TABLE (payment_id uuid, tenant_id uuid, action text, state text, attempts integer,
   account_id uuid, provider text, account_mode text, credential bytea, key_version integer,
-  order_code text, return_code text, provider_ref text, amount_minor bigint, currency text,
-  buyer_sealed bytea, buyer_key_version integer, created_at timestamptz, expires_at timestamptz)
+  credential_version integer, order_code text, return_code text, provider_ref text,
+  amount_minor bigint, currency text, request_key uuid, buyer_sealed bytea,
+  buyer_key_version integer, created_at timestamptz, expires_at timestamptz, claim_token uuid,
+  lease_ms integer)
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
@@ -970,30 +1114,45 @@ BEGIN
     PERFORM ledger.fail('payments_claim', 'a batch of 1–100 and a lease of 5–600 seconds',
       'invalid_parameter_value');
   END IF;
-  -- Three index scans (payments_to_open, payments_to_cancel, payments_to_ask); a lease still
-  -- running is skipped.
+  -- Candidates by index (payments_to_open, payments_to_cancel, payments_to_ask), ranked per
+  -- account; then locked (SKIP LOCKED) with the readiness checked again on the locked row.
   claimed := ARRAY(
     SELECT p FROM ledger.payments AS p
-    JOIN ledger.payment_accounts AS a ON (a.tenant_id, a.id) = (p.tenant_id, p.account_id)
-    WHERE p.state = 'CREATED' AND (p.claimed_until IS NULL OR p.claimed_until < now())
-      AND ledger.mode_enabled(a.provider, a.mode)
-    ORDER BY p.created_at, p.id LIMIT batch
-    FOR UPDATE OF p SKIP LOCKED);
-  claimed := claimed || ARRAY(
-    SELECT p FROM ledger.payments AS p
-    JOIN ledger.payment_accounts AS a ON (a.tenant_id, a.id) = (p.tenant_id, p.account_id)
-    WHERE p.state = 'PENDING' AND p.cancel_requested_at IS NOT NULL AND p.expires_at > now()
+    WHERE (p.tenant_id, p.id) IN (
+        SELECT c.tenant_id, c.id FROM (
+          SELECT q.*, row_number() OVER (PARTITION BY q.account_id
+                                         ORDER BY q.prio, q.at, q.id) AS rank
+          FROM (
+            SELECT x.tenant_id, x.id, x.account_id, 0 AS prio, x.created_at AS at
+            FROM ledger.payments AS x
+            JOIN ledger.payment_accounts AS a ON (a.tenant_id, a.id) = (x.tenant_id, x.account_id)
+            WHERE x.state = 'CREATED' AND ledger.mode_enabled(a.provider, a.mode)
+              AND (x.claimed_until IS NULL OR x.claimed_until < now())
+              AND (x.not_before IS NULL OR x.not_before <= now())
+            UNION ALL
+            SELECT x.tenant_id, x.id, x.account_id, 1, x.cancel_requested_at
+            FROM ledger.payments AS x
+            JOIN ledger.payment_accounts AS a ON (a.tenant_id, a.id) = (x.tenant_id, x.account_id)
+            WHERE x.state = 'PENDING' AND x.cancel_requested_at IS NOT NULL
+              AND x.expires_at > now() AND ledger.mode_enabled(a.provider, a.mode)
+              AND (x.claimed_until IS NULL OR x.claimed_until < now())
+              AND (x.not_before IS NULL OR x.not_before <= now())
+            UNION ALL
+            SELECT x.tenant_id, x.id, x.account_id, 2, coalesce(x.check_requested_at, x.expires_at)
+            FROM ledger.payments AS x
+            JOIN ledger.payment_accounts AS a ON (a.tenant_id, a.id) = (x.tenant_id, x.account_id)
+            WHERE x.state = 'PENDING'
+              AND (x.expires_at <= now() OR x.check_requested_at IS NOT NULL)
+              AND (x.cancel_requested_at IS NULL OR x.expires_at <= now())
+              AND ledger.mode_enabled(a.provider, a.mode)
+              AND (x.claimed_until IS NULL OR x.claimed_until < now())
+              AND (x.not_before IS NULL OR x.not_before <= now())
+          ) AS q
+        ) AS c
+        ORDER BY c.rank, c.prio, c.at, c.id LIMIT batch)
+      AND p.state IN ('CREATED', 'PENDING')
       AND (p.claimed_until IS NULL OR p.claimed_until < now())
-      AND ledger.mode_enabled(a.provider, a.mode)
-    ORDER BY p.cancel_requested_at, p.id LIMIT batch - cardinality(claimed)
-    FOR UPDATE OF p SKIP LOCKED);
-  claimed := claimed || ARRAY(
-    SELECT p FROM ledger.payments AS p
-    JOIN ledger.payment_accounts AS a ON (a.tenant_id, a.id) = (p.tenant_id, p.account_id)
-    WHERE p.state = 'PENDING' AND p.expires_at <= now()
-      AND (p.claimed_until IS NULL OR p.claimed_until < now())
-      AND ledger.mode_enabled(a.provider, a.mode)
-    ORDER BY p.expires_at, p.id LIMIT batch - cardinality(claimed)
+      AND (p.not_before IS NULL OR p.not_before <= now())
     FOR UPDATE OF p SKIP LOCKED);
   FOREACH pay IN ARRAY claimed
   LOOP
@@ -1004,6 +1163,7 @@ BEGIN
       ELSE 'OPEN' END;
     UPDATE ledger.payments AS p
     SET claimed_until = now() + make_interval(secs => lease_seconds),
+        claim_token = gen_random_uuid(),
         attempts = p.attempts + CASE WHEN todo = 'OPEN' THEN 1 ELSE 0 END
     WHERE (p.tenant_id, p.id) = (pay.tenant_id, pay.id) RETURNING * INTO pay;
     SELECT * INTO acct FROM ledger.payment_accounts AS a
@@ -1011,11 +1171,13 @@ BEGIN
     payment_id := pay.id; tenant_id := pay.tenant_id; action := todo; state := pay.state;
     attempts := pay.attempts; account_id := acct.id; provider := acct.provider;
     account_mode := acct.mode; credential := acct.credential; key_version := acct.key_version;
+    credential_version := acct.credential_version;
     order_code := pay.order_code; return_code := pay.return_code;
     provider_ref := pay.provider_ref; amount_minor := pay.amount_minor;
-    currency := pay.currency; buyer_sealed := pay.buyer_sealed;
+    currency := pay.currency; request_key := pay.request_key; buyer_sealed := pay.buyer_sealed;
     buyer_key_version := pay.buyer_key_version; created_at := pay.created_at;
-    expires_at := pay.expires_at;
+    expires_at := pay.expires_at; claim_token := pay.claim_token;
+    lease_ms := lease_seconds * 1000;
     RETURN NEXT;
   END LOOP;
   -- The report of switched-off accounts with work (few accounts; per account an index probe).
@@ -1027,19 +1189,30 @@ BEGIN
                               WHERE p.account_id = acct.id AND p.state IN ('CREATED', 'PENDING'));
     payment_id := NULL; tenant_id := acct.tenant_id; action := 'BLOCKED'; state := NULL;
     attempts := NULL; account_id := acct.id; provider := acct.provider;
-    account_mode := acct.mode; credential := NULL; key_version := NULL; order_code := NULL;
-    return_code := NULL; provider_ref := NULL; amount_minor := NULL; currency := NULL;
-    buyer_sealed := NULL; buyer_key_version := NULL; created_at := NULL; expires_at := NULL;
+    account_mode := acct.mode; credential := NULL; key_version := NULL;
+    credential_version := NULL; order_code := NULL; return_code := NULL; provider_ref := NULL;
+    amount_minor := NULL; currency := NULL; request_key := NULL; buyer_sealed := NULL;
+    buyer_key_version := NULL; created_at := NULL; expires_at := NULL; claim_token := NULL;
+    lease_ms := NULL;
     RETURN NEXT;
   END LOOP;
 END
 $$;
 
 -- The provider session is open: CREATED → PENDING with the provider's reference and the redirect
--- for the guest page; the buyer data are removed. Again with the same reference: unchanged. A
--- payment that ended meanwhile (the guest gave up) stays as it is: result says so and the
--- service does not send the guest on.
-CREATE FUNCTION ledger.mark_session_opened(payment uuid, reference text, redirect jsonb)
+-- for the guest page; the buyer data are removed. `claim`: the token of the service's claim
+-- (claim_ok). Results:
+--   - OPENED;
+--   - UNCHANGED: PENDING with this reference already;
+--   - OPENED_ELSEWHERE: PENDING with another reference (another holder opened a session first):
+--     nothing changes, a REFERENCE_CONFLICT finding; the first session stays the payment's, and
+--     the service closes nothing at the provider (its order code names the guest's session too);
+--   - ENDED: the payment ended meanwhile (the guest gave up): the service may close the session;
+--   - STALE: the claim is no longer the caller's; nothing changes, the service does nothing more;
+--   - REFERENCE_CONFLICT: the reference is another payment's of the account (a finding; the
+--     payment stays CREATED and is asked about later).
+CREATE FUNCTION ledger.mark_session_opened(payment uuid, reference text, redirect jsonb,
+  claim uuid DEFAULT NULL)
 RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
@@ -1052,9 +1225,21 @@ BEGIN
   IF NOT FOUND THEN
     RETURN NULL;
   END IF;
+  IF pay.state = 'PENDING' AND pay.provider_ref IS NOT DISTINCT FROM reference THEN
+    RETURN ledger.service_json(pay, 'UNCHANGED');
+  END IF;
+  IF pay.state = 'PENDING' THEN
+    PERFORM ledger.enter_tenant(pay.tenant_id);
+    PERFORM ledger.add_finding(pay, 'REFERENCE_CONFLICT',
+      'OPENED_ELSEWHERE:' || pay.id || ':' || coalesce(reference, '-'), reference,
+      jsonb_build_object('ourState', pay.state, 'theirState', 'PENDING'));
+    RETURN ledger.service_json(pay, 'OPENED_ELSEWHERE');
+  END IF;
   IF pay.state <> 'CREATED' THEN
-    RETURN ledger.service_json(pay, CASE WHEN pay.state = 'PENDING'
-      AND pay.provider_ref IS NOT DISTINCT FROM reference THEN 'UNCHANGED' ELSE 'ENDED' END);
+    RETURN ledger.service_json(pay, 'ENDED');
+  END IF;
+  IF NOT ledger.claim_ok(pay.claim_token, pay.claimed_until, claim) THEN
+    RETURN ledger.service_json(pay, 'STALE');
   END IF;
   -- A reference another payment of the account already has: nothing changes, a finding, the
   -- named result REFERENCE_CONFLICT (the payment stays CREATED; the service asks about it).
@@ -1072,7 +1257,8 @@ BEGIN
   UPDATE ledger.payments AS p
   SET state = 'PENDING', opened_at = now(), redirect = mark_session_opened.redirect,
       provider_ref = coalesce(p.provider_ref, reference), buyer_sealed = NULL,
-      buyer_key_version = NULL, claimed_until = NULL
+      buyer_key_version = NULL, claimed_until = NULL, claim_token = NULL, not_before = NULL,
+      deferrals = 0
   WHERE (p.tenant_id, p.id) = (pay.tenant_id, pay.id) RETURNING * INTO pay;
   RETURN ledger.service_json(pay, 'OPENED');
 END
@@ -1106,9 +1292,13 @@ $$;
 -- only from CREATED or PENDING; the holds end, a prepaid round is rejected (PAYMENT_FAILED,
 -- PAYMENT_TIMEOUT, PAYMENT_CANCELLED). Reported for a captured payment: unchanged, and a
 -- STATE_MISMATCH finding. A repeated or concurrent call finds the outcome in place: UNCHANGED.
+--
+-- `claim`: the token of the service's claim (claim_ok) — of the event when `event` is given (the
+-- event step records what the provider said about the event's payment), else of the payment. A
+-- stale claimer gets STALE and nothing changes.
 CREATE FUNCTION ledger.record_outcome(payment uuid, outcome text, amount bigint DEFAULT NULL,
   currency text DEFAULT NULL, reference text DEFAULT NULL, occurred_at timestamptz DEFAULT NULL,
-  event uuid DEFAULT NULL)
+  event uuid DEFAULT NULL, claim uuid DEFAULT NULL)
 RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
@@ -1127,6 +1317,7 @@ DECLARE
   same_currency boolean;
   distribute boolean;
   mismatch text;
+  holder record;
 BEGIN
   PERFORM ledger.session_check('qr_payments');
   PERFORM ledger.write_check();
@@ -1156,6 +1347,15 @@ BEGIN
        WHERE (e.tenant_id, e.id, e.account_id) = (pay.tenant_id, event, pay.account_id)) THEN
     PERFORM ledger.fail('payments_event', 'the event is not one of this payment''s account',
       'invalid_parameter_value');
+  END IF;
+  IF event IS NOT NULL THEN
+    SELECT e.claim_token, e.claimed_until INTO holder FROM ledger.payment_events AS e
+    WHERE (e.tenant_id, e.id) = (pay.tenant_id, event) FOR UPDATE;
+  ELSE
+    SELECT pay.claim_token, pay.claimed_until INTO holder;
+  END IF;
+  IF NOT ledger.claim_ok(holder.claim_token, holder.claimed_until, claim) THEN
+    RETURN ledger.service_json(pay, 'STALE');
   END IF;
   IF reference IS NOT NULL AND pay.provider_ref IS NOT NULL AND pay.provider_ref <> reference THEN
     PERFORM ledger.add_finding(pay, 'REFERENCE_CONFLICT',
@@ -1228,7 +1428,7 @@ BEGIN
       captured_minor = amount, captured_currency = record_outcome.currency, late = was_late,
       after_close = vis.closed_at IS NOT NULL, unallocated_minor = left_over,
       provider_ref = coalesce(p.provider_ref, reference), buyer_sealed = NULL,
-      buyer_key_version = NULL, claimed_until = NULL, outcome_event_id = event
+      buyer_key_version = NULL, claimed_until = NULL, claim_token = NULL, outcome_event_id = event
   WHERE (p.tenant_id, p.id) = (pay.tenant_id, pay.id) RETURNING * INTO pay;
   IF mismatch IS NOT NULL THEN
     PERFORM ledger.add_finding(pay, mismatch || '_MISMATCH', mismatch || '_MISMATCH:' || pay.id,
@@ -1261,15 +1461,18 @@ $$;
 
 -- Claims refunds to work on (SKIP LOCKED), each with what to do: SEND (REQUESTED and due, not
 -- before its not_before: marked SENDING here, in this transaction, before the provider is
--- called), ASK (UNKNOWN, or SENDING whose lease ran out: the send may have reached the provider,
--- so it becomes UNKNOWN and is never sent again). Returns what the provider call needs. As
--- claim_payments, refunds of an account switched off on the platform are skipped and reported
--- (action BLOCKED, one row per account).
+-- called), ASK (UNKNOWN and due, or SENDING whose lease ran out: the send may have reached the
+-- provider, so it becomes UNKNOWN and is never sent again). Fair across accounts as
+-- claim_payments (every account's first before any account's second); each row carries a fresh
+-- claim_token and lease_ms. Returns what the provider call needs. As claim_payments, refunds of
+-- an account switched off on the platform are skipped and reported (action BLOCKED, one row per
+-- account).
 CREATE FUNCTION ledger.claim_refunds(batch integer, lease_seconds integer DEFAULT 60)
 RETURNS TABLE (refund_id uuid, tenant_id uuid, action text, state text, attempts integer,
   payment_id uuid, account_id uuid, provider text, account_mode text, credential bytea,
-  key_version integer, order_code text, payment_ref text, provider_ref text,
-  amount_minor bigint, currency text, created_at timestamptz)
+  key_version integer, credential_version integer, order_code text, payment_ref text,
+  provider_ref text, amount_minor bigint, currency text, created_at timestamptz,
+  sent_at timestamptz, claim_token uuid, lease_ms integer)
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
@@ -1286,13 +1489,23 @@ BEGIN
   END IF;
   FOR f IN
     SELECT x.* FROM ledger.refunds AS x
-    JOIN ledger.payments AS p ON (p.tenant_id, p.id) = (x.tenant_id, x.payment_id)
-    JOIN ledger.payment_accounts AS a ON (a.tenant_id, a.id) = (p.tenant_id, p.account_id)
-    WHERE x.state IN ('REQUESTED', 'SENDING', 'UNKNOWN')
+    WHERE (x.tenant_id, x.id) IN (
+        SELECT c.tenant_id, c.id FROM (
+          SELECT y.tenant_id, y.id, y.created_at,
+                 row_number() OVER (PARTITION BY p.account_id ORDER BY y.created_at, y.id) AS rank
+          FROM ledger.refunds AS y
+          JOIN ledger.payments AS p ON (p.tenant_id, p.id) = (y.tenant_id, y.payment_id)
+          JOIN ledger.payment_accounts AS a ON (a.tenant_id, a.id) = (p.tenant_id, p.account_id)
+          WHERE y.state IN ('REQUESTED', 'SENDING', 'UNKNOWN')
+            AND (y.claimed_until IS NULL OR y.claimed_until < now())
+            AND (y.state = 'SENDING' OR y.not_before IS NULL OR y.not_before <= now())
+            AND ledger.mode_enabled(a.provider, a.mode)
+        ) AS c
+        ORDER BY c.rank, c.created_at, c.id LIMIT batch)
+      AND x.state IN ('REQUESTED', 'SENDING', 'UNKNOWN')
       AND (x.claimed_until IS NULL OR x.claimed_until < now())
-      AND (x.state <> 'REQUESTED' OR x.not_before IS NULL OR x.not_before <= now())
-      AND ledger.mode_enabled(a.provider, a.mode)
-    ORDER BY x.created_at, x.id LIMIT batch
+      AND (x.state = 'SENDING' OR x.not_before IS NULL OR x.not_before <= now())
+    ORDER BY x.created_at, x.id
     FOR UPDATE OF x SKIP LOCKED
   LOOP
     todo := CASE f.state WHEN 'REQUESTED' THEN 'SEND' ELSE 'ASK' END;
@@ -1300,6 +1513,7 @@ BEGIN
     SET state = CASE f.state WHEN 'REQUESTED' THEN 'SENDING' ELSE 'UNKNOWN' END,
         sent_at = coalesce(x.sent_at, now()),
         claimed_until = now() + make_interval(secs => lease_seconds),
+        claim_token = gen_random_uuid(),
         attempts = x.attempts + 1
     WHERE (x.tenant_id, x.id) = (f.tenant_id, f.id) RETURNING * INTO f;
     SELECT * INTO pay FROM ledger.payments AS p WHERE (p.tenant_id, p.id) = (f.tenant_id, f.payment_id);
@@ -1308,9 +1522,10 @@ BEGIN
     refund_id := f.id; tenant_id := f.tenant_id; action := todo; state := f.state;
     attempts := f.attempts; payment_id := pay.id; account_id := acct.id;
     provider := acct.provider; account_mode := acct.mode; credential := acct.credential;
-    key_version := acct.key_version; order_code := pay.order_code;
-    payment_ref := pay.provider_ref; provider_ref := f.provider_ref;
+    key_version := acct.key_version; credential_version := acct.credential_version;
+    order_code := pay.order_code; payment_ref := pay.provider_ref; provider_ref := f.provider_ref;
     amount_minor := f.amount_minor; currency := f.currency; created_at := f.created_at;
+    sent_at := f.sent_at; claim_token := f.claim_token; lease_ms := lease_seconds * 1000;
     RETURN NEXT;
   END LOOP;
   FOR acct IN
@@ -1323,72 +1538,39 @@ BEGIN
       WHERE p.account_id = acct.id AND x.state IN ('REQUESTED', 'SENDING', 'UNKNOWN'));
     refund_id := NULL; tenant_id := acct.tenant_id; action := 'BLOCKED'; state := NULL;
     attempts := NULL; payment_id := NULL; account_id := acct.id; provider := acct.provider;
-    account_mode := acct.mode; credential := NULL; key_version := NULL; order_code := NULL;
-    payment_ref := NULL; provider_ref := NULL; amount_minor := NULL; currency := NULL;
-    created_at := NULL;
+    account_mode := acct.mode; credential := NULL; key_version := NULL;
+    credential_version := NULL; order_code := NULL; payment_ref := NULL; provider_ref := NULL;
+    amount_minor := NULL; currency := NULL; created_at := NULL; sent_at := NULL;
+    claim_token := NULL; lease_ms := NULL;
     RETURN NEXT;
   END LOOP;
 END
 $$;
 
--- What the provider said about a refund: SUCCEEDED or FAILED (final), UNKNOWN (ask again later;
--- never sent again), NOT_FOUND (the provider does not know it): a SENDING or UNKNOWN refund sent
--- at least 24 hours ago (PAYMENT_LIMITS.unknownRefundHours) is then FAILED, a younger one stays
--- (or becomes) UNKNOWN. From REQUESTED only FAILED (it was never sent). The same answer again:
--- UNCHANGED; a final refund told otherwise: refunds_transition. SUCCEEDED writes REFUND_SUCCEEDED
--- to the outbox. An automatic refund (UNALLOCATED) that FAILED is requested again in the same
--- transaction (PAYMENT_LIMITS.refundRetry: attempts 2 … 5, after 5, 20, 80 and 320 minutes; the
--- answer names it as `retryId`); after the fifth, a REFUND_STUCK finding, and the day-end
--- report lists it (stuckRefunds).
-CREATE FUNCTION ledger.complete_refund(refund uuid, outcome text, ref text DEFAULT NULL)
+-- Ends a refund the caller holds (locked, in its tenant, under its visit lock): the state, the
+-- provider reference, who settled it by hand and why (resolve_refund), the outbox on SUCCEEDED,
+-- and for a FAILED automatic (UNALLOCATED) refund the next attempt or a REFUND_STUCK finding
+-- (PAYMENT_LIMITS.refundRetry: attempts 2 … 5, after 5, 20, 80 and 320 minutes). Returns the
+-- refund JSON with `result` and `retryId`.
+CREATE FUNCTION ledger.finish_refund(f ledger.refunds, verdict text, ref text, actor uuid,
+  why text)
 RETURNS jsonb
-LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+LANGUAGE plpgsql VOLATILE SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
-  f ledger.refunds%ROWTYPE;
   retry ledger.refunds%ROWTYPE;
   pay ledger.payments%ROWTYPE;
   vis record;
-  verdict text := outcome;
 BEGIN
-  PERFORM ledger.session_check('qr_payments');
-  PERFORM ledger.write_check();
-  IF outcome IS NULL OR outcome NOT IN ('SUCCEEDED', 'FAILED', 'UNKNOWN', 'NOT_FOUND') THEN
-    PERFORM ledger.fail('refunds_outcome',
-      'an outcome is SUCCEEDED, FAILED, UNKNOWN or NOT_FOUND', 'invalid_parameter_value');
-  END IF;
-  SELECT * INTO f FROM ledger.refunds AS x WHERE x.id = refund AND x.source = 'PROVIDER';
-  IF NOT FOUND THEN
-    RETURN NULL;
-  END IF;
-  PERFORM ledger.enter_tenant(f.tenant_id);
-  SELECT * INTO vis FROM public.ledger_visit(f.tenant_id, f.visit_id, true);
+  SELECT * INTO vis FROM public.ledger_visit(f.tenant_id, f.visit_id, false);
   SELECT * INTO pay FROM ledger.payments AS p WHERE (p.tenant_id, p.id) = (f.tenant_id, f.payment_id);
-  SELECT * INTO f FROM ledger.refunds AS x WHERE (x.tenant_id, x.id) = (f.tenant_id, refund)
-  FOR UPDATE;
-  IF outcome = 'NOT_FOUND' THEN
-    verdict := CASE
-      WHEN f.state IN ('SENDING', 'UNKNOWN') AND f.sent_at <= now() - interval '24 hours'
-        THEN 'FAILED'
-      WHEN f.state IN ('SENDING', 'UNKNOWN') THEN 'UNKNOWN'
-      WHEN f.state = 'FAILED' THEN 'FAILED'
-      ELSE 'NOT_FOUND' END;
-  END IF;
-  IF f.state = verdict THEN
-    UPDATE ledger.refunds AS x SET claimed_until = NULL,
-        provider_ref = coalesce(x.provider_ref, ref)
-    WHERE (x.tenant_id, x.id) = (f.tenant_id, f.id) RETURNING * INTO f;
-    RETURN ledger.refund_json(f) || jsonb_build_object('result', 'UNCHANGED');
-  END IF;
-  IF NOT ledger.refund_transition_allowed(f.state, verdict) THEN
-    PERFORM ledger.fail('refunds_transition',
-      format('a refund cannot go from %s to %s', f.state, outcome));
-  END IF;
   UPDATE ledger.refunds AS x
   SET state = verdict, provider_ref = coalesce(x.provider_ref, ref), claimed_until = NULL,
+      claim_token = NULL,
       completed_at = CASE WHEN verdict IN ('SUCCEEDED', 'FAILED') THEN now() END,
       completed_day = CASE WHEN verdict IN ('SUCCEEDED', 'FAILED')
-        THEN ledger.business_day(now(), vis.time_zone) END
+        THEN ledger.business_day(now(), vis.time_zone) END,
+      resolved_by = actor, resolution_reason = why
   WHERE (x.tenant_id, x.id) = (f.tenant_id, f.id) RETURNING * INTO f;
   IF verdict = 'SUCCEEDED' THEN
     PERFORM public.ledger_outbox(f.tenant_id, 'REFUND_SUCCEEDED', jsonb_build_object(
@@ -1421,14 +1603,181 @@ BEGIN
 END
 $$;
 
+-- What the provider said about a refund: SUCCEEDED or FAILED (final), UNKNOWN (ask again later;
+-- never sent again), NOT_FOUND (the provider does not know it): a SENDING or UNKNOWN refund sent
+-- at least 24 hours ago (PAYMENT_LIMITS.unknownRefundHours) is then FAILED, a younger one stays
+-- (or becomes) UNKNOWN. The service answers NOT_FOUND only through an adapter that can look
+-- refunds up (capabilities.refundLookup, decision 60); without one an UNKNOWN refund waits for
+-- staff (resolve_refund). From REQUESTED only FAILED (it was never sent). The same answer again:
+-- UNCHANGED; a final refund told otherwise: refunds_transition. A refund that is (still) UNKNOWN
+-- is asked again only after a back-off (PAYMENT_LIMITS.deferral). `claim`: the token of the
+-- service's claim (claim_ok); a stale claimer gets the result STALE and nothing changes.
+-- SUCCEEDED writes REFUND_SUCCEEDED to the outbox; a FAILED automatic refund is requested again
+-- (finish_refund).
+CREATE FUNCTION ledger.complete_refund(refund uuid, outcome text, ref text DEFAULT NULL,
+  claim uuid DEFAULT NULL)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+  f ledger.refunds%ROWTYPE;
+  verdict text := outcome;
+  result jsonb;
+BEGIN
+  PERFORM ledger.session_check('qr_payments');
+  PERFORM ledger.write_check();
+  IF outcome IS NULL OR outcome NOT IN ('SUCCEEDED', 'FAILED', 'UNKNOWN', 'NOT_FOUND') THEN
+    PERFORM ledger.fail('refunds_outcome',
+      'an outcome is SUCCEEDED, FAILED, UNKNOWN or NOT_FOUND', 'invalid_parameter_value');
+  END IF;
+  SELECT * INTO f FROM ledger.refunds AS x WHERE x.id = refund AND x.source = 'PROVIDER';
+  IF NOT FOUND THEN
+    RETURN NULL;
+  END IF;
+  PERFORM ledger.enter_tenant(f.tenant_id);
+  PERFORM 1 FROM public.ledger_visit(f.tenant_id, f.visit_id, true);
+  SELECT * INTO f FROM ledger.refunds AS x WHERE (x.tenant_id, x.id) = (f.tenant_id, refund)
+  FOR UPDATE;
+  IF NOT ledger.claim_ok(f.claim_token, f.claimed_until, claim) THEN
+    RETURN ledger.refund_json(f) || jsonb_build_object('result', 'STALE');
+  END IF;
+  IF outcome = 'NOT_FOUND' THEN
+    verdict := CASE
+      WHEN f.state IN ('SENDING', 'UNKNOWN') AND f.sent_at <= now() - interval '24 hours'
+        THEN 'FAILED'
+      WHEN f.state IN ('SENDING', 'UNKNOWN') THEN 'UNKNOWN'
+      WHEN f.state = 'FAILED' THEN 'FAILED'
+      ELSE 'NOT_FOUND' END;
+  END IF;
+  IF f.state = verdict THEN
+    -- Still UNKNOWN: asked again only after a back-off (PAYMENT_LIMITS.deferral).
+    UPDATE ledger.refunds AS x SET claimed_until = NULL, claim_token = NULL,
+        provider_ref = coalesce(x.provider_ref, ref),
+        not_before = CASE WHEN verdict = 'UNKNOWN' THEN now() + ledger.backoff(x.deferrals)
+                          ELSE x.not_before END,
+        deferrals = x.deferrals + CASE WHEN verdict = 'UNKNOWN' THEN 1 ELSE 0 END
+    WHERE (x.tenant_id, x.id) = (f.tenant_id, f.id) RETURNING * INTO f;
+    RETURN ledger.refund_json(f) || jsonb_build_object('result', 'UNCHANGED');
+  END IF;
+  IF NOT ledger.refund_transition_allowed(f.state, verdict) OR verdict = 'REQUESTED' THEN
+    PERFORM ledger.fail('refunds_transition',
+      format('a refund cannot go from %s to %s', f.state, outcome));
+  END IF;
+  result := ledger.finish_refund(f, verdict, ref, NULL, NULL);
+  IF verdict = 'UNKNOWN' THEN
+    UPDATE ledger.refunds AS x
+    SET not_before = now() + ledger.backoff(x.deferrals), deferrals = x.deferrals + 1
+    WHERE (x.tenant_id, x.id) = (f.tenant_id, f.id);
+  END IF;
+  RETURN result;
+END
+$$;
+
+-- The service gives a refund it claimed for SEND back, unsent (decision 60, docs/tahsilat.md
+-- "İade gönderilmediyse"): nothing left its process (the breaker was open, the host was refused,
+-- the account could not be bound, or the lease was too short for the call). SENDING → REQUESTED,
+-- sent_at cleared, not sent again before a back-off (PAYMENT_LIMITS.deferral). Only the holder of
+-- the claim (`claim`); RELEASED, STALE (another holder, or the lease ran out and the refund went
+-- UNKNOWN: then it is asked about, never re-sent), UNCHANGED (not SENDING), NULL (no such refund).
+CREATE FUNCTION ledger.release_refund(refund uuid, claim uuid) RETURNS text
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+  f ledger.refunds%ROWTYPE;
+BEGIN
+  PERFORM ledger.session_check('qr_payments');
+  PERFORM ledger.write_check();
+  SELECT * INTO f FROM ledger.refunds AS x WHERE x.id = refund AND x.source = 'PROVIDER' FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN NULL;
+  END IF;
+  IF claim IS NULL OR f.claim_token IS DISTINCT FROM claim THEN
+    RETURN 'STALE';
+  END IF;
+  IF f.state <> 'SENDING' THEN
+    RETURN 'UNCHANGED';
+  END IF;
+  PERFORM ledger.enter_tenant(f.tenant_id);
+  UPDATE ledger.refunds AS x
+  SET state = 'REQUESTED', sent_at = NULL, claimed_until = NULL, claim_token = NULL,
+      not_before = now() + ledger.backoff(x.deferrals), deferrals = x.deferrals + 1
+  WHERE (x.tenant_id, x.id) = (f.tenant_id, f.id);
+  RETURN 'RELEASED';
+END
+$$;
+
+-- The service could not finish an item it claimed (no definite answer, a lease too short for the
+-- next call, an account it cannot use, a failure of its own): it waits a back-off before it is
+-- claimed again (PAYMENT_LIMITS.deferral: min(600, 10 · 2^n) seconds for the n-th deferral), and
+-- the claim ends. `kind`: PAYMENT (CREATED or PENDING), REFUND (REQUESTED or UNKNOWN) or EVENT
+-- (RECEIVED). Only the holder of the claim (`claim`). DEFERRED, STALE, UNCHANGED (the item is
+-- not in a state that waits), NULL (no such item). A guest's cancel or check request clears the
+-- back-off of a payment (guest_cancel_payment, guest_check_payment).
+CREATE FUNCTION ledger.defer_claim(kind text, item uuid, claim uuid) RETURNS text
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+  token uuid;
+  current_state text;
+  tenant uuid;
+BEGIN
+  PERFORM ledger.session_check('qr_payments');
+  PERFORM ledger.write_check();
+  IF kind IS NULL OR kind NOT IN ('PAYMENT', 'REFUND', 'EVENT') THEN
+    PERFORM ledger.fail('payments_claim', 'a kind is PAYMENT, REFUND or EVENT',
+      'invalid_parameter_value');
+  END IF;
+  IF kind = 'PAYMENT' THEN
+    SELECT x.claim_token, x.state, x.tenant_id INTO token, current_state, tenant
+    FROM ledger.payments AS x WHERE x.id = item FOR UPDATE;
+  ELSIF kind = 'REFUND' THEN
+    SELECT x.claim_token, x.state, x.tenant_id INTO token, current_state, tenant
+    FROM ledger.refunds AS x WHERE x.id = item FOR UPDATE;
+  ELSE
+    SELECT x.claim_token, x.state, x.tenant_id INTO token, current_state, tenant
+    FROM ledger.payment_events AS x WHERE x.id = item FOR UPDATE;
+  END IF;
+  IF NOT FOUND THEN
+    RETURN NULL;
+  END IF;
+  IF claim IS NULL OR token IS DISTINCT FROM claim THEN
+    RETURN 'STALE';
+  END IF;
+  PERFORM ledger.enter_tenant(tenant);
+  IF kind = 'PAYMENT' AND current_state IN ('CREATED', 'PENDING') THEN
+    UPDATE ledger.payments AS x
+    SET claimed_until = NULL, claim_token = NULL, check_requested_at = NULL,
+        not_before = now() + ledger.backoff(x.deferrals), deferrals = x.deferrals + 1
+    WHERE (x.tenant_id, x.id) = (tenant, item);
+  ELSIF kind = 'REFUND' AND current_state IN ('REQUESTED', 'UNKNOWN') THEN
+    UPDATE ledger.refunds AS x
+    SET claimed_until = NULL, claim_token = NULL,
+        not_before = now() + ledger.backoff(x.deferrals), deferrals = x.deferrals + 1
+    WHERE (x.tenant_id, x.id) = (tenant, item);
+  ELSIF kind = 'EVENT' AND current_state = 'RECEIVED' THEN
+    UPDATE ledger.payment_events AS x
+    SET claimed_until = NULL, claim_token = NULL,
+        not_before = now() + ledger.backoff(x.deferrals), deferrals = x.deferrals + 1
+    WHERE (x.tenant_id, x.id) = (tenant, item);
+  ELSE
+    RETURN 'UNCHANGED';
+  END IF;
+  RETURN 'DEFERRED';
+END
+$$;
+
 -- Claims stored notifications to verify (SKIP LOCKED), with the account's sealed credential and
--- the sealed body (NULL once purged: the service marks such an event INVALID). As claim_payments,
--- events of an account switched off on the platform are skipped and reported (action BLOCKED,
--- one row per account, no event); stored events carry `action` CHECK.
+-- the sealed body (NULL once purged: the service marks such an event INVALID). Fair across
+-- accounts as claim_payments: every account's oldest before any account's second, so a flood of
+-- junk at one account never delays another's genuine notification. A deferred event waits until
+-- its not_before. Each row carries a fresh claim_token and lease_ms. As claim_payments, events of
+-- an account switched off on the platform are skipped and reported (action BLOCKED, one row per
+-- account, no event); stored events carry `action` CHECK.
 CREATE FUNCTION ledger.claim_events(batch integer, lease_seconds integer DEFAULT 60)
 RETURNS TABLE (event_id uuid, tenant_id uuid, action text, account_id uuid, provider text,
-  account_mode text, credential bytea, key_version integer, digest bytea, body_sealed bytea,
-  body_key_version integer, received_at timestamptz, attempts integer)
+  account_mode text, credential bytea, key_version integer, credential_version integer,
+  digest bytea, body_sealed bytea, body_key_version integer, received_at timestamptz,
+  attempts integer, claim_token uuid, lease_ms integer)
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
@@ -1443,22 +1792,34 @@ BEGIN
   END IF;
   FOR e IN
     SELECT x.* FROM ledger.payment_events AS x
-    JOIN ledger.payment_accounts AS a ON (a.tenant_id, a.id) = (x.tenant_id, x.account_id)
-    WHERE x.state = 'RECEIVED' AND (x.claimed_until IS NULL OR x.claimed_until < now())
-      AND ledger.mode_enabled(a.provider, a.mode)
-    ORDER BY x.received_at, x.id LIMIT batch
+    WHERE (x.tenant_id, x.id) IN (
+        SELECT c.tenant_id, c.id FROM (
+          SELECT y.tenant_id, y.id, y.received_at,
+                 row_number() OVER (PARTITION BY y.account_id ORDER BY y.received_at, y.id) AS rank
+          FROM ledger.payment_events AS y
+          JOIN ledger.payment_accounts AS a ON (a.tenant_id, a.id) = (y.tenant_id, y.account_id)
+          WHERE y.state = 'RECEIVED' AND (y.claimed_until IS NULL OR y.claimed_until < now())
+            AND (y.not_before IS NULL OR y.not_before <= now())
+            AND ledger.mode_enabled(a.provider, a.mode)
+        ) AS c
+        ORDER BY c.rank, c.received_at, c.id LIMIT batch)
+      AND x.state = 'RECEIVED' AND (x.claimed_until IS NULL OR x.claimed_until < now())
+      AND (x.not_before IS NULL OR x.not_before <= now())
+    ORDER BY x.received_at, x.id
     FOR UPDATE OF x SKIP LOCKED
   LOOP
     UPDATE ledger.payment_events AS x
-    SET claimed_until = now() + make_interval(secs => lease_seconds), attempts = x.attempts + 1
+    SET claimed_until = now() + make_interval(secs => lease_seconds),
+        claim_token = gen_random_uuid(), attempts = x.attempts + 1
     WHERE (x.tenant_id, x.id) = (e.tenant_id, e.id) RETURNING * INTO e;
     SELECT * INTO acct FROM ledger.payment_accounts AS a
     WHERE (a.tenant_id, a.id) = (e.tenant_id, e.account_id);
     event_id := e.id; tenant_id := e.tenant_id; action := 'CHECK'; account_id := e.account_id;
     provider := acct.provider; account_mode := acct.mode; credential := acct.credential;
-    key_version := acct.key_version; digest := e.digest; body_sealed := e.body_sealed;
-    body_key_version := e.body_key_version; received_at := e.received_at;
-    attempts := e.attempts;
+    key_version := acct.key_version; credential_version := acct.credential_version;
+    digest := e.digest; body_sealed := e.body_sealed; body_key_version := e.body_key_version;
+    received_at := e.received_at; attempts := e.attempts; claim_token := e.claim_token;
+    lease_ms := lease_seconds * 1000;
     RETURN NEXT;
   END LOOP;
   FOR acct IN
@@ -1469,8 +1830,9 @@ BEGIN
                               WHERE x.account_id = acct.id AND x.state = 'RECEIVED');
     event_id := NULL; tenant_id := acct.tenant_id; action := 'BLOCKED'; account_id := acct.id;
     provider := acct.provider; account_mode := acct.mode; credential := NULL;
-    key_version := NULL; digest := NULL; body_sealed := NULL; body_key_version := NULL;
-    received_at := NULL; attempts := NULL;
+    key_version := NULL; credential_version := NULL; digest := NULL; body_sealed := NULL;
+    body_key_version := NULL; received_at := NULL; attempts := NULL; claim_token := NULL;
+    lease_ms := NULL;
     RETURN NEXT;
   END LOOP;
 END
@@ -1533,10 +1895,13 @@ $$;
 -- A verified event: PROCESSED with the allow-listed fields the service parsed (reference,
 -- amount, currency, status, time) and the payment it names (by provider reference or order
 -- code, within the event's account); or INVALID with a short reason code (bad signature, body
--- gone). Once only: the same outcome again is UNCHANGED, another one payment_events_transition.
+-- gone, no adapter or credential for the account), whose sealed body is removed at once (the
+-- digest stays: the same delivery again is still recognised). Once only: the same outcome again
+-- is UNCHANGED, another one payment_events_transition. `claim`: the token of the service's claim
+-- (claim_ok); a stale claimer gets the result STALE and nothing changes.
 CREATE FUNCTION ledger.mark_event(event uuid, outcome text, invalid_reason text DEFAULT NULL,
   reference text DEFAULT NULL, amount bigint DEFAULT NULL, currency text DEFAULT NULL,
-  status text DEFAULT NULL, at timestamptz DEFAULT NULL) RETURNS jsonb
+  status text DEFAULT NULL, at timestamptz DEFAULT NULL, claim uuid DEFAULT NULL) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
@@ -1559,13 +1924,20 @@ BEGIN
     END IF;
     PERFORM ledger.fail('payment_events_transition', 'the event was processed already');
   END IF;
+  IF NOT ledger.claim_ok(e.claim_token, e.claimed_until, claim) THEN
+    RETURN jsonb_build_object('result', 'STALE', 'id', e.id, 'state', e.state,
+      'paymentId', e.payment_id);
+  END IF;
   IF outcome = 'PROCESSED' AND reference IS NOT NULL THEN
     SELECT p.id INTO matched FROM ledger.payments AS p
     WHERE p.account_id = e.account_id AND (p.provider_ref = reference OR p.order_code = reference)
     LIMIT 1;
   END IF;
   UPDATE ledger.payment_events AS x
-  SET state = outcome, processed_at = now(), claimed_until = NULL,
+  SET state = outcome, processed_at = now(), claimed_until = NULL, claim_token = NULL,
+      body_sealed = CASE WHEN outcome = 'INVALID' THEN NULL ELSE x.body_sealed END,
+      body_purged_at = CASE WHEN outcome = 'INVALID' THEN coalesce(x.body_purged_at, now())
+        ELSE x.body_purged_at END,
       invalid_reason = CASE WHEN outcome = 'INVALID' THEN coalesce(mark_event.invalid_reason,
         'INVALID') END,
       parsed_ref = CASE WHEN outcome = 'PROCESSED' THEN reference END,
@@ -1601,17 +1973,83 @@ BEGIN
 END
 $$;
 
--- The accounts to reconcile: every account that is active or still has its credential.
-CREATE FUNCTION ledger.reconcile_accounts()
+-- Claims accounts to reconcile, one UTC day each (docs/tahsilat.md "Mutabakat"): an account that
+-- still has its credential and whose provider and mode are enabled, the day after the last one it
+-- reconciled (reconciliation_state; a new account starts with yesterday, one far behind with
+-- PAYMENT_LIMITS.reconcileCatchUpDays ago), once that day ended more than 90 minutes ago (late
+-- captures and the window's margin). SKIP LOCKED, leased for `lease_seconds`, with a fresh
+-- claim_token; a lease that runs out hands the account on (that is the back-off of a failed
+-- run). Its own schedule and lane in the service: never in the way of events and payments.
+CREATE FUNCTION ledger.claim_reconciliation(batch integer, lease_seconds integer DEFAULT 300)
 RETURNS TABLE (account_id uuid, tenant_id uuid, provider text, account_mode text,
-  credential bytea, key_version integer, disabled_at timestamptz)
-LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+  credential bytea, key_version integer, credential_version integer, day date, claim_token uuid,
+  lease_ms integer)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
+DECLARE
+  today date := (now() AT TIME ZONE 'UTC')::date;
+  st ledger.reconciliation_state%ROWTYPE;
+  acct ledger.payment_accounts%ROWTYPE;
+  next_day date;
 BEGIN
   PERFORM ledger.session_check('qr_payments');
-  RETURN QUERY
-    SELECT a.id, a.tenant_id, a.provider, a.mode, a.credential, a.key_version, a.disabled_at
-    FROM ledger.payment_accounts AS a WHERE a.credential IS NOT NULL ORDER BY a.created_at, a.id;
+  PERFORM ledger.write_check();
+  IF batch IS NULL OR batch < 1 OR batch > 100 OR lease_seconds IS NULL
+     OR lease_seconds NOT BETWEEN 5 AND 600 THEN
+    PERFORM ledger.fail('payments_claim', 'a batch of 1–100 and a lease of 5–600 seconds',
+      'invalid_parameter_value');
+  END IF;
+  INSERT INTO ledger.reconciliation_state (tenant_id, account_id)
+  SELECT a.tenant_id, a.id FROM ledger.payment_accounts AS a WHERE a.credential IS NOT NULL
+  ON CONFLICT DO NOTHING;
+  FOR st IN
+    SELECT r.* FROM ledger.reconciliation_state AS r
+    JOIN ledger.payment_accounts AS a ON (a.tenant_id, a.id) = (r.tenant_id, r.account_id)
+    WHERE a.credential IS NOT NULL AND ledger.mode_enabled(a.provider, a.mode)
+      AND (r.claimed_until IS NULL OR r.claimed_until < now())
+      AND greatest(coalesce(r.reconciled_through + 1, today - 1), today - 7) + 1
+          + interval '90 minutes' <= (now() AT TIME ZONE 'UTC')
+    ORDER BY r.reconciled_through NULLS FIRST, r.account_id LIMIT batch
+    FOR UPDATE OF r SKIP LOCKED
+  LOOP
+    next_day := greatest(coalesce(st.reconciled_through + 1, today - 1), today - 7);
+    UPDATE ledger.reconciliation_state AS r
+    SET claimed_until = now() + make_interval(secs => lease_seconds),
+        claim_token = gen_random_uuid(), updated_at = now()
+    WHERE (r.tenant_id, r.account_id) = (st.tenant_id, st.account_id) RETURNING * INTO st;
+    SELECT * INTO acct FROM ledger.payment_accounts AS a
+    WHERE (a.tenant_id, a.id) = (st.tenant_id, st.account_id);
+    account_id := acct.id; tenant_id := acct.tenant_id; provider := acct.provider;
+    account_mode := acct.mode; credential := acct.credential; key_version := acct.key_version;
+    credential_version := acct.credential_version; day := next_day;
+    claim_token := st.claim_token; lease_ms := lease_seconds * 1000;
+    RETURN NEXT;
+  END LOOP;
+END
+$$;
+
+-- The account's `day` is reconciled (its findings written): its progress moves to that day and
+-- the claim ends. Only the holder of the claim: RECONCILED, STALE, or NULL (no such account).
+CREATE FUNCTION ledger.mark_reconciled(account uuid, claim uuid, day date) RETURNS text
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+  st ledger.reconciliation_state%ROWTYPE;
+BEGIN
+  PERFORM ledger.session_check('qr_payments');
+  PERFORM ledger.write_check();
+  SELECT * INTO st FROM ledger.reconciliation_state AS r WHERE r.account_id = account FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN NULL;
+  END IF;
+  IF claim IS NULL OR st.claim_token IS DISTINCT FROM claim OR day IS NULL THEN
+    RETURN 'STALE';
+  END IF;
+  UPDATE ledger.reconciliation_state AS r
+  SET reconciled_through = greatest(r.reconciled_through, mark_reconciled.day),
+      claimed_until = NULL, claim_token = NULL, updated_at = now()
+  WHERE (r.tenant_id, r.account_id) = (st.tenant_id, st.account_id);
+  RETURN 'RECONCILED';
 END
 $$;
 
@@ -1650,7 +2088,7 @@ $$;
 
 -- Writes a reconciliation finding once per dedupe key. details: only the allow-listed keys
 -- ourAmountMinor, theirAmountMinor, ourState, theirState, currency, theirCurrency, at, count,
--- each a number or a string of at most 64 characters. Returns whether it was new.
+-- reason, each a number or a string of at most 64 characters. Returns whether it was new.
 CREATE FUNCTION ledger.record_finding(account uuid, kind text, dedupe text,
   payment uuid DEFAULT NULL, refund uuid DEFAULT NULL, reference text DEFAULT NULL,
   day date DEFAULT NULL, details jsonb DEFAULT '{}') RETURNS boolean
@@ -1664,7 +2102,7 @@ BEGIN
   IF details IS NULL OR jsonb_typeof(details) <> 'object' OR EXISTS (
        SELECT 1 FROM jsonb_each(details) AS d
        WHERE d.key NOT IN ('ourAmountMinor', 'theirAmountMinor', 'ourState', 'theirState',
-               'currency', 'theirCurrency', 'at', 'count')
+               'currency', 'theirCurrency', 'at', 'count', 'reason')
           OR jsonb_typeof(d.value) NOT IN ('number', 'string', 'null')
           OR (jsonb_typeof(d.value) = 'string' AND char_length(d.value #>> '{}') > 64)) THEN
     PERFORM ledger.fail('reconciliation_findings_details', 'details: allow-listed scalars only',
@@ -1697,28 +2135,43 @@ BEGIN
 END
 $$;
 
--- Stores a notification: the SHA-256 of the raw body and the body sealed by the endpoint.
--- Returns true when new, false for a body already stored for the account, NULL for an unknown
--- account.
+-- Stores a notification: the SHA-256 of the envelope and the envelope sealed by the endpoint.
+-- Returns STORED when new, DUPLICATE for an envelope already stored for the account, FULL when
+-- the account already has PAYMENT_LIMITS.receivedEventsPerAccount (1000) notifications waiting
+-- (RECEIVED): nothing is stored, a HOOK_BACKLOG finding is written once a day per account, and
+-- the endpoint answers 429 so the provider sends again later. NULL for an unknown account.
 CREATE FUNCTION ledger.hook_record(account uuid, digest bytea, body bytea,
-  body_key_version integer) RETURNS boolean
+  body_key_version integer) RETURNS text
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
-  tenant uuid;
+  acct ledger.payment_accounts%ROWTYPE;
   inserted uuid;
 BEGIN
   PERFORM ledger.session_check('qr_hooks');
-  SELECT a.tenant_id INTO tenant FROM ledger.payment_accounts AS a WHERE a.id = account;
+  SELECT * INTO acct FROM ledger.payment_accounts AS a WHERE a.id = account;
   IF NOT FOUND THEN
     RETURN NULL;
   END IF;
+  IF EXISTS (SELECT 1 FROM ledger.payment_events AS e
+             WHERE e.account_id = account AND e.digest = hook_record.digest) THEN
+    RETURN 'DUPLICATE';
+  END IF;
+  IF (SELECT count(*) FROM (SELECT 1 FROM ledger.payment_events AS e
+                            WHERE e.account_id = account AND e.state = 'RECEIVED'
+                            LIMIT 1000) AS waiting) >= 1000 THEN
+    INSERT INTO ledger.reconciliation_findings (tenant_id, account_id, kind, details, dedupe_key)
+    VALUES (acct.tenant_id, acct.id, 'HOOK_BACKLOG', jsonb_build_object('count', 1000),
+      'HOOK_BACKLOG:' || acct.id || ':' || (now() AT TIME ZONE 'UTC')::date)
+    ON CONFLICT ON CONSTRAINT reconciliation_findings_dedupe DO NOTHING;
+    RETURN 'FULL';
+  END IF;
   INSERT INTO ledger.payment_events (tenant_id, account_id, digest, body_sealed,
     body_key_version)
-  VALUES (tenant, account, digest, body, body_key_version)
+  VALUES (acct.tenant_id, account, digest, body, body_key_version)
   ON CONFLICT ON CONSTRAINT payment_events_digest DO NOTHING
   RETURNING id INTO inserted;
-  RETURN inserted IS NOT NULL;
+  RETURN CASE WHEN inserted IS NULL THEN 'DUPLICATE' ELSE 'STORED' END;
 END
 $$;
 
@@ -1754,23 +2207,30 @@ BEGIN
 END
 $$;
 
--- The platform switches (decision 58): payments.liveEnabled (LIVE accounts; stage I turns it on)
--- and payments.simulatorEnabled (the simulator; the lab's sample data, the tests and the demo
--- turn it on). Returns the new value.
+-- The platform switches (decisions 58, 59): payments.liveEnabled (LIVE accounts; stage I turns it
+-- on), payments.simulatorEnabled (the simulator; the lab's sample data, the tests and the demo
+-- turn it on), payments.iyzicoEnabled and payments.paytrEnabled (each real provider, G4 with its
+-- adapter). Returns the new value.
 CREATE FUNCTION ledger.set_platform_switch(setting text, enabled boolean) RETURNS boolean
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 BEGIN
   IF setting IS NULL OR enabled IS NULL
-     OR setting NOT IN ('payments.liveEnabled', 'payments.simulatorEnabled') THEN
+     OR setting NOT IN ('payments.liveEnabled', 'payments.simulatorEnabled',
+                        'payments.iyzicoEnabled', 'payments.paytrEnabled') THEN
     PERFORM ledger.fail('payments_platform_switch',
-      'payments.liveEnabled or payments.simulatorEnabled, on or off', 'invalid_parameter_value');
+      'payments.liveEnabled, simulatorEnabled, iyzicoEnabled or paytrEnabled, on or off',
+      'invalid_parameter_value');
   END IF;
   UPDATE ledger.platform_settings AS s
   SET live_enabled = CASE WHEN setting = 'payments.liveEnabled' THEN enabled
                           ELSE s.live_enabled END,
       simulator_enabled = CASE WHEN setting = 'payments.simulatorEnabled' THEN enabled
                                ELSE s.simulator_enabled END,
+      iyzico_enabled = CASE WHEN setting = 'payments.iyzicoEnabled' THEN enabled
+                            ELSE s.iyzico_enabled END,
+      paytr_enabled = CASE WHEN setting = 'payments.paytrEnabled' THEN enabled
+                           ELSE s.paytr_enabled END,
       updated_at = now();
   RETURN enabled;
 END
@@ -1810,25 +2270,29 @@ GRANT EXECUTE ON FUNCTION ledger.visit_paying(uuid, uuid) TO qr_directory;
 GRANT EXECUTE ON FUNCTION
   ledger.guest_start_payment(text, uuid, text, uuid, bigint, bytea, integer),
   ledger.guest_payment(text, uuid), ledger.guest_payment_by_return(text, text),
-  ledger.guest_cancel_payment(text, uuid), ledger.guest_bill(text) TO qr_runtime;
+  ledger.guest_cancel_payment(text, uuid), ledger.guest_check_payment(text, text),
+  ledger.guest_bill(text) TO qr_runtime;
 -- qr_staff: the admin API.
 GRANT EXECUTE ON FUNCTION
   ledger.list_payments(uuid, date, timestamptz, uuid, integer), ledger.payment_detail(uuid),
   ledger.list_refunds(uuid, date, timestamptz, uuid, integer),
   ledger.request_refund(uuid, integer, bigint, text),
   ledger.record_manual_refund(uuid, integer, text, bigint, text, text),
+  ledger.resolve_refund(uuid, integer, text, text),
   ledger.day_report(uuid, date), ledger.list_payment_accounts(),
-  ledger.set_payment_account(text, text, bytea, integer, text),
+  ledger.set_payment_account(text, text, bytea, integer, text, integer, text[]),
   ledger.disable_payment_account(uuid, integer),
   ledger.list_findings(timestamptz, uuid, integer) TO qr_staff;
 -- qr_payments: the payments service.
 GRANT EXECUTE ON FUNCTION ledger.claim_payments(integer, integer),
-  ledger.mark_session_opened(uuid, text, jsonb),
-  ledger.record_outcome(uuid, text, bigint, text, text, timestamptz, uuid),
-  ledger.claim_refunds(integer, integer), ledger.complete_refund(uuid, text, text),
+  ledger.mark_session_opened(uuid, text, jsonb, uuid),
+  ledger.record_outcome(uuid, text, bigint, text, text, timestamptz, uuid, uuid),
+  ledger.claim_refunds(integer, integer), ledger.complete_refund(uuid, text, text, uuid),
+  ledger.release_refund(uuid, uuid), ledger.defer_claim(text, uuid, uuid),
   ledger.claim_events(integer, integer), ledger.expire_prepaid_rounds(integer),
-  ledger.mark_event(uuid, text, text, text, bigint, text, text, timestamptz),
-  ledger.find_payment(uuid, text), ledger.reconcile_accounts(),
+  ledger.mark_event(uuid, text, text, text, bigint, text, text, timestamptz, uuid),
+  ledger.find_payment(uuid, text), ledger.claim_reconciliation(integer, integer),
+  ledger.mark_reconciled(uuid, uuid, date),
   ledger.reconcile_window(uuid, timestamptz, timestamptz),
   ledger.record_finding(uuid, text, text, uuid, uuid, text, date, jsonb) TO qr_payments;
 -- qr_hooks: the notification endpoint.

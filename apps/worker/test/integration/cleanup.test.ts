@@ -588,6 +588,7 @@ describe('cleanup command against the lab database', () => {
         deletedSessions: expect.any(Number),
         expiredRequestKeys: expect.any(Number),
         purgedFeedRows: expect.any(Number),
+        purgedPaymentData: expect.any(Number),
       },
     ]);
   });

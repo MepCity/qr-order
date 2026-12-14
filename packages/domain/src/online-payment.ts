@@ -49,7 +49,9 @@ export type PaymentAccountMode = (typeof PAYMENT_ACCOUNT_MODES)[number];
 /**
  * REQUESTED: written, not sent. SENDING: marked before the provider is called. UNKNOWN: the send
  * may have reached the provider; asked about, never sent again. SUCCEEDED and FAILED are final.
- * A manual refund (at the till) is born SUCCEEDED.
+ * A manual refund (at the till) is born SUCCEEDED. SENDING goes back to REQUESTED only when the
+ * service knows nothing left its process (ledger.release_refund: breaker open, refused host, no
+ * usable account binding, a lease too short for the call).
  */
 export const REFUND_STATES = Object.freeze([
   'REQUESTED',
@@ -63,7 +65,7 @@ export type RefundState = (typeof REFUND_STATES)[number];
 export const REFUND_TRANSITIONS: Readonly<Record<RefundState, readonly RefundState[]>> =
   Object.freeze({
     REQUESTED: ['SENDING', 'FAILED'],
-    SENDING: ['SUCCEEDED', 'FAILED', 'UNKNOWN'],
+    SENDING: ['REQUESTED', 'SUCCEEDED', 'FAILED', 'UNKNOWN'],
     SUCCEEDED: [],
     FAILED: [],
     UNKNOWN: ['SUCCEEDED', 'FAILED'],
@@ -91,8 +93,13 @@ export type PaymentEventState = (typeof PAYMENT_EVENT_STATES)[number];
  * outcomes the payments service records (a verified capture of another amount, a failure reported
  * for a captured payment). CURRENCY_MISMATCH: a capture in another currency (decision 55).
  * INVALID_EVENTS: notifications that failed verification. REFERENCE_CONFLICT: an outcome naming a
- * provider reference that is another payment's, or not this payment's. REFUND_STUCK: an automatic
- * refund failed its last attempt (PAYMENT_LIMITS.refundRetry).
+ * provider reference that is another payment's, or not this payment's, and a provider answer
+ * naming another order or reference than the one asked about. REFUND_STUCK: an automatic refund
+ * failed its last attempt (PAYMENT_LIMITS.refundRetry). ACCOUNT_UNUSABLE: the payments service
+ * cannot bind the account (no adapter in its build, or a credential it cannot open or use;
+ * decision 59). REFUND_UNRESOLVED: an UNKNOWN refund the service cannot settle by asking (no refund
+ * lookup, or the lookup fails); staff resolve it (decision 60). HOOK_BACKLOG: the account's
+ * unprocessed notifications reached their cap; the endpoint answers 429 until they drain.
  */
 export const FINDING_KINDS = Object.freeze([
   'MISSING_PROVIDER',
@@ -103,6 +110,9 @@ export const FINDING_KINDS = Object.freeze([
   'INVALID_EVENTS',
   'REFERENCE_CONFLICT',
   'REFUND_STUCK',
+  'ACCOUNT_UNUSABLE',
+  'REFUND_UNRESOLVED',
+  'HOOK_BACKLOG',
 ] as const);
 export type FindingKind = (typeof FINDING_KINDS)[number];
 
@@ -116,6 +126,7 @@ export const FINDING_DETAIL_KEYS = Object.freeze([
   'theirCurrency',
   'at',
   'count',
+  'reason',
 ] as const);
 
 /** Fixed limits the database enforces (0012_payments_api.sql). */
@@ -150,6 +161,17 @@ export const PAYMENT_LIMITS = Object.freeze({
   leaseSeconds: { min: 5, max: 600, default: 60 },
   /** A reconciliation window of the service, at most. */
   reconcileWindowDays: 3,
+  /**
+   * Back-off of an item the service could not finish (ledger.defer_claim, ledger.release_refund):
+   * the n-th deferral waits min(maxSeconds, baseSeconds · 2^n) before it is claimed again.
+   */
+  deferral: { baseSeconds: 10, maxSeconds: 600 },
+  /** Unprocessed (RECEIVED) notifications an account may have; beyond, the endpoint answers 429. */
+  receivedEventsPerAccount: 1000,
+  /** Days back a reconciliation catches up at most (ledger.claim_reconciliation). */
+  reconcileCatchUpDays: 7,
+  /** A guest's request to ask the provider now (ledger.guest_check_payment), at most this often. */
+  checkEverySeconds: 30,
 } as const);
 
 export type PaymentErrorCode =
@@ -170,7 +192,9 @@ export type PaymentErrorCode =
   | 'PAYMENT_IN_PROGRESS'
   | 'VISIT_CLOSED'
   | 'ACCOUNT_UNAVAILABLE'
-  | 'SIMULATOR_DISABLED';
+  | 'SIMULATOR_DISABLED'
+  | 'PROVIDER_DISABLED'
+  | 'BUYER_DATA_REQUIRED';
 
 export interface PaymentError {
   readonly status: 400 | 409 | 412 | 422 | 429;
@@ -186,6 +210,7 @@ export const PAYMENT_ERRORS: Readonly<Record<string, PaymentError>> = Object.fre
   payments_scope: { status: 400, code: 'INVALID_REQUEST' },
   payments_request_key_required: { status: 400, code: 'INVALID_REQUEST' },
   payments_buyer_data: { status: 400, code: 'INVALID_REQUEST' },
+  payments_buyer_required: { status: 422, code: 'BUYER_DATA_REQUIRED' },
   payments_page: { status: 400, code: 'INVALID_REQUEST' },
   payments_request_key_reused: { status: 409, code: 'REQUEST_KEY_REUSED' },
   payments_online_disabled: { status: 409, code: 'ONLINE_DISABLED' },
@@ -202,6 +227,9 @@ export const PAYMENT_ERRORS: Readonly<Record<string, PaymentError>> = Object.fre
   refunds_account_unavailable: { status: 409, code: 'ACCOUNT_UNAVAILABLE' },
   payment_accounts_live_disabled: { status: 409, code: 'LIVE_DISABLED' },
   payment_accounts_simulator_disabled: { status: 409, code: 'SIMULATOR_DISABLED' },
+  payment_accounts_provider_disabled: { status: 409, code: 'PROVIDER_DISABLED' },
+  payment_accounts_credential_version: { status: 400, code: 'INVALID_REQUEST' },
+  payment_accounts_buyer_fields: { status: 400, code: 'INVALID_REQUEST' },
   payment_accounts_provider: { status: 400, code: 'INVALID_REQUEST' },
   payment_accounts_mode: { status: 400, code: 'INVALID_REQUEST' },
   payment_accounts_fingerprint: { status: 400, code: 'INVALID_REQUEST' },
@@ -213,6 +241,8 @@ export const PAYMENT_ERRORS: Readonly<Record<string, PaymentError>> = Object.fre
   // result REFERENCE_CONFLICT and a finding (mark_session_opened, record_outcome).
   payments_provider_ref: { status: 409, code: 'TRY_AGAIN' },
   payment_accounts_version: { status: 412, code: 'VERSION_MISMATCH' },
+  refunds_version: { status: 412, code: 'VERSION_MISMATCH' },
+  refunds_not_unknown: { status: 409, code: 'INVALID_TRANSITION' },
   round_settlements_nothing_due: { status: 409, code: 'NOTHING_DUE' },
   round_settlements_payment_in_progress: { status: 409, code: 'PAYMENT_IN_PROGRESS' },
   rounds_payment_in_progress: { status: 409, code: 'PAYMENT_IN_PROGRESS' },
@@ -220,13 +250,16 @@ export const PAYMENT_ERRORS: Readonly<Record<string, PaymentError>> = Object.fre
 });
 
 /**
- * The platform switches (decision 58), off by default, set only by qr_platform
- * (ledger.set_platform_switch): LIVE accounts, and the simulator. Checked when an account is
- * written, when a guest starts a payment and when the payments service claims work.
+ * The platform switches (decisions 58, 59), off by default, set only by qr_platform
+ * (ledger.set_platform_switch): LIVE accounts, the simulator, and each real provider (IYZICO,
+ * PAYTR; G4 turns them on with their adapters). Checked when an account is written, when a guest
+ * starts a payment and when the payments service claims work.
  */
 export const PAYMENT_PLATFORM_SWITCHES = Object.freeze([
   'payments.liveEnabled',
   'payments.simulatorEnabled',
+  'payments.iyzicoEnabled',
+  'payments.paytrEnabled',
 ] as const);
 export type PaymentPlatformSwitch = (typeof PAYMENT_PLATFORM_SWITCHES)[number];
 

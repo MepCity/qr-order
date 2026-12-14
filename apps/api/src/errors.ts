@@ -79,6 +79,7 @@ export type ErrorCode =
   | 'TRY_AGAIN'
   | 'REQUEST_FAILED'
   | 'NOT_READY'
+  | 'PAYMENTS_UNAVAILABLE'
   | 'INTERNAL';
 
 export type ItemIssueReason = 'PRICE_CHANGED' | 'ITEM_UNAVAILABLE';

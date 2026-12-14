@@ -20,6 +20,7 @@ import {
   TEA,
   acceptedRound,
   capture,
+  claimOf,
   close,
   freshGuest,
   inTenant,
@@ -379,8 +380,27 @@ describe('the payments service', () => {
     // Leased: a second claim does not hand it out again.
     const second = await w.payments.query('SELECT * FROM ledger.claim_payments(100)');
     expect(second.rows.map((r) => r.payment_id)).not.toContain(p.id);
-    expect(await open(w, p.id, 'sim-1')).toMatchObject({ result: 'OPENED', state: 'PENDING' });
+    // Decision 61: only the holder of the claim records the session; another is STALE.
+    expect(await open(w, p.id, 'sim-1')).toMatchObject({ result: 'STALE', state: 'CREATED' });
+    expect(await open(w, p.id, 'sim-1', randomUUID())).toMatchObject({ result: 'STALE' });
+    expect(await open(w, p.id, 'sim-1', claimed!.claim_token)).toMatchObject({
+      result: 'OPENED',
+      state: 'PENDING',
+    });
     expect(await open(w, p.id, 'sim-1')).toMatchObject({ result: 'UNCHANGED' });
+    // A session opened elsewhere meanwhile (another holder's): nothing changes, a finding.
+    expect(await open(w, p.id, 'sim-2', claimed!.claim_token)).toMatchObject({
+      result: 'OPENED_ELSEWHERE',
+      state: 'PENDING',
+    });
+    expect((await paymentRow(w, p.id)).provider_ref).toBe('sim-1');
+    expect(
+      await sql(
+        w,
+        "SELECT provider_ref FROM ledger.reconciliation_findings WHERE payment_id = $1 AND kind = 'REFERENCE_CONFLICT'",
+        [p.id],
+      ),
+    ).toEqual([{ provider_ref: 'sim-2' }]);
     const seen = await asGuest<Json>(w.runtime, g, 'ledger.guest_payment($1, $2)', [g.hash, p.id]);
     expect(seen).toMatchObject({ state: 'PENDING', redirect: { url: expect.any(String) } });
     const byCode = await asGuest<Json>(w.runtime, g, 'ledger.guest_payment_by_return($1, $2)', [
@@ -871,10 +891,19 @@ describe('refunds', () => {
       action: 'SEND',
       state: 'SENDING',
     });
-    expect(await service(w, "ledger.complete_refund($1, 'UNKNOWN')", [first.id])).toMatchObject({
-      state: 'UNKNOWN',
-      result: 'UNKNOWN',
-    });
+    expect(
+      await service(w, "ledger.complete_refund($1, 'UNKNOWN', NULL, $2)", [
+        first.id,
+        await claimOf(w, 'refunds', first.id),
+      ]),
+    ).toMatchObject({ state: 'UNKNOWN', result: 'UNKNOWN' });
+    // Asked about after its back-off (decision 61), not at once.
+    const early = (await w.payments.query('SELECT * FROM ledger.claim_refunds(100, 5)')).rows;
+    expect(early.find((c) => c.refund_id === first.id)).toBeUndefined();
+    await w.su.query(
+      "UPDATE ledger.refunds SET not_before = now() - interval '1 second' WHERE id = $1",
+      [first.id],
+    );
     const asked = (await w.payments.query('SELECT * FROM ledger.claim_refunds(100, 5)')).rows;
     expect(asked.find((c) => c.refund_id === first.id)).toMatchObject({ action: 'ASK' });
     expect(
@@ -884,14 +913,20 @@ describe('refunds', () => {
     ).toEqual({ code: '23514', constraint: 'refunds_transition' });
     expect(await money(w, round)).toMatchObject({ due: -5000 });
     // The provider says it failed: no longer counted; a new one may be asked for.
-    expect(await service(w, "ledger.complete_refund($1, 'FAILED')", [first.id])).toMatchObject({
-      state: 'FAILED',
-    });
+    expect(
+      await service(w, "ledger.complete_refund($1, 'FAILED', NULL, $2)", [
+        first.id,
+        await claimOf(w, 'refunds', first.id),
+      ]),
+    ).toMatchObject({ state: 'FAILED' });
     expect(await money(w, round)).toMatchObject({ due: -20000, refunded: 0 });
     const second = await ask(20000);
     await w.payments.query('SELECT * FROM ledger.claim_refunds(100, 5)');
     expect(
-      await service(w, "ledger.complete_refund($1, 'SUCCEEDED', 'sim-r')", [second.id]),
+      await service(w, "ledger.complete_refund($1, 'SUCCEEDED', 'sim-r', $2)", [
+        second.id,
+        await claimOf(w, 'refunds', second.id),
+      ]),
     ).toMatchObject({ state: 'SUCCEEDED', result: 'SUCCEEDED' });
     expect(await service(w, "ledger.complete_refund($1, 'SUCCEEDED')", [second.id])).toMatchObject({
       result: 'UNCHANGED',
@@ -916,11 +951,17 @@ describe('refunds', () => {
       "UPDATE ledger.refunds SET claimed_until = now() - interval '1 second' WHERE id = $1",
       [r.id],
     );
+    const stale = await claimOf(w, 'refunds', r.id);
     const again = (await w.payments.query('SELECT * FROM ledger.claim_refunds(100, 5)')).rows;
     expect(again.find((c) => c.refund_id === r.id)).toMatchObject({
       action: 'ASK',
       state: 'UNKNOWN',
     });
+    // The first holder, late: it can neither give the refund back unsent nor record an answer.
+    expect(await service(w, 'ledger.release_refund($1, $2)', [r.id, stale])).toBe('STALE');
+    expect(
+      await service(w, "ledger.complete_refund($1, 'SUCCEEDED', NULL, $2)", [r.id, stale]),
+    ).toMatchObject({ result: 'STALE', state: 'UNKNOWN' });
   });
 
   it('of an uncaptured payment are refused; manual refunds cover a round’s debt only', async () => {
@@ -1198,19 +1239,24 @@ describe('provider notifications and reconciliation', () => {
           body,
         ])
       ).rows[0].r,
-    ).toBe(true);
+    ).toBe('STORED');
     const claimed = (await w.payments.query('SELECT * FROM ledger.claim_events(100)')).rows.find(
       (e) => Buffer.compare(e.digest, digest) === 0,
     );
     expect(claimed).toMatchObject({ provider: 'SIMULATOR', body_key_version: 1 });
     expect(Buffer.compare(claimed!.body_sealed, body)).toBe(0);
-    const mark = (outcome: string) =>
-      service(w, "ledger.mark_event($1, $2, NULL, $3, 5000, 'TRY', 'SUCCESS', now())", [
+    const mark = (outcome: string, claim: string | null = null) =>
+      service(w, "ledger.mark_event($1, $2, NULL, $3, 5000, 'TRY', 'SUCCESS', now(), $4)", [
         claimed!.event_id,
         outcome,
         row.provider_ref,
+        claim,
       ]);
-    expect(await mark('PROCESSED')).toMatchObject({ result: 'PROCESSED', paymentId: p.id });
+    expect(await mark('PROCESSED')).toMatchObject({ result: 'STALE', state: 'RECEIVED' });
+    expect(await mark('PROCESSED', claimed!.claim_token)).toMatchObject({
+      result: 'PROCESSED',
+      paymentId: p.id,
+    });
     expect(await mark('PROCESSED')).toMatchObject({ result: 'UNCHANGED' });
     expect(await failure(mark('INVALID'))).toEqual({
       code: '23514',
@@ -1282,9 +1328,9 @@ describe('provider notifications and reconciliation', () => {
     await w.su.query("SET session_replication_role = 'replica'");
     const old = await w.su.query<{ id: string; disabled_at: Date }>(
       `INSERT INTO ledger.payment_accounts (tenant_id, provider, mode, credential, key_version,
-         fingerprint, disabled_at)
-       VALUES ($1, 'SIMULATOR', 'TEST', '\\x01', 1, 'fp-purge-old', now() - interval '401 days'),
-              ($1, 'SIMULATOR', 'TEST', '\\x01', 1, 'fp-purge-new', now() - interval '1 day')
+         credential_version, fingerprint, disabled_at)
+       VALUES ($1, 'SIMULATOR', 'TEST', '\\x01', 1, 1, 'fp-purge-old', now() - interval '401 days'),
+              ($1, 'SIMULATOR', 'TEST', '\\x01', 1, 1, 'fp-purge-new', now() - interval '1 day')
        RETURNING id, fingerprint`,
       [w.b.tenantId],
     );

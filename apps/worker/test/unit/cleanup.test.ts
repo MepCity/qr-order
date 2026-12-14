@@ -15,12 +15,13 @@ function fakeDb(counts: number[]) {
 
 describe('runCleanup', () => {
   it('repeats a phase while batches come back full, then moves on', async () => {
-    const { db, calls } = fakeDb([2, 2, 1, 2, 0, 2, 1, 2, 2, 0]);
+    const { db, calls } = fakeDb([2, 2, 1, 2, 0, 2, 1, 2, 2, 0, 2, 1]);
     expect(await runCleanup(db, { batchSize: 2 })).toEqual({
       closedVisits: 5,
       deletedSessions: 2,
       expiredRequestKeys: 3,
       purgedFeedRows: 4,
+      purgedPaymentData: 3,
     });
     const phase = (sql: string) =>
       sql.includes('UPDATE visits')
@@ -29,7 +30,9 @@ describe('runCleanup', () => {
           ? 'delete'
           : sql.includes('feed_purge')
             ? 'feed'
-            : 'keys';
+            : sql.includes('purge_payment_data')
+              ? 'payments'
+              : 'keys';
     expect(calls.map((c) => phase(c.sql))).toEqual([
       'close',
       'close',
@@ -41,6 +44,8 @@ describe('runCleanup', () => {
       'feed',
       'feed',
       'feed',
+      'payments',
+      'payments',
     ]);
     // A busy visit is left open (visit_busy), however long it was idle.
     expect(calls[0]?.sql).toContain('NOT visit_busy(tenant_id, id)');
@@ -55,8 +60,9 @@ describe('runCleanup', () => {
       deletedSessions: 3,
       expiredRequestKeys: 3,
       purgedFeedRows: 3,
+      purgedPaymentData: 3,
     });
-    expect(calls).toHaveLength(12);
+    expect(calls).toHaveLength(15);
   });
 
   it.each([{ batchSize: 0 }, { batchSize: 1.5 }, { maxBatches: 0 }, { sessionGraceMinutes: 0 }])(

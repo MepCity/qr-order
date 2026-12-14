@@ -15,6 +15,7 @@
     "@nestjs/platform-express": "catalog:",
     "@qr/database": "workspace:*",
     "@qr/domain": "workspace:*",
+    "@qr/payments": "workspace:*",
     "pg": "catalog:",
     "reflect-metadata": "catalog:",
     "rxjs": "catalog:",

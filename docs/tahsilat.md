@@ -24,7 +24,7 @@ Bu belge çevrimiçi tahsilatın tasarımıdır; bağımsız eleştiriden sonra 
 - Ödeme başlatma eşzamansızdır: misafir ucu ödemeyi ve ayırmayı yazar (`CREATED`), `pg_notify` ile ödeme hizmetini uyarır; hizmet sağlayıcı oturumunu açar ve yönlendirme bilgisini yazar (`PENDING`). Misafir sayfası ödeme durumunu yoklar ve hazır olunca yönlendirir (hedef: 2 sn içinde; 10 sn'de hazır değilse "şu an kullanılamıyor").
 - Bildirim ucu imza doğrulamaz, çünkü anahtarı yoktur: gövdeyi boyut ve hesap denetiminden sonra kaydeder, sağlayıcının beklediği yanıtı verir. Doğrulama ve işleme ödeme hizmetindedir. Ele geçirilmiş bir bildirim ucu "ödendi" üretemez.
 - Ödeme tabloları ve işlevleri giriş yapamayan `qr_ledger` rolüne aittir (`qr_identity` örneği). `CAPTURED` yazan, tahsil satırı üreten, iade sonucunu işleyen işlevleri yalnız `qr_payments` çağırabilir. `qr_staff` ve `qr_runtime` doğrudan SQL ile bunları yapamaz.
-- **Mühürleme**: X25519 + HKDF-SHA-256 + AES-256-GCM (Node `crypto`, ek bağımlılık yok). Açık anahtar API'de, özel anahtar yalnız ödeme hizmetinde. Ek doğrulama verisi (AAD) işletme ve hesap kimliğidir; şifreli metin başka hesaba taşınamaz. Anahtarlar sürüm numaralıdır, döndürülebilir. Panelde hesap için yalnız parmak izi ve tanımlanma zamanı görünür. Devre dışı bırakılan hesabın bilgisi iade süresi (varsayılan 400 gün) boyunca saklanır.
+- **Mühürleme**: X25519 + HKDF-SHA-256 + AES-256-GCM (Node `crypto`, ek bağımlılık yok). Açık anahtar API'de, özel anahtar yalnız ödeme hizmetinde. Ek doğrulama verisi (AAD) amaca göre işletme, sağlayıcı, kip ve kimlik bilgisi sürümü, alıcı verisinde istek anahtarı, olayda hesaptır ("G2a" altında "Mühürleme"); şifreli metin başka bağlama taşınamaz. Anahtarlar sürüm numaralıdır, döndürülebilir. Panelde hesap için yalnız parmak izi ve tanımlanma zamanı görünür. Devre dışı bırakılan hesabın bilgisi iade süresi (varsayılan 400 gün) boyunca saklanır.
 - Platform düzeyinde iki anahtar vardır, ikisi de varsayılan kapalıdır ve yalnız `qr_platform` değiştirir (karar 58): `payments.liveEnabled` (`LIVE` hesaplar; I aşamasında açılır) ve `payments.simulatorEnabled` (simülatör; yerel laboratuvar, testler ve demo açıkça açar). Kapalı anahtarın hesabı etkin yazılamaz, onunla ödeme başlatılamaz ve ödeme hizmeti onun işini almaz (bkz. "G1 sözleşmesi").
 
 ## Kavramlar
@@ -134,9 +134,9 @@ interface PaymentProvider {
 
 ## Bildirimler, ödeme hizmeti, mutabakat
 
-- `POST /v1/hooks/payments/{accountId}`: gövde sınırı 64 KB; bilinmeyen hesap 404. Olay `payment_events` tablosuna yazılır (gövde özetiyle tekil). Hız sınırı hesap ve IP başınadır ve yalnız kaydı korur; doğrulanmış sağlayıcı trafiğini düşürmeyecek kadar geniştir, ödeme hizmeti geçersiz imzalı olayları sayar ve eşik aşılınca uyarı üretir.
-- Olaydan yalnız izinli alanlar ayrıştırılıp saklanır (referans, tutar, para birimi, durum, zaman). Ham gövde mühürlü tutulur ve 30 gün sonra silinir; özeti kalır.
-- Ödeme hizmetinin adımları: (a) `CREATED` ödemelerin oturumunu açar, (b) olayları doğrular ve işler, (c) süresi geçen `PENDING` ödemeleri sorar, (d) `REQUESTED` iadeleri gönderir, `UNKNOWN` iadeleri sorar, (e) günlük mutabakatı çalıştırır, (f) bekleme sınırı dolmuş ön ödemeli turları reddeder (`expire_prepaid_rounds`), (g) vazgeçme istenmiş ödemeleri sorar. Her adım `FOR UPDATE SKIP LOCKED` ile; birden çok örnek güvenle çalışır. Sağlayıcı çağrısı veritabanı işlemi açıkken yapılmaz: önce "gönderiliyor" yazılır, sonra çağrılır, sonra sonuç yazılır.
+- `POST /v1/hooks/payments/{accountId}`: gövde sınırı sağlayıcı profilindedir (simülatör 2 KB, üst sınır 64 KB); bilinmeyen hesap ve bildirim profili olmayan sağlayıcı 404. Olay `payment_events` tablosuna yazılır (gövde özetiyle tekil). Hız sınırı yalnız ıskalayan isteklere (bilinmeyen hesap, bozuk zarf) istemci başına uygulanır; sağlayıcının gerçek trafiği hiç kısılmaz. Kaydı hesap başına işlenmemiş olay sınırı korur (1000; aşımda 429 ve günde bir `HOOK_BACKLOG` bulgusu). Ödeme hizmeti geçersiz imzalı olayları sayar ve eşik aşılınca uyarı üretir.
+- Olaydan yalnız izinli alanlar ayrıştırılıp saklanır (referans, tutar, para birimi, durum, zaman). Ham gövde mühürlü tutulur ve 30 gün sonra silinir; `INVALID` olayın gövdesi hemen silinir. Özet kalır.
+- Ödeme hizmetinin adımları: (a) `CREATED` ödemelerin oturumunu açar, (b) olayları doğrular ve işler, (c) süresi geçen ya da misafirin dönüş sayfasından sorduğu `PENDING` ödemeleri sorar, (d) `REQUESTED` iadeleri gönderir, `UNKNOWN` iadeleri sorar, (e) mutabakatı kendi şeridinde çalıştırır, (f) bekleme sınırı dolmuş ön ödemeli turları reddeder (`expire_prepaid_rounds`), (g) vazgeçme istenmiş ödemeleri sorar. Her adım `FOR UPDATE SKIP LOCKED` ile ve hesaplar arasında adil sırayla iş alır; birden çok örnek güvenle çalışır (karar 61). Sağlayıcı çağrısı veritabanı işlemi açıkken yapılmaz: önce "gönderiliyor" yazılır, sonra çağrılır, sonra sonuç yazılır.
 - Mutabakat farkları `reconciliation_findings` tablosuna yazılır (bizde var onda yok, onda var bizde yok, tutar farklı, durum farklı). Otomatik düzeltme yoktur; "onda tahsil, bizde bekliyor" durumu zaten (c) adımıyla çözülür, kalan farklar insana bırakılır.
 
 ## Yetkiler, ayarlar, sınırlar
@@ -201,31 +201,34 @@ Veritabanı kuralları ve işlev sözleşmesi: `packages/database/migrations/001
 - Hizmet ve bildirim işlevleri oturum rolünü denetler (`session_user`, `ledger.session_check`). Üst kullanıcının `SET ROLE qr_payments` yapması yetmez (42501).
 - Yetkilerin rollere dağılımı:
 
-| Rol            | Çalıştırabildiği işlevler                                                                                                                                                                                                        |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `qr_runtime`   | `guest_start_payment`, `guest_payment`, `guest_payment_by_return`, `guest_cancel_payment`, `guest_bill`                                                                                                                          |
-| `qr_staff`     | `list_payments`, `payment_detail`, `list_refunds`, `request_refund`, `record_manual_refund`, `day_report`, `list_payment_accounts`, `set_payment_account`, `disable_payment_account`, `list_findings`                            |
-| `qr_payments`  | `claim_payments`, `mark_session_opened`, `record_outcome`, `claim_refunds`, `complete_refund`, `claim_events`, `expire_prepaid_rounds`, `mark_event`, `find_payment`, `reconcile_accounts`, `reconcile_window`, `record_finding` |
-| `qr_hooks`     | `hook_account`, `hook_record`                                                                                                                                                                                                    |
-| `qr_worker`    | `purge_payment_data` (ayrıca E'deki `visit_busy`)                                                                                                                                                                                |
-| `qr_platform`  | `set_platform_switch` (`qr_owner` kalıtımla)                                                                                                                                                                                     |
-| `qr_owner`     | `round_refunded`, `round_held`, `guest_payments_token`, `visit_paying` (borç tanımları, hesap, ETag)                                                                                                                             |
-| `qr_directory` | `visit_paying` (`visit_busy` içinden); `public.ledger_waiting_rounds` köprüsünün sahibi (kiracılar arası bekleyen ön ödemeli turlar, yalnız `qr_ledger` çağırır)                                                                 |
+| Rol            | Çalıştırabildiği işlevler                                                                                                                                                                                                                                                              |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `qr_runtime`   | `guest_start_payment`, `guest_payment`, `guest_payment_by_return`, `guest_cancel_payment`, `guest_check_payment`, `guest_bill`                                                                                                                                                         |
+| `qr_staff`     | `list_payments`, `payment_detail`, `list_refunds`, `request_refund`, `record_manual_refund`, `resolve_refund`, `day_report`, `list_payment_accounts`, `set_payment_account`, `disable_payment_account`, `list_findings`                                                                |
+| `qr_payments`  | `claim_payments`, `mark_session_opened`, `record_outcome`, `claim_refunds`, `complete_refund`, `release_refund`, `defer_claim`, `claim_events`, `expire_prepaid_rounds`, `mark_event`, `find_payment`, `claim_reconciliation`, `mark_reconciled`, `reconcile_window`, `record_finding` |
+| `qr_hooks`     | `hook_account`, `hook_record`                                                                                                                                                                                                                                                          |
+| `qr_worker`    | `purge_payment_data` (ayrıca E'deki `visit_busy`)                                                                                                                                                                                                                                      |
+| `qr_platform`  | `set_platform_switch` (`qr_owner` kalıtımla)                                                                                                                                                                                                                                           |
+| `qr_owner`     | `round_refunded`, `round_held`, `guest_payments_token`, `visit_paying` (borç tanımları, hesap, ETag)                                                                                                                                                                                   |
+| `qr_directory` | `visit_paying` (`visit_busy` içinden); `public.ledger_waiting_rounds` köprüsünün sahibi (kiracılar arası bekleyen ön ödemeli turlar, yalnız `qr_ledger` çağırır)                                                                                                                       |
 
 ### Ödeme hizmeti için kurallar (G2)
 
-- **Her hizmet çağrısı kendi işlemidir.** `claim_*`, `mark_session_opened`, `record_outcome`, `complete_refund`, `expire_prepaid_rounds`, `mark_event` ayrı ayrı ve otomatik onayla (ya da her biri tek `BEGIN … COMMIT` içinde) çağrılır. Nedeni `qr.tenant`: işlevler satırın kiracısına `ledger.enter_tenant` ile girer ve değeri işlem sonuna kadar bırakır; iki çağrıyı aynı işlemde birleştirmek ikinciyi ilkinin kiracısında başlatır ve kilitleri gereksiz uzatır. İşlemler READ COMMITTED olmalıdır (`write_check`).
+- **Her hizmet çağrısı kendi işlemidir.** `claim_*`, `mark_session_opened`, `record_outcome`, `complete_refund`, `release_refund`, `defer_claim`, `expire_prepaid_rounds`, `mark_event`, `mark_reconciled` ayrı ayrı ve otomatik onayla (ya da her biri tek `BEGIN … COMMIT` içinde) çağrılır. Nedeni `qr.tenant`: işlevler satırın kiracısına `ledger.enter_tenant` ile girer ve değeri işlem sonuna kadar bırakır; iki çağrıyı aynı işlemde birleştirmek ikinciyi ilkinin kiracısında başlatır ve kilitleri gereksiz uzatır. İşlemler READ COMMITTED olmalıdır (`write_check`).
 - **Sağlayıcı çağrısı yalnız talep eden işlem onaylandıktan sonra yapılır.** `claim_*` satırı kiralar (ve iadeyi `SENDING` yapar) ve işlem biter; sağlayıcıyla konuşma bundan sonra, sonucu yazma ayrı bir işlemdir. Açık işlem içinde ağ çağrısı yapılmaz.
+- **Kira ve jeton (karar 61).** Her talep satırı yeni bir `claim_token` ve verilen kirayı (`lease_ms`) taşır. Hizmetin yazma işlevleri (`mark_session_opened`, `record_outcome`, `complete_refund`, `release_refund`, `defer_claim`, `mark_event`, `mark_reconciled`) bu jetonu son parametre olarak alır; jeton satırınkiyle tutmuyorsa hiçbir şey değişmez ve sonuç `STALE` olur (hata değil). Jeton verilmişse kira bitmiş olsa da, satırı başkası almadıkça yazma kabul edilir; jetonsuz (NULL) çağrı yalnız şu an kimsenin tutmadığı satıra yazabilir. Hizmet bir turda yalnız boş şerit sayısı kadar satır alır ve sağlayıcıyı ancak kalan kira o çağrının en kötü süresini karşılıyorsa çağırır.
+- **Bekletme.** Bitirilemeyen kalem `defer_claim(kind 'PAYMENT'|'REFUND'|'EVENT', id, claim)` ile kirasını bırakır ve `not_before = now() + min(600, 10·2^deferrals)` saniye bekler (`DEFERRED`, `STALE`, `UNCHANGED`). Misafirin vazgeçmesi ve dönüş sayfasının sorması (`guest_check_payment`) bekleyen ödemeyi hemen yeniden alınır yapar.
 - **`amount` anlamı:** veritabanındaki ve `record_outcome`'a verilen tutar siparişe karşılık tahsil edilen tutardır; taksit veya finansman farkı gibi sağlayıcının eklediği ücretler dahil değildir. Uyarlama sağlayıcının yanıtını bu anlama çevirir (ör. iyzico `paidPrice` değil `price`; doğrulanacak).
 - **Olay kimliği:** bir sonucu bildirimden çıkaran hizmet `record_outcome(…, event)` ile olay kimliğini verir; ödemede `outcome_event_id` olarak saklanır ve denetlenebilir. Olay ödemenin hesabına ait olmalıdır (`payments_event`). Ardından olayı `mark_event` ile `PROCESSED` yapar.
 - **Sonuçlara göre hizmetin yaptığı:**
-  - `claim_payments`: `OPEN` → sağlayıcı oturumu açılır, `mark_session_opened`; `ASK` → sağlayıcıya sorulur, kesin yanıt `record_outcome` ile yazılır, yanıt yoksa bir şey yazılmaz (kira dolunca yeniden alınır); `EXPIRE` → `record_outcome(EXPIRED)`; `CANCEL` → sağlayıcıya sorulur, ödenmemişse uyarlama destekliyorsa oturum kapatılır ve `record_outcome(CANCELLED)`, ödenmişse `record_outcome(CAPTURED, …)`; `BLOCKED` → hesabın sağlayıcısı veya kipi platformda kapalı, iş alınmadı: hizmet uyarı günlüğü yazar, kimlik bilgisi gelmez.
+  - `claim_payments`: `OPEN` → sağlayıcı oturumu açılır, `mark_session_opened`; `ASK` → sağlayıcıya sorulur, kesin yanıt `record_outcome` ile yazılır, yanıt yoksa bir şey yazılmaz ve kalem bekletilir (`defer_claim`); `EXPIRE` → `record_outcome(EXPIRED)`; `CANCEL` → sağlayıcıya sorulur, ödenmemişse uyarlama destekliyorsa oturum kapatılır ve `record_outcome(CANCELLED)`, ödenmişse `record_outcome(CAPTURED, …)`; `BLOCKED` → hesabın sağlayıcısı veya kipi platformda kapalı, iş alınmadı: hizmet uyarı günlüğü yazar, kimlik bilgisi gelmez.
   - `record_outcome` sonucu: `CAPTURED` (`mismatch` alanı `AMOUNT`, `CURRENCY` ya da boş), `FAILED`, `EXPIRED`, `CANCELLED`, `UNCHANGED` → bitti; `REFERENCE_MISMATCH`, `REFERENCE_CONFLICT` → bulgu yazıldı, bu olay için son: olay `PROCESSED` yapılır, ödeme insana bırakılır.
-  - `mark_session_opened` sonucu: `OPENED`, `UNCHANGED`, `ENDED` (ödeme bu arada bitmiş: oturum kapatılabilir), `REFERENCE_CONFLICT` (referans başka ödemenin: bulgu yazıldı, ödeme `CREATED` kalır, sonra `ASK` ile sorulur).
-  - `claim_refunds`: `SEND` → sağlayıcıya gönderilir, `complete_refund`; `ASK` → sorulur; `BLOCKED` → yukarıdaki gibi.
+  - `mark_session_opened` sonucu: `OPENED`, `UNCHANGED`, `ENDED` (ödeme bu arada bitmiş: oturum kapatılabilir), `OPENED_ELSEWHERE` (ödeme başka referansla `PENDING`: başka bir sahip önce açmış; hiçbir şey değişmez, `REFERENCE_CONFLICT` bulgusu yazılır, ilk oturum geçerli kalır ve hizmet sağlayıcıda hiçbir şeyi kapatmaz, çünkü sipariş kodu misafirin gerçek oturumunu da gösterir), `REFERENCE_CONFLICT` (referans başka ödemenin: bulgu yazıldı, ödeme `CREATED` kalır, sonra `ASK` ile sorulur), `STALE`.
+  - `claim_refunds`: `SEND` → sağlayıcıya gönderilir, `complete_refund`; gönderilmediği kesinse (`not_sent`) `release_refund`; `ASK` → sorulur (karar 60); `BLOCKED` → yukarıdaki gibi.
   - `complete_refund` sonucu `retryId` taşıyorsa yeni bir otomatik iade açılmıştır; zamanı gelince `claim_refunds` onu verir.
   - `expire_prepaid_rounds(batch)`: dakikada bir çağrılır; `REJECTED`, `WAITING`, `BUSY` (ziyaret başka işlemde kilitli, sonra), `UNCHANGED` döner.
-- **`UNKNOWN` iade kuralı:** belirsiz iade yeniden gönderilmez, sorulur. Sağlayıcı "bulunamadı" derse hizmet `complete_refund(…, 'NOT_FOUND')` çağırır; gönderimin üzerinden 24 saat geçmişse iade `FAILED` olur (otomatikse yeniden denenir), geçmemişse `UNKNOWN` kalır.
+- **`UNKNOWN` iade kuralı:** belirsiz iade yeniden gönderilmez, sorulur. `UNKNOWN` yalnız isteğin sağlayıcıya ulaşmış olabileceği durumdur; hiç gönderilmediği kesin iade `REQUESTED`'e döner. Sağlayıcı "bulunamadı" derse hizmet `complete_refund(…, 'NOT_FOUND')` çağırır; gönderimin üzerinden 24 saat geçmişse iade `FAILED` olur (otomatikse yeniden denenir), geçmemişse `UNKNOWN` kalır ve bekletilir. Uyarlama iade sorgulayamıyorsa ya da sorgu 24 saat yanıtsız kalırsa `REFUND_UNRESOLVED` bulgusu yazılır ve iadeyi personel `resolve_refund` ile çözer (karar 60).
+- **Bağlanamayan hesap (karar 59):** uyarlaması olmayan ya da kimlik bilgisi açılamayan hesapta olay `INVALID` (`NO_ADAPTER`, `CREDENTIAL`), hiç gönderilmemiş ödeme `FAILED`, `SENDING` iade `REQUESTED` olur; diğer kalemler bekletilir. Hesap, neden ve gün başına tek `ACCOUNT_UNUSABLE` bulgusu.
 - **Misafir vazgeçince** hizmet, uyarlama destekliyorsa sağlayıcı oturumunu kapatır; desteklemiyorsa oturum kendi süresiyle (bizim süre − 2 dk) biter.
 
 ### İşlevler (hepsi `ledger.` şemasında)
@@ -235,17 +238,20 @@ Bütün tutarlar kuruştur (`bigint`, `…Minor`). JSON alan adları camelCase't
 **Misafir (`qr_runtime`)**
 
 - `guest_start_payment(session_hash, request_key uuid, pay_scope 'OWN'|'TABLE'|'ROUND', round uuid = NULL, amount bigint = NULL, buyer bytea = NULL, buyer_key_version int = NULL) → ödeme JSON`.
+  - Hesap alıcı alanı istiyorsa (`buyer_fields` boş değil) alıcı verisi zorunludur: yoksa `payments_buyer_required`. Alıcı verisi işletme ve bu `request_key` için mühürlenir.
   - `amount` NULL ise kapsamın ayrılabilir tamamı alınır. Tutar en az `minAmountMinor`'dır, ancak her şeyi ödüyorsa daha az olabilir. Kapsamın turlarına eskiden yeniye ayrılır.
   - Bekleyen ön ödemeli tur yalnız `ROUND` kapsamıyla ve tam tutarla ödenir.
   - Noktada çevrimiçi ödeme kapalıysa, etkin hesap yoksa ya da hesabın sağlayıcısı veya kipi platformda kapalıysa `payments_online_disabled` verir.
   - Aynı `request_key` aynı ödemeyi döndürür; anahtar farklı bir istekle gelirse `payments_request_key_reused` verir.
 - `guest_payment(session_hash, payment) → JSON | NULL`, `guest_payment_by_return(session_hash, return_code) → JSON | NULL`: yalnız oturumun ziyaretindeki ödemeler; başka ziyaretin ödemesi için NULL döner.
+- `guest_check_payment(session_hash, return_code) → JSON | NULL`: dönüş sayfasının "şimdi sor" isteği. Ödeme dönüş koduyla ve yalnız oturumun ziyaretinde bulunur; `PENDING` ise en çok 30 saniyede bir `check_requested_at` yazar, bekletmeyi kaldırır ve hizmeti uyarır; ödeme bir sonraki turda `ASK` ile sorulur. Yanıt `guest_payment_by_return` ile aynıdır.
 - `guest_cancel_payment(session_hash, payment) → JSON | NULL`: yalnız ödemeyi başlatan misafir; başkası (aynı masadan bile) NULL alır. `CREATED` ödeme hemen `CANCELLED` olur, ön ödemeli tur `PAYMENT_CANCELLED` ile reddedilir. `PENDING` ödemede yalnız istek yazılır (`cancel_requested_at`, misafire `cancelRequested: true`), ödeme hizmeti uyarılır. Tekrar aynı yanıtı döndürür; başka biçimde bitmiş ödeme `payments_transition` verir.
 - `guest_bill(session_hash) → JSON`:
   - `currency`, `online`, `minAmountMinor`;
   - `own[]`: kendi turları, her biri `roundId`, `number`, `state`, `totalMinor`, `payableMinor`, `availableMinor`;
   - `ownPayableMinor`, `othersPayableMinor` (diğerleri tek toplam olarak), `tablePayableMinor`, `tableAvailableMinor`, `heldMinor`;
-  - `payments[]`.
+  - `payments[]`;
+  - `buyerFields`: etkin hesabın istediği alıcı alanları (boş liste: hiçbiri).
 - `guest_bill` içindeki `online`, platformda açık bir hesap yoksa `false` olur.
 - Misafirin gördüğü ödeme alanları: `id`, `version`, `state`, `scope`, `roundId`, `amountMinor`, `currency`, `createdAt`, `expiresAt`, `returnCode`, `redirect` (yalnız `PENDING` iken), `cancelRequested`. Sağlayıcı referansı, sipariş kodu ve hesap gösterilmez.
 
@@ -276,9 +282,12 @@ Bütün tutarlar kuruştur (`bigint`, `…Minor`). JSON alan adları camelCase't
   - `stuckRefunds[]`: beş denemede de başarısız olan otomatik iadeler;
   - `unallocated[]`: `{paymentId, amountMinor, currency}`.
   - Elle tahsil kendi iş gününe, sağlayıcı payı tahsil anının iş gününe yazılır (05:00 kuralı).
-- `list_payment_accounts()`, `set_payment_account(provider, mode, credential bytea, key_version, fingerprint)`, `disable_payment_account(account, expected_version)` (`payments.configure`).
+- `list_payment_accounts()`, `set_payment_account(provider, mode, credential bytea, key_version, fingerprint, credential_version int, buyer_fields text[] = '{}')`, `disable_payment_account(account, expected_version)` (`payments.configure`).
   - Aynı sağlayıcı ve kiple gelen yazma kimlik bilgisini döndürür (rotasyon). Farklı sağlayıcı veya kip eski hesabı kapatır ve yenisini açar.
-  - Kimlik bilgisi hiçbir yanıtta dönmez.
+  - `credential_version`, işletmenin o sağlayıcı ve kipteki her önceki sürümünden büyük olmalıdır (`payment_accounts_credential_version`); kimlik bilgisi bu sürümle mühürlenir, böylece eski bir mühür yeniden yazılamaz. `buyer_fields` bilinen alıcı alanlarının yinelenmeyen listesidir (`payment_accounts_buyer_fields`).
+  - Sağlayıcının platform anahtarı kapalıysa `payment_accounts_provider_disabled` (iyzico, PayTR) ya da `payment_accounts_simulator_disabled`; canlı kip kapalıysa `payment_accounts_live_disabled`.
+  - Hesap JSON'u: `credentialVersion`, `buyerFields`, `enabled` (platform anahtarları), `receivedEvents` (işlenmemiş olay sayısı), `reconciledThrough` (son mutabık gün), `unusableAt` (son `ACCOUNT_UNUSABLE` bulgusu). Kimlik bilgisi hiçbir yanıtta dönmez.
+- `resolve_refund(refund, expected_version, outcome 'SUCCEEDED'|'FAILED', reason) → iade JSON | NULL` (`payments.refund`): yalnız `UNKNOWN` iade (`refunds_not_unknown`); gerekçe zorunlu; sürüm tutmazsa `refunds_version`. Denetim kaydına personel olarak yazılır; iade JSON'unda `resolvedBy` ve `resolutionReason` görünür. `FAILED` otomatik iade yeniden denenir (karar 60).
 - `list_findings(before_at = NULL, before_id = NULL, page_size = NULL)` (`payments.read`).
 
 **Ödeme hizmeti (`qr_payments`)**
@@ -289,9 +298,9 @@ Bütün tutarlar kuruştur (`bigint`, `…Minor`). JSON alan adları camelCase't
   - `ASK`: denenmiş `CREATED` ya da süresi geçmiş `PENDING` ödeme;
   - `EXPIRE`: hiç denenmemiş, süresi geçmiş `CREATED` ödeme;
   - `BLOCKED`: sağlayıcısı veya kipi platformda kapalı, açık ödemesi olan hesap başına bir satır (ödeme yok, kimlik bilgisi yok, kiralama yok).
-  - Satırlar hesabın mühürlü kimlik bilgisiyle ve alıcı verisiyle gelir.
-- `mark_session_opened(payment, reference, redirect jsonb)`: `CREATED` ödemeyi `PENDING` yapar ve alıcı verisini siler. Sonuç `OPENED`, `UNCHANGED`, `ENDED` ya da `REFERENCE_CONFLICT`'tir.
-- `record_outcome(payment, outcome 'CAPTURED'|'FAILED'|'EXPIRED'|'CANCELLED', amount = NULL, currency = NULL, reference = NULL, occurred_at = NULL, event = NULL)`:
+  - Satırlar hesabın mühürlü kimlik bilgisiyle, `credential_version`, alıcı verisi ve `request_key` ile, ayrıca `claim_token` ve `lease_ms` ile gelir. Bekletilen ödeme (`not_before`) zamanı gelmeden alınmaz. Sıra hesaplar arasında adildir.
+- `mark_session_opened(payment, reference, redirect jsonb, claim = NULL)`: `CREATED` ödemeyi `PENDING` yapar ve alıcı verisini siler. Sonuç `OPENED`, `UNCHANGED`, `OPENED_ELSEWHERE`, `ENDED`, `REFERENCE_CONFLICT` ya da `STALE`'dir.
+- `record_outcome(payment, outcome 'CAPTURED'|'FAILED'|'EXPIRED'|'CANCELLED', amount = NULL, currency = NULL, reference = NULL, occurred_at = NULL, event = NULL, claim = NULL)`: `claim` olay verilmişse olayın, verilmemişse ödemenin jetonudur; tutmazsa `STALE`.
   - `CAPTURED` tutar ve para birimi ister (`payments_outcome`); karar 55'e göre her zaman tahsil yazılır, dağıtım kuralı uygulanır, kalan için otomatik iade açılır (`UNALLOCATED`), `outbox` kaydına `PAYMENT_CAPTURED` (tahsil edilen ve istenen tutarla) yazılır.
   - `captured_at = greatest(ödemenin oluşma anı, least(sağlayıcının zamanı, now()))`; iş günü buna göre (05:00 kuralı).
   - `CANCELLED` yalnız vazgeçme istenmiş ödemeye yazılır (`payments_outcome`).
@@ -301,11 +310,13 @@ Bütün tutarlar kuruştur (`bigint`, `…Minor`). JSON alan adları camelCase't
   - `SEND`: zamanı gelmiş (`not_before`) `REQUESTED` iade aynı işlemde `SENDING` yapılır.
   - `ASK`: `UNKNOWN` iade ile kirası dolmuş `SENDING` iade. Kirası dolan `SENDING` önce `UNKNOWN` olur ve yeniden gönderilmez.
   - `BLOCKED`: `claim_payments`'taki gibi.
-- `complete_refund(refund, outcome 'SUCCEEDED'|'FAILED'|'UNKNOWN'|'NOT_FOUND', ref = NULL)`. `REQUESTED` iade yalnız `FAILED` olabilir. `NOT_FOUND` yukarıdaki 24 saat kuralıyla `FAILED` ya da `UNKNOWN` olur. `SUCCEEDED` olunca `outbox` kaydına `REFUND_SUCCEEDED` yazılır. Başarısız otomatik iade için yeniden deneme (`attempt_no` 2–5, `not_before`, `retry_of`) ya da `REFUND_STUCK` bulgusu aynı işlemde yazılır.
-- `claim_events(batch, lease)` (her satır `action` `CHECK`, kapalı hesap için `BLOCKED`) ve `mark_event(event, 'PROCESSED'|'INVALID', invalid_reason, reference, amount, currency, status, at)`: olay bir kez işlenir.
+- `complete_refund(refund, outcome 'SUCCEEDED'|'FAILED'|'UNKNOWN'|'NOT_FOUND', ref = NULL, claim = NULL)`. `REQUESTED` iade yalnız `FAILED` olabilir. `NOT_FOUND` yukarıdaki 24 saat kuralıyla `FAILED` ya da `UNKNOWN` olur; (hâlâ) `UNKNOWN` kalan iade bekletilir. `SUCCEEDED` olunca `outbox` kaydına `REFUND_SUCCEEDED` yazılır. Başarısız otomatik iade için yeniden deneme (`attempt_no` 2–5, `not_before`, `retry_of`) ya da `REFUND_STUCK` bulgusu aynı işlemde yazılır. Jeton tutmazsa `STALE`.
+- `release_refund(refund, claim)`: gönderilmediği kesin `SENDING` iadeyi `REQUESTED`'e döndürür ve bekletir (`RELEASED`, `STALE`, `UNCHANGED`).
+- `defer_claim(kind, item, claim)`: yukarıdaki bekletme.
+- `claim_events(batch, lease)` (her satır `action` `CHECK`, kapalı hesap için `BLOCKED`; adil sıra, `claim_token`, `lease_ms`, `credential_version`) ve `mark_event(event, 'PROCESSED'|'INVALID', invalid_reason, reference, amount, currency, status, at, claim = NULL)`: olay bir kez işlenir; `INVALID` olayın mühürlü gövdesi hemen silinir, özeti kalır.
 - `expire_prepaid_rounds(batch 1–100)`: bekleme sınırı içinde ödemesi kalmamış ön ödemeli turları `PAYMENT_TIMEOUT` ile reddeder (karar 56). Ziyareti `SKIP LOCKED` ile alır, her denetimi kilit altında yineler; tekrar çağrılması zararsızdır.
 - `find_payment(account, reference_or_order_code)`.
-- Mutabakat: `reconcile_accounts()` ve `reconcile_window(account, from, to)` (pencere en çok 3 gün).
+- Mutabakat: `claim_reconciliation(batch, lease = 300)` sırası gelen hesapları birer UTC günüyle kiralar: gün `max(son mutabık gün + 1 ya da dün, bugün − 7)`'dir ve gün bitiminden 1,5 saat sonra sırası gelir; `mark_reconciled(account, claim, day)` günü saklar (`reconciliation_state`; `RECONCILED`, `STALE`). `reconcile_window(account, from, to)` bizim tarafımızı verir (pencere en çok 3 gün).
 - `record_finding(account, kind, dedupe, payment, refund, reference, day, details jsonb) → boolean`:
   - `details` yalnız `FINDING_DETAIL_KEYS` anahtarlarını taşıyabilir; değerler sayı ya da en çok 64 karakterlik metindir.
   - Aynı `dedupe` anahtarı ikinci bulgu yazmaz.
@@ -313,9 +324,9 @@ Bütün tutarlar kuruştur (`bigint`, `…Minor`). JSON alan adları camelCase't
 **Bildirim, temizlik ve platform**
 
 - `hook_account(account) → provider | NULL`.
-- `hook_record(account, digest, body_sealed, key_version) → true | false | NULL`: yeni olay, aynı gövde ya da bilinmeyen hesap.
+- `hook_record(account, digest, body_sealed, key_version) → 'STORED' | 'DUPLICATE' | 'FULL' | NULL`: yeni olay, aynı gövde, hesabın işlenmemiş olay sınırı dolu (1000; hiçbir şey yazılmaz, günde bir `HOOK_BACKLOG` bulgusu) ya da bilinmeyen hesap.
 - `purge_payment_data(batch) → int` (`qr_worker`): 30 günden eski olay gövdelerini ve 400 günden uzun süredir kapalı hesapların kimlik bilgisini siler.
-- `set_platform_switch(setting 'payments.liveEnabled'|'payments.simulatorEnabled', enabled) → boolean` (`qr_platform`); başka ad `payments_platform_switch` (22023). Yerel laboratuvarda örnek veri yazılırken simülatör anahtarı açılır (`packages/sample-data/src/cli/seed.ts`); testlerde `payments-support.ts` içindeki `world()` açar.
+- `set_platform_switch(setting 'payments.liveEnabled'|'payments.simulatorEnabled'|'payments.iyzicoEnabled'|'payments.paytrEnabled', enabled) → boolean` (`qr_platform`); başka ad `payments_platform_switch` (22023). Yerel laboratuvarda örnek veri yazılırken simülatör anahtarı açılır (`packages/sample-data/src/cli/seed.ts`); testlerde `payments-support.ts` içindeki `world()` açar.
 
 ### E işlevlerinde değişenler
 
@@ -362,27 +373,195 @@ Bütün tutarlar kuruştur (`bigint`, `…Minor`). JSON alan adları camelCase't
 - 23505: `refunds_one_open`, `payment_accounts_one_active`, `payments_provider_ref` (aynı referansı iki hizmet çağrısı aynı anda yazarsa; yeniden deneme adlı `REFERENCE_CONFLICT` sonucunu alır);
 - 23514: geri kalan her şey.
 
-| Kısıt                                                                                                                   | HTTP | Kod                   |
-| ----------------------------------------------------------------------------------------------------------------------- | ---- | --------------------- |
-| `payments_scope`, `payments_request_key_required`, `payments_buyer_data`, `payments_page`, `payment_accounts_*` (biçim) | 400  | `INVALID_REQUEST`     |
-| `payments_request_key_reused`                                                                                           | 409  | `REQUEST_KEY_REUSED`  |
-| `payments_online_disabled`                                                                                              | 409  | `ONLINE_DISABLED`     |
-| `payments_limit`                                                                                                        | 429  | `PAYMENT_LIMIT`       |
-| `payments_nothing_due`, `round_settlements_nothing_due`                                                                 | 409  | `NOTHING_DUE`         |
-| `payments_amount_range`, `refunds_amount`                                                                               | 422  | `AMOUNT_OUT_OF_RANGE` |
-| `payments_transition`                                                                                                   | 409  | `INVALID_TRANSITION`  |
-| `payments_version`, `payment_accounts_version`                                                                          | 412  | `VERSION_MISMATCH`    |
-| `refunds_one_open`                                                                                                      | 409  | `REFUND_IN_PROGRESS`  |
-| `refunds_not_captured`                                                                                                  | 409  | `NOT_CAPTURED`        |
-| `refunds_nothing_owed`                                                                                                  | 409  | `NO_REFUND_DUE`       |
-| `refunds_method`                                                                                                        | 422  | `INVALID_METHOD`      |
-| `refunds_account_unavailable`                                                                                           | 409  | `ACCOUNT_UNAVAILABLE` |
-| `payment_accounts_live_disabled`                                                                                        | 409  | `LIVE_DISABLED`       |
-| `payment_accounts_simulator_disabled`                                                                                   | 409  | `SIMULATOR_DISABLED`  |
-| `payment_accounts_one_active`, `payments_provider_ref`                                                                  | 409  | `TRY_AGAIN`           |
-| `round_settlements_payment_in_progress`, `rounds_payment_in_progress`                                                   | 409  | `PAYMENT_IN_PROGRESS` |
-| `visits_closed`                                                                                                         | 409  | `VISIT_CLOSED`        |
+| Kısıt                                                                                                                                                         | HTTP | Kod                   |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- | --------------------- |
+| `payments_scope`, `payments_request_key_required`, `payments_buyer_data`, `payments_page`, `payment_accounts_*` (biçim, `credential_version`, `buyer_fields`) | 400  | `INVALID_REQUEST`     |
+| `payments_request_key_reused`                                                                                                                                 | 409  | `REQUEST_KEY_REUSED`  |
+| `payments_buyer_required`                                                                                                                                     | 422  | `BUYER_DATA_REQUIRED` |
+| `payment_accounts_provider_disabled`                                                                                                                          | 409  | `PROVIDER_DISABLED`   |
+| `refunds_version`                                                                                                                                             | 412  | `VERSION_MISMATCH`    |
+| `refunds_not_unknown`                                                                                                                                         | 409  | `INVALID_TRANSITION`  |
+| `payments_online_disabled`                                                                                                                                    | 409  | `ONLINE_DISABLED`     |
+| `payments_limit`                                                                                                                                              | 429  | `PAYMENT_LIMIT`       |
+| `payments_nothing_due`, `round_settlements_nothing_due`                                                                                                       | 409  | `NOTHING_DUE`         |
+| `payments_amount_range`, `refunds_amount`                                                                                                                     | 422  | `AMOUNT_OUT_OF_RANGE` |
+| `payments_transition`                                                                                                                                         | 409  | `INVALID_TRANSITION`  |
+| `payments_version`, `payment_accounts_version`                                                                                                                | 412  | `VERSION_MISMATCH`    |
+| `refunds_one_open`                                                                                                                                            | 409  | `REFUND_IN_PROGRESS`  |
+| `refunds_not_captured`                                                                                                                                        | 409  | `NOT_CAPTURED`        |
+| `refunds_nothing_owed`                                                                                                                                        | 409  | `NO_REFUND_DUE`       |
+| `refunds_method`                                                                                                                                              | 422  | `INVALID_METHOD`      |
+| `refunds_account_unavailable`                                                                                                                                 | 409  | `ACCOUNT_UNAVAILABLE` |
+| `payment_accounts_live_disabled`                                                                                                                              | 409  | `LIVE_DISABLED`       |
+| `payment_accounts_simulator_disabled`                                                                                                                         | 409  | `SIMULATOR_DISABLED`  |
+| `payment_accounts_one_active`, `payments_provider_ref`                                                                                                        | 409  | `TRY_AGAIN`           |
+| `round_settlements_payment_in_progress`, `rounds_payment_in_progress`                                                                                         | 409  | `PAYMENT_IN_PROGRESS` |
+| `visits_closed`                                                                                                                                               | 409  | `VISIT_CLOSED`        |
 
 Yalnız hizmetin ya da sistemin karşılaşacağı hatalar 500 olarak kalır: `payment_events_*`, `payments_claim`, `payments_window`, `payments_outcome`, `payments_event`, `refunds_outcome` ve `payments_platform_switch`.
 
 HTTP eşlemesi bugün API'de olanlar: elle tahsilin `round_settlements_nothing_due` → `NOTHING_DUE`, `round_settlements_payment_in_progress` → `PAYMENT_IN_PROGRESS` (yönetim) ve geri çekmenin `rounds_payment_in_progress` → `PAYMENT_IN_PROGRESS` (misafir). Tablodaki diğer adlar (`payments_*`, `refunds_*`, `payment_accounts_*`, `visits_closed` ödeme yolunda) G2'de uçlarıyla birlikte bağlanır; o güne kadar hiçbir uç onları çağırmaz.
+
+## G2a: paket, hizmet ve bildirim ucu
+
+G2a'da şunlar hazırdır:
+
+- `packages/payments` (`@qr/payments`) paketi;
+- ödeme hizmeti (`apps/worker`, `payments` komutu);
+- bildirim ucu (`POST /v1/hooks/payments/{accountId}`);
+- laboratuvar bağlantısı.
+
+Misafir ve yönetim ödeme uçları G2b'dedir; ekranlar G3'te gelir.
+
+### Paket
+
+- **Ana giriş (`@qr/payments`):** API ve paneller bunu kullanabilir. Şunları içerir:
+  - mühürleme (`seal`): X25519 ile geçici anahtar, ardından HKDF-SHA-256 ve AES-256-GCM;
+  - anahtar sürümü ve parmak izi (`credentialFingerprint`);
+  - bildirim profilleri (`HOOK_PROFILES`: yalnız simülatör, karar 59), zarf ve özet;
+  - alıcı alanları (`BUYER_FIELDS`, `requiredBuyerFields(provider, credential)`);
+  - türler.
+- **`@qr/payments/service`:** mühür açma (`open`), uyarlamalar, kayıt defteri, HTTP sarmalayıcısı ve imza karşılaştırması. Bu girişi yalnız ödeme hizmeti kullanır. `apps/api`, `apps/panel` ve `apps/storefront` için ESLint bunu reddeder; ayrıca `packages/payments/test/unit/boundary.test.ts` hem depoyu hem ana girişin içe aktarım kapanışını tarar.
+- **`@qr/payments/simulator`:** yalnız testler ve laboratuvar kullanır; `apps/worker/src` içinde yasaktır.
+- **Uyarlama arayüzü:** `capabilities` (`resumeSession`, `cancel`, `list`, `refundLookup`), `requiredBuyerFields(credential)` (kimlik bilgisinden; simülatörde `buyerFields`), `bind(credential, account)`. Bağlı sağlayıcı `worstCaseMs('read'|'write')` ile bir çağrının en kötü süresini verir.
+
+#### Mühürleme
+
+Her mühür amacı, anahtar sürümünü ve aşağıdaki bağlamı ek bağlam (AAD) olarak bağlar. Bağlam tutmazsa mühür açılmaz; hizmet bunu okunamaz veri sayar.
+
+| Mühür          | Bağlam                                        | Kim mühürler   | Güvence                                                                                                                                                  |
+| -------------- | --------------------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Kimlik bilgisi | işletme, sağlayıcı, kip, `credential_version` | yönetim API'si | Başka işletmeye, sağlayıcıya, kipe taşınamaz; eski bir mühür yeni sürümle yazılamaz (veritabanı sürümün büyümesini ister), hizmet satırdaki sürümle açar |
+| Alıcı verisi   | işletme, ödemenin `request_key` değeri        | misafir API'si | Başka işletmenin ya da başka bir ödeme isteğinin alıcı verisi olarak kullanılamaz; oturum açılınca ya da ödeme bitince silinir                           |
+| Olay           | hesap                                         | bildirim ucu   | Başka hesabın olayı olarak açılmaz; `INVALID` olunca gövde hemen, diğerleri 30 gün sonra silinir                                                         |
+
+Mühür yalnız bütünlüğü ve gizliliği sağlar; mühürleyenin kimliğini kanıtlamaz (açık anahtarı bilen herkes mühürleyebilir). Bu yüzden hizmet bir olayın söylediğini yazmaz, sağlayıcıya sorar; kimlik bilgisini ve alıcı verisini yalnız kendi rolleriyle (`qr_staff`, `qr_runtime`) yazılabilen sütunlardan okur.
+
+- **HTTP sarmalayıcısı:**
+  - zaman aşımı;
+  - yalnız güvenli (okuma) çağrılarda sınırlı yeniden deneme;
+  - hesap başına devre kesici;
+  - yanıt boyutu sınırı (256 KB);
+  - uyarlama başına izinli sunucu listesi; yönlendirme izlenmez.
+
+  Günlüğe gövde ya da gizli bilgi yazılmaz. Başarısız sonuç `sent` bilgisini taşır: istek süreçten hiç çıkmadıysa (`breaker_open`, `refused_host`, reddedilen bağlantı) uyarlama `not_sent`, çıkmış olabilirse (`timeout`, `network`, `unavailable`, `malformed`, `too_large`, `redirect`) `unknown` döner. Hizmet `not_sent` iadeyi geri bırakır, `unknown` iadeyi `UNKNOWN` yazar.
+
+### Ortam değişkenleri
+
+| Değişken                                                                                                                                                                                  | Kim           | Anlam                                                                                                                           |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `QR_HOOKS_DATABASE`                                                                                                                                                                       | API           | `qr_hooks` bağlantısı (ayrı havuz, en çok 4 bağlantı)                                                                           |
+| `QR_PAYMENTS_PUBLIC_KEY`                                                                                                                                                                  | API           | `v<sürüm>:<anahtar>`; yukarıdakiyle birlikte verilir, ikisi de yoksa uç 503 döner                                               |
+| `QR_PAYMENTS_DATABASE`                                                                                                                                                                    | hizmet        | `qr_payments` bağlantısı                                                                                                        |
+| `QR_PAYMENTS_PRIVATE_KEYS`                                                                                                                                                                | yalnız hizmet | virgülle ayrılmış `v<sürüm>:<pkcs8>` listesi; API adı `QR_PAYMENTS_PRIVATE` ile başlayan herhangi bir değişken görürse başlamaz |
+| `QR_SIMULATOR_CONTROL_TOKEN`                                                                                                                                                              | simülatör     | denetim API'sinin jetonu (en az 32 karakter); verilmezse rastgele üretilir ve kimse bilmez                                      |
+| `QR_PAYMENTS_RETURN_BASE`                                                                                                                                                                 | hizmet        | misafirin döneceği web kökü (`…/odeme/<dönüş kodu>`); yerelde döngü adresi, yoksa https                                         |
+| `QR_PAYMENTS_HOOK_BASE`                                                                                                                                                                   | hizmet        | API kökü; bildirim adresi `…/v1/hooks/payments/<hesap>`                                                                         |
+| `QR_SIMULATOR_ORIGIN`                                                                                                                                                                     | hizmet        | yalnız `QR_MODE=local` ve döngü adresi; verilmezse simülatör uyarlaması kaydedilmez                                             |
+| `QR_PAYMENTS_BATCH_SIZE` (20), `_LEASE_SECONDS` (60), `_CONCURRENCY` (4), `_SWEEP_MS` (5000), `_HTTP_TIMEOUT_MS` (10000), `_INVALID_EVENTS_THRESHOLD` (20), `_CONNECT_TIMEOUT_MS` (10000) | hizmet        | sınırlı; en yavaş çağrı (üç denemeli okuma) artı 2 sn kira süresine sığmalıdır                                                  |
+
+Hatalı değer hizmeti 2 koduyla durdurur. Hata iletisinde yalnız değişkenin adı yer alır, değeri yazılmaz.
+
+### Anahtarlar ve döndürme
+
+`node packages/payments/dist/cli/keygen.js <sürüm>` iki satır yazar:
+
+- `QR_PAYMENTS_PUBLIC_KEY` API'ye verilir;
+- `QR_PAYMENTS_PRIVATE_KEYS` yalnız hizmete verilir.
+
+Döndürme adımları:
+
+1. Yeni sürüm üretilir.
+2. Yeni özel anahtar hizmetin listesine **eklenir**; eskisi listede kalır.
+3. Hizmet yeniden başlatılır.
+4. API'nin açık anahtarı yeni sürümle değiştirilir.
+5. Eski sürümle mühürlenmiş veri kalmayınca eski özel anahtar listeden çıkarılabilir. Olay gövdeleri 30 gün sonra silinir. Kimlik bilgileri ise ancak yeni sürümle yeniden kaydedilince eski sürümden kurtulur; kapatılmış hesapların kimlik bilgisi kapatıldıktan 400 gün sonra silinir.
+
+Satırdaki `key_version` mühürdeki sürümle eşleşmezse mühür açılmaz.
+
+### Ödeme hizmeti
+
+`pnpm --filter @qr/worker payments` komutu `qr_payments` rolüyle çalışır.
+
+- Hizmet `LISTEN qr_payments` ile uyanır; bildirim gelmezse her `SWEEP_MS`'de bir tarar. LISTEN bağlantısı koparsa ya da kurulamazsa kapatılır ve 0,5 sn'den başlayıp katlanan (en çok 60 sn) beklemeyle yeniden açılır; o arada tarama sürer.
+- Her döngüde sırasıyla olaylar, ödemeler ve iadeler işlenir; dakikada bir ön ödemeli turların süresi denetlenir. Her talep turu yalnız `CONCURRENCY` kadar satır alır, böylece alınan satır şerit beklemez (karar 61). Kira, talep sorgusundan önce alınan monoton saatle ölçülür ve 1 sn pay bırakılır; kalan kira çağrının en kötü süresine yetmezse çağrı yapılmaz.
+- Mutabakat kendi şeridindedir: beş dakikada bir sırası gelen hesapları alır, döngüyle eşzamanlı çalışır ve onu hiç bekletmez. Her hesap için bir gün işlenir (en çok bir hafta geriye), yavaş ya da yanıtsız sağlayıcı yalnız kendi hesabını geciktirir.
+- `--once` tek döngü ve ardından bir mutabakat turu çalıştırır.
+- Her veritabanı çağrısı kendi işlemidir. Sağlayıcı yalnız talep onaylandıktan sonra çağrılır. Her yazma talebin jetonunu taşır; `STALE` sonucu yalnız günlüğe yazılır.
+- Bitirilemeyen kalem kendi beklemesini alır (`defer_claim`). Toplu bekleme (katlanarak, en çok 60 sn) yalnız talep ve bağlantı hatalarındadır. SIGTERM gelince eldeki iş biter.
+- Günlükte yalnız kimlik, durum ve neden bulunur. Kimlik bilgisi, alıcı verisi, gövde ve imza yazılmaz.
+
+Olay işleme:
+
+- Hesap bağlanamazsa olay `INVALID` (`NO_ADAPTER` ya da `CREDENTIAL`) olur; bu olaylar `INVALID_EVENTS` sayacına girmez, hesap için `ACCOUNT_UNUSABLE` bulgusu yazılır (karar 59).
+- Mühür açılır ve profil başlıklarıyla imza doğrulanır.
+- Ödeme referansla ya da sipariş koduyla bulunur. Olayın söylediği **yazılmaz**: sağlayıcıya sorulur ve onun yanıtı `record_outcome(…, event)` ile kaydedilir. Yanıt başka bir sipariş kodunu ya da bildiğimizden farklı bir referansı taşıyorsa hiçbir şey yazılmaz, `REFERENCE_CONFLICT` bulgusu düşer (ödeme ve iade sorgularında da böyle).
+- Geçersiz olay `INVALID` olarak işaretlenir ve gövdesi hemen silinir. Nedenleri: `BAD_SIGNATURE`, `MALFORMED`, `WRONG_ACCOUNT`, `UNREADABLE`, `BODY_PURGED`, `NO_ADAPTER`, `CREDENTIAL`.
+- Hesap başına saatte `INVALID_EVENTS_THRESHOLD` sayısına ulaşılınca `INVALID_EVENTS` bulgusu yazılır. Sayaç her örneğin kendi belleğindedir.
+
+Ödeme açma: hesap alıcı alanı istiyorsa hizmet alıcı verisini işletme ve `request_key` bağlamıyla açar ve yalnız istenen alanları gönderir; açılamazsa ya da bir alan eksikse ödeme `FAILED` olur (`payment_buyer_unreadable`). Yanıtsız ya da gönderilemeyen başlatma bekletilir ve sonra `ASK` ile sorulur.
+
+Eski gövdeler temizlik işiyle silinir: `cleanup` komutu `ledger.purge_payment_data` çağırır ve sonucu `purgedPaymentData` alanında döner.
+
+### Bildirim ucu
+
+Ayrıntı: `docs/api.md` "Ödeme bildirimleri".
+
+- Gövde ham bayt olarak okunur ve içerik türüne bakılmaz.
+- Profildeki imza başlığı gövdeyle birlikte bir zarfa konur. Zarf olay bağlamıyla mühürlenir ve `hook_record` ile saklanır.
+- Özet ham gövdenin değil **zarfın** SHA-256 değeridir (sapma 2).
+- Gövde sınırı profildedir (simülatör 2 KB, en çok 64 KB). Profili olmayan sağlayıcının (iyzico, PayTR) hesabı 404 alır.
+- Hız sınırı yalnız ıskalamaları sayar (bilinmeyen hesap, bozuk zarf), istemci adresi API'nin vekil güvenine göre bulunur. Hesap başına işlenmemiş olay 1000'e ulaşınca 429 döner ve günde bir `HOOK_BACKLOG` bulgusu yazılır.
+
+### Simülatör
+
+`node packages/payments/dist/cli/simulator.js` komutu `QR_MODE=local` ve `QR_SIMULATOR_PORT` ister. Simülatör yalnız 127.0.0.1'e bağlanır ve durumu bellekte tutar.
+
+Yerel olmayan kipte başlamaz. Simülatör uyarlaması yalnız `payments.simulatorEnabled` anahtarı açıkken iş alır; bunu veritabanı uygular ve hizmet aşmaz.
+
+Ödeme sayfası Türkçe ve İngilizcedir, kart alanı yoktur.
+
+Senaryolar:
+
+- `SUCCESS`, `DECLINED`, `ABANDONED`;
+- `NOTIFY_DELAYED`, `NOTIFY_TWICE`, `NOTIFY_NEVER`;
+- `FORGED_SIGNATURE`;
+- `AMOUNT_MORE`, `AMOUNT_LESS`, `CURRENCY_MISMATCH`;
+- `CAPTURE_AFTER_EXPIRY`;
+- `REFUND_FAILS`, `REFUND_UNKNOWN_THEN_SUCCEEDS`, `REFUND_UNKNOWN_THEN_NOT_FOUND`.
+
+Denetim API'si yalnız testler içindir. Yalnız döngü adresinden gelen ve `X-Sim-Control` başlığında bu çalıştırmanın jetonunu (`RunningSimulator.controlToken` ya da `QR_SIMULATOR_CONTROL_TOKEN`) taşıyan istekleri kabul eder; ötekiler 403 alır.
+
+| Yöntem ve yol                           | İş                                                                                                                                           |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /control/merchants`               | `{requireBuyer?}`: yeni üye işyeri; kimlik bilgisi JSON'u döner (`merchantId`, `secret`, `requireBuyer` ise `buyerFields: ["name","email"]`) |
+| `PUT /control/merchants/{id}/fault`     | `{fault: "TIMEOUT" \| "ERROR" \| null}`: sağlayıcı kapalı                                                                                    |
+| `PUT /control/merchants/{id}/behaviour` | `{delayMs, listDelayMs}`: sağlayıcı yavaş (liste ayrı)                                                                                       |
+| `POST /control/sessions/{ref}/complete` | `{scenario, delayMs}`: misafirin sayfadaki seçimi                                                                                            |
+| `GET /control/sessions/{ref}`           | oturum durumu                                                                                                                                |
+| `POST /control/clock`                   | `{advanceMs}`: simülatör saati                                                                                                               |
+| `GET /control/notifications`            | gönderilen bildirimler                                                                                                                       |
+
+Alıcı isteyen üye işyeri, başlatmada istenen alanlar yoksa 422 `BUYER_REQUIRED` döner; değerleri saklamaz, yalnız verildiğini (`buyerGiven`) tutar.
+
+### G2b için kesin kurallar
+
+- **Alıcı alanları:** misafir API'si hangi alanların gerektiğini `guest_bill` yanıtındaki `buyerFields` değerinden öğrenir ve misafirden tam bunları, onayıyla ister. Yönetim API'si alanları kimlik bilgisini mühürlemeden önce `requiredBuyerFields(provider, credential)` ile öğrenir ve `set_payment_account`'a `buyer_fields` olarak verir; `null` dönerse kimlik bilgisi reddedilir.
+- **Misafir başlatma:** API alıcı verisini kendisi mühürler: `seal(publicKey, JSON, {purpose:'buyer', tenantId, requestKey})`; `requestKey` aynı istekte `guest_start_payment`'a verilen `Idempotency-Key`'dir. Sürüm açık anahtardan (`publicKey.version`) alınır. Mühürlü veri hiçbir zaman istemciden alınmaz.
+- **Ödeme hesabı:** kimlik bilgisi `seal(…, {purpose:'credential', tenantId, provider, mode, credentialVersion})` ile mühürlenir; bu dört değer `set_payment_account`'a verilen bağımsız değişkenlerle **birebir** aynı olmalıdır, yoksa hizmet açamaz (`ACCOUNT_UNUSABLE`). `credentialVersion`, `list_payment_accounts` yanıtındaki en büyük `credentialVersion` + 1'dir. Sürüm açık anahtardan alınır, parmak izi `credentialFingerprint` ile. Kimlik bilgisinin gövdesi hiçbir yanıtta, hatada ya da günlükte geri yazılmaz. Simülatör kimlik bilgisinin biçimi `{merchantId: "sim_…", secret, buyerFields?}` olur.
+- **Yönlendirme:** `guest_payment` yalnız `PENDING` iken `redirect` değerini taşır; istemci başka durumda yönlendirmez. Oturum hizmetçe açıldığı için başlatma yanıtı `CREATED` olur; istemci yoklar.
+- **Dönüş sayfası:** `…/odeme/<dönüş kodu>` açılınca API hemen `guest_check_payment` çağırır, ardından `guest_payment_by_return` ile yoklar.
+- **Vazgeçme:** `guest_cancel_payment` çağrılır; hizmet `CANCEL` adımını kendisi yürütür.
+- **İade ve bulgular:** `request_refund`, `resolve_refund` ve `list_findings` çağrılır; gönderme ve sorma hizmettedir.
+- **Hesap durumu (panel):** `list_payment_accounts` alanları `enabled`, `receivedEvents`, `reconciledThrough`, `unusableAt` gösterilir; `unusableAt` doluysa hesap kullanılamıyor uyarısı verilir.
+- **Demo:** laboratuvar simülatörü ve hizmeti başlatır, ancak örnek veride ödeme hesabı yoktur. Hesap G2b veya G3'te eklenince uçtan uca demo çalışır.
+
+### Sapmalar
+
+1. **Bağlam bağlama:** kimlik bilgisi hesap yerine işletme, sağlayıcı, kip ve kimlik bilgisi sürümüne bağlanır, çünkü hesap kimliği mühürlemeden sonra oluşur. Alıcı verisi işletmeye ve ödemenin `request_key` değerine bağlanır, çünkü `qr_runtime` ödeme kimliğini mühürlemeden önce bilmez. Olay yalnız hesaba bağlanır, çünkü `hook_account` işletmeyi vermez.
+2. **Olay özeti:** G1 yorumunda "ham gövdenin SHA-256'sı" yazar; uygulamada **zarfın** özeti kullanılır. Aynı gövdenin farklı imzalı sahte kopyası gerçeğini gölgeleyemez.
+3. **Yanıt profili:** API uyarlamaları içe aktaramadığı için `acknowledge` yanıtı ana girişteki `HOOK_PROFILES` profilinden verilir. Bir test bunun uyarlamanın yanıtıyla aynı olduğunu kanıtlar.
+4. **Arayüz:** `list` yinelenebilir akış değil sayfa (`ListResult`) döner. Uyarlama hesaba bağlanarak (`bind`) kullanılır.
+5. **Gönderilmeden çöken iade:** hizmet talep ile gönderim arasında çökerse iade `UNKNOWN` olur ve sorulur. Sağlayıcı "bulunamadı" derse sözleşme gereği 24 saat `UNKNOWN` kalır, sonra `FAILED` olur. Yeniden gönderilmez.
+6. **API ve gizli anahtar:** API adı `QR_PAYMENTS_PRIVATE` ile başlayan her değişkeni (büyük-küçük harf ayrımı olmadan) reddeder; değerine bakmaz.
+7. **Geçersiz olay sayacı:** örnek başınadır. Birden çok örnekte eşik örnek başına uygulanır.

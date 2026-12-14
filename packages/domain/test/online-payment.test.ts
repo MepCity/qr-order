@@ -37,6 +37,8 @@ describe('payment states', () => {
     expect(refundTransitionAllowed('UNKNOWN', 'SUCCEEDED')).toBe(true);
     expect(refundTransitionAllowed('UNKNOWN', 'SENDING')).toBe(false);
     expect(refundTransitionAllowed('UNKNOWN', 'REQUESTED')).toBe(false);
+    // A send that never left the process (finding 3): back to REQUESTED, never from UNKNOWN.
+    expect(refundTransitionAllowed('SENDING', 'REQUESTED')).toBe(true);
     for (const end of ['SUCCEEDED', 'FAILED'] as const) expect(REFUND_TRANSITIONS[end]).toEqual([]);
     expect(REFUND_OPEN_STATES.every((s) => REFUND_TRANSITIONS[s].length > 0)).toBe(true);
   });
@@ -67,15 +69,21 @@ describe('payment limits and errors', () => {
 });
 
 describe('the bounds of decisions 56 and 57', () => {
-  it('retry an automatic refund a few times with growing delays, and name both switches', () => {
+  it('retry an automatic refund a few times with growing delays, and name every switch', () => {
     const { attempts, delayMinutes } = PAYMENT_LIMITS.refundRetry;
     expect(delayMinutes).toHaveLength(attempts - 1);
     for (let i = 1; i < delayMinutes.length; i++)
       expect(delayMinutes[i]!).toBeGreaterThan(delayMinutes[i - 1]!);
     expect(PAYMENT_LIMITS.unknownRefundHours).toBe(24);
+    // Decision 59: each real provider has a switch of its own, off until its adapter exists.
     expect(PAYMENT_PLATFORM_SWITCHES).toEqual([
       'payments.liveEnabled',
       'payments.simulatorEnabled',
+      'payments.iyzicoEnabled',
+      'payments.paytrEnabled',
     ]);
+    const { baseSeconds, maxSeconds } = PAYMENT_LIMITS.deferral;
+    expect(baseSeconds).toBeGreaterThan(0);
+    expect(maxSeconds).toBeGreaterThan(baseSeconds);
   });
 });

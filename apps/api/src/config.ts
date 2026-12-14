@@ -1,6 +1,7 @@
 import { isIP } from 'node:net';
 import { ORDER_BODY_LIMIT_BYTES } from '@qr/domain';
 import { z } from 'zod';
+import { readHooksConfig, type HooksConfig } from './hooks/hooks-config.js';
 
 export interface DatabaseConfig {
   readonly url: string;
@@ -110,6 +111,8 @@ export interface AppConfig {
   readonly proxy: ProxyTrustConfig;
   readonly staff: StaffConfig;
   readonly feed: FeedConfig;
+  /** The payment notification endpoint; null when not configured (it answers 503). */
+  readonly hooks: HooksConfig | null;
 }
 
 export const RATE_LIMIT_DEFAULTS: RateLimitConfig = Object.freeze({
@@ -237,6 +240,8 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): A
     );
   if (!insecure && panel.protocol !== 'https:')
     throw new ConfigError(['QR_PANEL_ORIGIN'], 'must be https unless QR_STAFF_COOKIE_INSECURE=1');
+  const hooks = readHooksConfig(env, (bucket) => scaled(bucket, factor), databaseLimits);
+  if (hooks !== null && 'reason' in hooks) throw new ConfigError(hooks.variables, hooks.reason);
   const d = RATE_LIMIT_DEFAULTS;
   const a = ADMIN_LIMIT_DEFAULTS;
   return Object.freeze({
@@ -281,5 +286,6 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): A
       mail: result.data.QR_MAIL_MODE,
     }),
     feed: Object.freeze({ heartbeatMs: result.data.QR_FEED_HEARTBEAT_MS ?? FEED_HEARTBEAT_MS }),
+    hooks,
   });
 }

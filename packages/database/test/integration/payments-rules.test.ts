@@ -6,6 +6,7 @@ import {
   TEA,
   acceptedRound,
   capture,
+  claimOf,
   close,
   freshGuest,
   money,
@@ -250,17 +251,28 @@ describe('the guest’s cancel (decision 57)', () => {
       const claims = (await w.payments.query('SELECT * FROM ledger.claim_payments(100)')).rows;
       expect(claims.find((c) => c.payment_id === p.id)).toMatchObject({ action: 'CANCEL' });
       if (answer === 'CANCELLED') {
+        // Decision 61: the holder's write names its claim; without the token it is STALE.
         expect(await service(w, "ledger.record_outcome($1, 'CANCELLED')", [p.id])).toMatchObject({
-          result: 'CANCELLED',
-          state: 'CANCELLED',
+          result: 'STALE',
+          state: 'PENDING',
         });
+        expect(
+          await service(w, "ledger.record_outcome($1, 'CANCELLED', claim => $2)", [
+            p.id,
+            claims.find((c) => c.payment_id === p.id)!.claim_token,
+          ]),
+        ).toMatchObject({ result: 'CANCELLED', state: 'CANCELLED' });
         expect(await roundRow(w, round)).toMatchObject({
           state: 'REJECTED',
           end_reason_code: 'PAYMENT_CANCELLED',
         });
       } else {
         // The guest had paid before giving up: an ordinary capture.
-        expect(await capture(w, p.id, 5000)).toMatchObject({ result: 'CAPTURED' });
+        expect(
+          await capture(w, p.id, 5000, {
+            claim: claims.find((c) => c.payment_id === p.id)!.claim_token,
+          }),
+        ).toMatchObject({ result: 'CAPTURED' });
         expect((await roundRow(w, round)).state).toBe('ACCEPTED');
       }
       // A cancel after the end: the transition is refused.
@@ -383,7 +395,10 @@ describe('refunds the provider fails or does not know (MEDIUM 7)', () => {
           action: 'SEND',
         });
       } else expect(early.find((c) => c.refund_id === current)).toMatchObject({ action: 'SEND' });
-      const failed = await service<Json>(w, "ledger.complete_refund($1, 'FAILED')", [current]);
+      const failed = await service<Json>(w, "ledger.complete_refund($1, 'FAILED', NULL, $2)", [
+        current,
+        await claimOf(w, 'refunds', current),
+      ]);
       expect(failed).toMatchObject({ state: 'FAILED' });
       if (attempt < 5) {
         expect(failed.retryId).toEqual(expect.any(String));
@@ -417,9 +432,12 @@ describe('refunds the provider fails or does not know (MEDIUM 7)', () => {
   it('an UNKNOWN refund the provider does not know: still UNKNOWN for 24 hours, then FAILED', async () => {
     const { refund } = await unallocated(500);
     await claimRefunds();
-    expect(await service(w, "ledger.complete_refund($1, 'UNKNOWN')", [refund])).toMatchObject({
-      state: 'UNKNOWN',
-    });
+    expect(
+      await service(w, "ledger.complete_refund($1, 'UNKNOWN', NULL, $2)", [
+        refund,
+        await claimOf(w, 'refunds', refund),
+      ]),
+    ).toMatchObject({ state: 'UNKNOWN' });
     expect(await service(w, "ledger.complete_refund($1, 'NOT_FOUND')", [refund])).toMatchObject({
       state: 'UNKNOWN',
       result: 'UNCHANGED',
@@ -450,7 +468,10 @@ describe('refunds the provider fails or does not know (MEDIUM 7)', () => {
     await claimRefunds();
     await backdate('ledger.refunds', "sent_at = now() - interval '25 hours'", [staffRefund.id]);
     expect(
-      await service(w, "ledger.complete_refund($1, 'NOT_FOUND')", [staffRefund.id]),
+      await service(w, "ledger.complete_refund($1, 'NOT_FOUND', NULL, $2)", [
+        staffRefund.id,
+        await claimOf(w, 'refunds', staffRefund.id),
+      ]),
     ).toMatchObject({ state: 'FAILED', retryId: null });
   });
 });

@@ -23,6 +23,11 @@ export interface CleanupResult {
   readonly expiredRequestKeys: number;
   /** Change feed rows older than 48 hours, as a prefix per branch (0009_operations.sql). */
   readonly purgedFeedRows: number;
+  /**
+   * Sealed notification bodies older than 30 days and credentials of accounts disabled more than
+   * 400 days ago (ledger.purge_payment_data, 0012_payments_api.sql).
+   */
+  readonly purgedPaymentData: number;
 }
 
 /** A pg Pool or Client connected as qr_worker. */
@@ -86,6 +91,12 @@ const deleteOldRequestKeys = `
  */
 const purgeOldFeed = 'SELECT * FROM feed_purge($1)';
 
+/**
+ * Removes old payment secrets (docs/tahsilat.md "Saklama"). The function returns how many it
+ * removed; one row per removed item gives the statement the row count the batching reads.
+ */
+const purgePaymentData = 'SELECT 1 FROM generate_series(1, ledger.purge_payment_data($1))';
+
 function checkOptions(options: CleanupOptions): void {
   const { batchSize, maxBatches, sessionGraceMinutes } = options;
   if (!Number.isSafeInteger(batchSize) || batchSize < 1 || batchSize > 10_000)
@@ -131,5 +142,6 @@ export async function runCleanup(
   );
   const expiredRequestKeys = await inBatches(db, deleteOldRequestKeys, (n) => [n], options);
   const purgedFeedRows = await inBatches(db, purgeOldFeed, (n) => [n], options);
-  return { closedVisits, deletedSessions, expiredRequestKeys, purgedFeedRows };
+  const purgedPaymentData = await inBatches(db, purgePaymentData, (n) => [n], options);
+  return { closedVisits, deletedSessions, expiredRequestKeys, purgedFeedRows, purgedPaymentData };
 }

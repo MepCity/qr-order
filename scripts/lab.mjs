@@ -147,6 +147,19 @@ async function waitFor(url, label, stopped) {
   throw Error(label + ' did not start: ' + url);
 }
 
+/** One sealing key pair from the package's own keygen (its output never reaches a terminal). */
+function sealingKeys() {
+  const lines = execFileSync(process.execPath, ['packages/payments/dist/cli/keygen.js', '1'], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'inherit'],
+  }).split('\n');
+  const value = (name) => lines.find((line) => line.startsWith(name + '='))?.slice(name.length + 1);
+  const publicKey = value('QR_PAYMENTS_PUBLIC_KEY');
+  const privateKey = value('QR_PAYMENTS_PRIVATE_KEYS');
+  if (!publicKey || !privateKey) throw Error('payments keygen failed');
+  return { publicKey, privateKey };
+}
+
 function build(mode, env) {
   if (mode === 'test') {
     execFileSync('pnpm', ['test'], { stdio: 'inherit' });
@@ -353,6 +366,9 @@ async function runLocked(mode, e2e) {
     ...(e2e ? { QR_NEXT_DIST_DIR: E2E_DIST } : {}),
   };
   build(mode, buildEnv);
+  // Sealing keys of this run (docs/tahsilat.md "G2a"): the API seals with the public key, the
+  // payments service opens with the private one. Never written anywhere; they die with the run.
+  const sealing = sealingKeys();
   // Both web apps resolve QR_API_ORIGIN per request, so ports can be chosen after the build,
   // right before the servers bind them. Each Next server listens on a private port behind its own
   // lab edge, which owns the public web or panel port.
@@ -368,6 +384,9 @@ async function runLocked(mode, e2e) {
   if (new Set([apiPort, webPort, panelPort]).size !== 3) {
     throw Error('QR_API_PORT, QR_WEB_PORT and QR_PANEL_PORT must differ');
   }
+  // The payment simulator always gets a free port (no demo variable names one).
+  const [simulatorPort] = await freePorts(1);
+  const simulatorOrigin = 'http://127.0.0.1:' + simulatorPort;
   const apiOrigin = 'http://127.0.0.1:' + apiPort;
   const webOrigin = 'http://127.0.0.1:' + webPort;
   const panelOrigin = 'http://127.0.0.1:' + panelPort;
@@ -422,6 +441,8 @@ async function runLocked(mode, e2e) {
     'max_connections=300',
   );
   let web,
+    simulator,
+    payments,
     edge,
     panel,
     panelEdge,
@@ -442,6 +463,8 @@ async function runLocked(mode, e2e) {
     suite?.kill('SIGTERM');
     tests?.kill('SIGTERM');
     child?.kill('SIGTERM');
+    payments?.kill('SIGTERM');
+    simulator?.kill('SIGTERM');
     web?.kill('SIGTERM');
     panel?.kill('SIGTERM');
     edge?.closeAllConnections();
@@ -469,7 +492,7 @@ async function runLocked(mode, e2e) {
     };
     const worker = 'postgresql://qr_worker:' + workerSecret + endpoint;
     const mailer = 'postgresql://qr_mailer:' + mailerSecret + endpoint;
-    const payments = 'postgresql://qr_payments:' + paymentsSecret + endpoint;
+    const paymentsDatabase = 'postgresql://qr_payments:' + paymentsSecret + endpoint;
     const hooks = 'postgresql://qr_hooks:' + hooksSecret + endpoint;
     const superuser = 'postgresql://postgres:' + root + endpoint;
     const owner = 'postgresql://qr_owner:' + ownerSecret + endpoint;
@@ -529,14 +552,26 @@ async function runLocked(mode, e2e) {
             ...testEnv,
             QR_TEST_SUPERUSER: superuser,
             QR_TEST_POSTGRES_CONTAINER: id,
-            QR_PAYMENTS_DATABASE: payments,
+            QR_PAYMENTS_DATABASE: paymentsDatabase,
             QR_HOOKS_DATABASE: hooks,
             QR_WORKER_DATABASE: worker,
           },
         ],
-        // The admin tests also add memberships directly, and read staff mail as qr_mailer.
-        ['@qr/api', { ...testEnv, QR_TEST_SUPERUSER: superuser }],
-        ['@qr/worker', { ...testEnv, QR_WORKER_DATABASE: worker }],
+        // The admin tests also add memberships directly, and read staff mail as qr_mailer. The
+        // notification endpoint test builds its own configuration with the hooks role.
+        ['@qr/api', { ...testEnv, QR_TEST_SUPERUSER: superuser, QR_TEST_HOOKS_DATABASE: hooks }],
+        // The payments service tests make scratch databases of their own (the service works
+        // across tenants) and run the built API, the simulator and the service against them.
+        [
+          '@qr/worker',
+          {
+            ...testEnv,
+            QR_WORKER_DATABASE: worker,
+            QR_TEST_SUPERUSER: superuser,
+            QR_PAYMENTS_DATABASE: paymentsDatabase,
+            QR_HOOKS_DATABASE: hooks,
+          },
+        ],
       ];
       for (const [name, suiteEnv] of suites) {
         const code = await runChild('pnpm', ['--filter', name, 'integration'], suiteEnv, track);
@@ -549,6 +584,9 @@ async function runLocked(mode, e2e) {
       return;
     }
     env.PORT = String(apiPort);
+    // The payment notification endpoint: its own role, and the public sealing key only.
+    env.QR_HOOKS_DATABASE = hooks;
+    env.QR_PAYMENTS_PUBLIC_KEY = sealing.publicKey;
     env.QR_RATE_LIMIT_FACTOR = LAB_RATE_LIMIT_FACTOR;
     // Both web apps prove themselves with this secret and forward the address their lab edge
     // wrote, so the API limits browser traffic per client address, as in production.
@@ -617,6 +655,27 @@ async function runLocked(mode, e2e) {
         });
       });
     const apiExit = watch(child, false);
+    // The payment simulator (refuses to start outside local mode) and the payments service,
+    // which alone holds the private key and the qr_payments password.
+    const quiet = e2e ? ['ignore', 'ignore', 'inherit'] : 'inherit';
+    simulator = spawn(process.execPath, ['packages/payments/dist/cli/simulator.js'], {
+      stdio: quiet,
+      env: { ...process.env, QR_MODE: 'local', QR_SIMULATOR_PORT: String(simulatorPort) },
+    });
+    const simulatorExit = watch(simulator, false);
+    payments = spawn(process.execPath, ['apps/worker/dist/cli/payments.js'], {
+      stdio: quiet,
+      env: {
+        ...process.env,
+        QR_MODE: 'local',
+        QR_PAYMENTS_DATABASE: paymentsDatabase,
+        QR_PAYMENTS_PRIVATE_KEYS: sealing.privateKey,
+        QR_PAYMENTS_RETURN_BASE: webOrigin,
+        QR_PAYMENTS_HOOK_BASE: apiOrigin,
+        QR_SIMULATOR_ORIGIN: simulatorOrigin,
+      },
+    });
+    const paymentsExit = watch(payments, false);
     web = spawn(
       process.execPath,
       [
@@ -675,16 +734,23 @@ async function runLocked(mode, e2e) {
       );
       demoLinks(webOrigin, seedFile);
       demoOwner(owner, seedFile, panelOrigin, env);
-      await Promise.race([apiExit, webExit, panelExit]);
+      console.log('Ödeme simülatörü: ' + simulatorOrigin + ' (yalnız bu çalıştırma)\n');
+      await Promise.race([apiExit, webExit, panelExit, simulatorExit, paymentsExit]);
       stop();
-      await Promise.all([apiExit, webExit, panelExit]);
+      await Promise.all([apiExit, webExit, panelExit, simulatorExit, paymentsExit]);
       return;
     }
     const down = () =>
-      stopping || child.exitCode !== null || web.exitCode !== null || panel.exitCode !== null;
+      stopping ||
+      child.exitCode !== null ||
+      web.exitCode !== null ||
+      panel.exitCode !== null ||
+      simulator.exitCode !== null ||
+      payments.exitCode !== null;
     if (!(await waitFor(apiOrigin + '/readyz', 'API', down))) return;
     if (!(await waitFor(webOrigin + '/', 'Web', down))) return;
     if (!(await waitFor(panelOrigin + '/giris', 'Panel', down))) return;
+    if (!(await waitFor(simulatorOrigin + '/healthz', 'Simulator', down))) return;
     stopMail = scheduleCleanup(
       { ...env, QR_MAILER_DATABASE: mailer },
       E2E_MAIL_INTERVAL_MS,
@@ -743,7 +809,7 @@ async function runLocked(mode, e2e) {
       }
     }
     stop();
-    await Promise.all([apiExit, webExit, panelExit]);
+    await Promise.all([apiExit, webExit, panelExit, simulatorExit, paymentsExit]);
   } catch (error) {
     process.exitCode = 1;
     throw error;

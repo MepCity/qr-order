@@ -8,6 +8,7 @@ import {
   TEA,
   acceptedRound,
   capture,
+  claimOf,
   close,
   freshGuest,
   open,
@@ -62,7 +63,8 @@ beforeAll(async () => {
   const account = (
     await su.query<{ id: string }>(
       `INSERT INTO ledger.payment_accounts (tenant_id, provider, mode, credential, key_version,
-         fingerprint) VALUES ($1, 'SIMULATOR', 'TEST', $2, 1, 'fp-noise-1') RETURNING id`,
+         credential_version, fingerprint)
+       VALUES ($1, 'SIMULATOR', 'TEST', $2, 1, 1, 'fp-noise-1') RETURNING id`,
       [noise.tenantId, randomBytes(16)],
     )
   ).rows[0]!.id;
@@ -204,6 +206,7 @@ describe('payment functions on a large neighbour', () => {
     const svc = (call: string, params: unknown[]) => async () =>
       (await w.payments.query(`SELECT ${call} AS r`, params)).rows[0].r ?? 'none';
     const seen: Record<string, Record<string, number>> = {};
+    let pendingClaim: string | null = null;
     const runs: [string, pg.Client, () => Promise<unknown>][] = [
       ['claim_payments', w.payments, svc('(SELECT count(*) FROM ledger.claim_payments(10))', [])],
       ['claim_refunds', w.payments, svc('(SELECT count(*) FROM ledger.claim_refunds(10))', [])],
@@ -224,9 +227,19 @@ describe('payment functions on a large neighbour', () => {
         ]),
       ],
       [
+        'claim_reconciliation',
+        w.payments,
+        svc('(SELECT count(*) FROM ledger.claim_reconciliation(10))', []),
+      ],
+      [
         'record_outcome',
         w.payments,
-        svc("ledger.record_outcome($1, 'CAPTURED', 5000, 'TRY')", [pending.id]),
+        // Claimed above (ASK): the holder's write names its claim (decision 61).
+        async () =>
+          svc("ledger.record_outcome($1, 'CAPTURED', 5000, 'TRY', claim => $2)", [
+            pending.id,
+            pendingClaim,
+          ])(),
       ],
       [
         'hook_record',
@@ -253,7 +266,10 @@ describe('payment functions on a large neighbour', () => {
         async () => (await w.worker.query('SELECT ledger.purge_payment_data(10) AS r')).rows[0].r,
       ],
     ];
-    for (const [name, client, run] of runs) seen[name] = await measure(client, run);
+    for (const [name, client, run] of runs) {
+      if (name === 'record_outcome') pendingClaim = await claimOf(w, 'payments', pending.id);
+      seen[name] = await measure(client, run);
+    }
     expect(seen).toEqual(Object.fromEntries(runs.map(([name]) => [name, none])));
     // The capture went through: the books of tenant a are unchanged by the noise.
     const rows = await withTenant(w.owner, w.a.tenantId, () =>

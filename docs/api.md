@@ -224,6 +224,7 @@ Her hata aynı gövdeyle döner: `{ "statusCode": 409, "message": "PRICE_CHANGED
 | 404  | `TOKEN_INVALID`                                                                  | Yönetim: davet veya sıfırlama anahtarı kullanılamaz (ayırt edilmez).                                                 |
 | 503  | `TRY_AGAIN`                                                                      | Yönetim: deyim zaman aşımı; işlem geri alındı. `Retry-After` sonrası yeniden deneyin.                                |
 | 503  | `MAIL_DISABLED`                                                                  | Yönetim: posta teslimi kapalı (`QR_MAIL_MODE=disabled`); davet ve sıfırlama açılmaz.                                 |
+| 503  | `PAYMENTS_UNAVAILABLE`                                                           | Ödeme bildirimi: bildirim ucu bu sunucuda yapılandırılmamış (`QR_HOOKS_DATABASE` ve `QR_PAYMENTS_PUBLIC_KEY` yok).   |
 | 412  | `VERSION_MISMATCH`                                                               | Yönetim: kayıt siz okuduktan sonra değişti. Yeniden okuyup tekrar deneyin.                                           |
 | 428  | `PRECONDITION_REQUIRED`                                                          | Yönetim: güncelleme, arşivleme, iptal ve ayar yazımında `If-Match` başlığı zorunludur.                               |
 | 404  | `UNKNOWN_POINT`, `ORDER_NOT_FOUND`, `NOT_FOUND`                                  | Anahtar, oturuma ait sipariş veya yol bulunamadı.                                                                    |
@@ -571,3 +572,23 @@ Server-Sent Events (`Content-Type: text/event-stream; charset=utf-8`, `Cache-Con
 - **Okuma eşzamanlılığı (kararlar 49):** API süreci başına tek `LISTEN` bağlantısı (`qr_feed` ve `qr_staff_session`; TCP keepalive açık) şube bildirimlerini 150 ms pencerede birleştirir; her abone yine kendi oturumuyla okur (aboneler arasında veri paylaşılmaz). Bütün akış okumaları süreç başına 3 eşzamanlı okumalık bir kapıdan geçer (sırada en çok 500 okuma bekler; sıra doluysa okuma 429 `STREAM_LIMIT` ile reddedilir; bağlantısı kopan akışın sıradaki okuması beklemeden sıradan çıkar), böylece personel havuzunun (10 bağlantı) en az 7 bağlantısı her zaman yönetim isteklerine kalır. `LISTEN` bağlantısı koptuktan sonra her akış 1 saniyelik rastgele bir aralığa yayılarak yeniden okur.
 - **Sınırlar ve yavaş tüketici:** sınırlar API süreci başınadır: oturum başına 4, işletme başına 50, toplam 500 eşzamanlı akış (aşım 429 `STREAM_LIMIT`; N süreçte N katı). Geri basınç altında sınırlı tampon aşılırsa bağlantı bellek büyütmek yerine kapatılır.
 - **Panel vekili:** `apps/panel` `/api/admin/branches/{id}/stream` yolunda arabelleksiz ve boyut sınırsız akış vekili açar; aynı başlık izin listesi (ek olarak `Last-Event-ID`), `Origin`/`X-QR-Panel` damgası ve güvenilir vekil istemci adresi iletimini uygular, tarayıcı/API kopuşlarını iki yönlü aktarır ve kalp atışından uzun (45 sn) sessizlik zaman aşımı uygular.
+
+## Ödeme bildirimleri (G2a)
+
+`POST /v1/hooks/payments/{accountId}` sağlayıcının sunucudan sunucuya bildirim ucudur. Misafir ve yönetim sınırlarının dışındadır: Origin, çerez ve oturum istemez. JSON ayrıştırıcısından önce çalışır. Kendi `qr_hooks` havuzunu kullanır (`QR_HOOKS_DATABASE`). Bu rol yalnız hesabın sağlayıcısını sorabilir (`hook_account`) ve olay yazabilir (`hook_record`).
+
+- **Gövde:** ham bayt olarak okunur; içerik türüne bakılmaz. Sınır sağlayıcı profilindedir: simülatör 2 KiB, hiçbir profil 64 KiB'tan fazla değil; aşılırsa 413 `PAYLOAD_TOO_LARGE` (öteki uçlarla aynı kod).
+- **Bilinmeyen hesap:** UUID olmayan kimlik, bilinmeyen hesap ve bildirim profili olmayan sağlayıcının hesabı (iyzico, PayTR; karar 59) 404 `NOT_FOUND` döner, hiçbir şey yazılmaz.
+- **Hız sınırı:** yalnız ıskalayan istekler sayılır (404 ve bozuk zarf 400), istemci başına dakikada 30; istemci adresi API'nin vekil güveni ayarıyla bulunur. Kova boşalınca o istemcinin her isteği, kova dolana kadar 429 `RATE_LIMITED` ve `Retry-After` alır. Bilinen hesaba gelen bildirimler sayılmaz: sağlayıcının birçok işletmenin paylaştığı adresi kısılmaz. `QR_RATE_LIMIT_FACTOR` sınırı ölçekler.
+- **Hesap başına birikme sınırı:** hesabın işlenmemiş (`RECEIVED`) olayı 1000'e ulaştıysa hiçbir şey yazılmaz, 429 `RATE_LIMITED` (`Retry-After: 60`) döner ve günde bir `HOOK_BACKLOG` bulgusu düşer (`payment_hook_full` günlüğü).
+- **Saklama:** gövde, sağlayıcı profilindeki imza başlığıyla birlikte bir zarfa konur. Zarf `QR_PAYMENTS_PUBLIC_KEY` ile hesaba bağlı mühürlenir. Aynı zarf ikinci kez gelirse bir kez saklanır. API mühür açamaz; imzayı ödeme hizmeti doğrular. API bu uçtan gelen olaya göre ödemenin durumunu değiştirmez.
+- **Yanıt:** sağlayıcının beklediği yanıttır. Simülatör için 200 `text/plain` `OK`. Saklanmış, yinelenen ve sahte bildirim aynı yanıtı alır; sağlayıcı ayrım görmez.
+- **Başlık sınırı:** profildeki başlık 256 bayttan uzunsa 400 `INVALID_REQUEST`.
+- **Yapılandırma yoksa:** 503 `PAYMENTS_UNAVAILABLE`.
+- **Yapılandırma kuralları:**
+  - `QR_HOOKS_DATABASE` ile `QR_PAYMENTS_PUBLIC_KEY` birlikte verilir.
+  - `QR_HOOKS_DATABASE` kullanıcısı `qr_hooks` olmalıdır.
+  - Ortamda adı `QR_PAYMENTS_PRIVATE` ile başlayan herhangi bir değişken varsa API başlamaz.
+- **Günlük:** istek kaydı yol yerine `/v1/hooks/payments/:accountId` kalıbını yazar. Ek kayıt (`payment_hook`) hesap kimliğini ve olayın yeni saklanıp saklanmadığını içerir. Gövde, imza ve başlık yazılmaz.
+
+Ayrıntı ve hizmet tarafı: [tahsilat.md](tahsilat.md) "G2a".

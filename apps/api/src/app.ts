@@ -63,6 +63,8 @@ import type { AppConfig } from './config.js';
 import { Database } from './database.js';
 import { GuestController } from './guest.controller.js';
 import { HealthController } from './health.controller.js';
+import { HooksDatabase } from './hooks/hooks-database.js';
+import { memoryHookLimiters, paymentHooks, type HookLimiters } from './hooks/hooks-http.js';
 import {
   UniformErrorFilter,
   bodyParserErrors,
@@ -79,6 +81,8 @@ export interface AppOptions {
   readonly log?: LogSink;
   /** Rate limiter stores. Defaults to in-memory buckets sized by `config.rateLimits`. */
   readonly limiters?: RateLimiters;
+  /** Notification endpoint limiter stores. Defaults to in-memory buckets sized by `config.hooks`. */
+  readonly hookLimiters?: HookLimiters;
   /** Admin rate limiter stores. Defaults to in-memory buckets sized by `config.staff.limits`. */
   readonly adminLimiters?: AdminLimiters;
   /** Password key derivation. Defaults to scrypt; tests count calls through it. */
@@ -109,6 +113,13 @@ export async function createApp(config: AppConfig, options: AppOptions = {}) {
     config.proxy,
     options.adminSleep,
   );
+  const hooks = config.hooks
+    ? {
+        config: config.hooks,
+        database: new HooksDatabase(config.hooks.database, log),
+        limiters: options.hookLimiters ?? memoryHookLimiters(config.hooks),
+      }
+    : null;
   const derivations = new Derivations(config.staff.derivations, options.deriveKey);
   const auth = new AdminAuth(staff, adminLimits, derivations, log);
   const staffService = new StaffService(staff, config.staff.mail);
@@ -206,6 +217,8 @@ export async function createApp(config: AppConfig, options: AppOptions = {}) {
       { provide: FeedListener, useFactory: () => feedListener },
       { provide: FeedStreamService, useValue: feedStream },
       { provide: STAFF_COOKIE, useValue: config.staff.cookie },
+      // Closes the notification endpoint's pool with the application.
+      { provide: HooksDatabase, useFactory: () => hooks?.database ?? null },
     ],
   })
   class ApiModule {}
@@ -225,6 +238,8 @@ export async function createApp(config: AppConfig, options: AppOptions = {}) {
   // body is read and parsed. Guest limits likewise.
   app.use(adminBoundary(config.staff.panelOrigin, adminLimits));
   app.use(guestRateLimit(limits));
+  // Payment notifications: raw bodies, answered here; never reaches the JSON parser or a guard.
+  app.use(paymentHooks(hooks, config.proxy, log));
   app.useBodyParser('json', { limit: config.bodyLimit });
   app.use(bodyParserErrors);
   app.useGlobalFilters(new UniformErrorFilter(log));

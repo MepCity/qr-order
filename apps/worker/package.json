@@ -8,9 +8,11 @@
     "test": "vitest run test/unit",
     "integration": "vitest run test/integration",
     "cleanup": "node dist/cli/cleanup.js",
-    "mail": "node dist/cli/mail.js"
+    "mail": "node dist/cli/mail.js",
+    "payments": "node dist/cli/payments.js"
   },
   "dependencies": {
+    "@qr/payments": "workspace:*",
     "pg": "catalog:"
   },
   "devDependencies": {

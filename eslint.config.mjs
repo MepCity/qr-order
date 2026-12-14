@@ -20,6 +20,7 @@ const projects = [
   'packages/database/tsconfig.test.json',
   'packages/domain/tsconfig.test.json',
   'packages/guest-theme/tsconfig.json',
+  'packages/payments/tsconfig.test.json',
   'packages/sample-data/tsconfig.test.json',
 ];
 
@@ -28,8 +29,9 @@ const scriptFiles = ['**/*.{js,mjs,cjs}'];
 
 /** Workspace packages that code may never reach into through a path, only through the package name. */
 const deepWorkspaceImport = {
-  // `@qr/guest-theme/<name>.css` is the one sanctioned subpath (see its `exports` map).
-  group: ['@qr/*/*', '!@qr/guest-theme/*.css'],
+  // The sanctioned subpaths (see the packages' `exports` maps): `@qr/guest-theme/<name>.css`, and
+  // the payments service's and the simulator's halves of @qr/payments (restricted below).
+  group: ['@qr/*/*', '!@qr/guest-theme/*.css', '!@qr/payments/service', '!@qr/payments/simulator'],
   message: 'Import workspace packages by name only; deep paths bypass the package boundary.',
 };
 
@@ -60,6 +62,16 @@ function tenantContextSelectors() {
     { selector: "Property[key.name='options'][value.type=/^(Literal|TemplateLiteral)$/]", message },
   ];
 }
+
+/**
+ * The halves of @qr/payments that hold the opening of sealed data (private keys), the provider
+ * adapters and the simulator's server. Only the payments service (apps/worker) and tests and lab
+ * tooling may import them; packages/payments/test/unit/boundary.test.ts checks the same.
+ */
+const paymentsServiceOnly = {
+  group: ['@qr/payments/service', '@qr/payments/simulator'],
+  message: 'Only the payments service opens sealed data or talks to providers (docs/tahsilat.md).',
+};
 
 /** Builds a `no-restricted-imports` rule that forbids the given workspace packages. */
 function forbidImports(patterns) {
@@ -274,6 +286,15 @@ export default tseslint.config(
     ]),
   },
   {
+    files: ['packages/payments/**/*.ts'],
+    rules: forbidImports([
+      {
+        group: ['@qr/*', '!@qr/domain'],
+        message: '@qr/payments may depend on @qr/domain only.',
+      },
+    ]),
+  },
+  {
     files: ['packages/guest-theme/**/*.ts'],
     rules: forbidImports([
       {
@@ -303,6 +324,7 @@ export default tseslint.config(
         ],
         message: 'Apps must not import apps.',
       },
+      paymentsServiceOnly,
     ]),
   },
   {
@@ -320,10 +342,12 @@ export default tseslint.config(
         message: 'Apps must not import apps.',
       },
       { group: ['@qr/sample-data'], message: 'Sample data is for seeds and tests only.' },
+      paymentsServiceOnly,
     ]),
   },
-  // The cleanup job talks SQL as qr_worker and nothing else: database helpers and sample data
-  // are for its tests only.
+  // The worker's jobs talk SQL as their own roles (qr_worker, qr_mailer, qr_payments): database
+  // helpers and sample data are for its tests only. The payments service uses @qr/payments and
+  // its service half; the simulator's server is for tests and the lab.
   {
     files: ['apps/worker/**/*.ts'],
     rules: forbidImports([
@@ -355,8 +379,9 @@ export default tseslint.config(
         message: 'Apps must not import apps.',
       },
       {
-        group: ['@qr/database', '@qr/sample-data', '@qr/domain'],
-        message: 'The worker runs plain SQL as qr_worker; workspace packages are for its tests.',
+        group: ['@qr/database', '@qr/sample-data', '@qr/domain', '@qr/payments/simulator'],
+        message:
+          'The worker runs plain SQL as its roles; workspace packages (but @qr/payments) are for its tests.',
       },
     ]),
   },
@@ -371,6 +396,7 @@ export default tseslint.config(
         group: ['@qr/database', '@qr/sample-data'],
         message: 'The storefront talks to the API only, never to the database packages.',
       },
+      paymentsServiceOnly,
     ]),
   },
   {
@@ -391,6 +417,7 @@ export default tseslint.config(
         group: ['@qr/database', '@qr/sample-data', '@qr/guest-theme'],
         message: 'The panel talks to the API only, never to database or guest-theme packages.',
       },
+      paymentsServiceOnly,
     ]),
   },
 

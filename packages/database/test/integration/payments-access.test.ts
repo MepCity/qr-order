@@ -11,6 +11,7 @@ import {
   close,
   fingerprint,
   freshGuest,
+  nextCredentialVersion,
   open,
   paymentRow,
   roundVersion,
@@ -34,6 +35,7 @@ import { connect, withMigrationWindow } from './support.js';
 const GUEST = [
   'ledger.guest_bill(text)',
   'ledger.guest_cancel_payment(text,uuid)',
+  'ledger.guest_check_payment(text,text)',
   'ledger.guest_payment(text,uuid)',
   'ledger.guest_payment_by_return(text,text)',
   'ledger.guest_start_payment(text,uuid,text,uuid,bigint,bytea,integer)',
@@ -48,21 +50,25 @@ const STAFF = [
   'ledger.payment_detail(uuid)',
   'ledger.record_manual_refund(uuid,integer,text,bigint,text,text)',
   'ledger.request_refund(uuid,integer,bigint,text)',
-  'ledger.set_payment_account(text,text,bytea,integer,text)',
+  'ledger.resolve_refund(uuid,integer,text,text)',
+  'ledger.set_payment_account(text,text,bytea,integer,text,integer,text[])',
 ];
 const SERVICE = [
   'ledger.claim_events(integer,integer)',
   'ledger.claim_payments(integer,integer)',
+  'ledger.claim_reconciliation(integer,integer)',
   'ledger.claim_refunds(integer,integer)',
-  'ledger.complete_refund(uuid,text,text)',
+  'ledger.complete_refund(uuid,text,text,uuid)',
+  'ledger.defer_claim(text,uuid,uuid)',
   'ledger.expire_prepaid_rounds(integer)',
   'ledger.find_payment(uuid,text)',
-  'ledger.mark_event(uuid,text,text,text,bigint,text,text,timestamp with time zone)',
-  'ledger.mark_session_opened(uuid,text,jsonb)',
-  'ledger.reconcile_accounts()',
+  'ledger.mark_event(uuid,text,text,text,bigint,text,text,timestamp with time zone,uuid)',
+  'ledger.mark_reconciled(uuid,uuid,date)',
+  'ledger.mark_session_opened(uuid,text,jsonb,uuid)',
   'ledger.reconcile_window(uuid,timestamp with time zone,timestamp with time zone)',
   'ledger.record_finding(uuid,text,text,uuid,uuid,text,date,jsonb)',
-  'ledger.record_outcome(uuid,text,bigint,text,text,timestamp with time zone,uuid)',
+  'ledger.record_outcome(uuid,text,bigint,text,text,timestamp with time zone,uuid,uuid)',
+  'ledger.release_refund(uuid,uuid)',
 ];
 const HOOKS = ['ledger.hook_account(uuid)', 'ledger.hook_record(uuid,bytea,bytea,integer)'];
 /**
@@ -326,9 +332,9 @@ describe('grants', () => {
     const record = (account: string) =>
       w.hooks
         .query('SELECT ledger.hook_record($1, $2, $3, 1) AS r', [account, digest, randomBytes(40)])
-        .then((r) => r.rows[0].r as boolean | null);
-    expect(await record(w.accounts.b)).toBe(true);
-    expect(await record(w.accounts.b)).toBe(false);
+        .then((r) => r.rows[0].r as string | null);
+    expect(await record(w.accounts.b)).toBe('STORED');
+    expect(await record(w.accounts.b)).toBe('DUPLICATE');
     expect(await record(randomUUID())).toBeNull();
     const stored = await sql(
       w,
@@ -341,6 +347,13 @@ describe('grants', () => {
   it(
     'let qr_platform alone allow LIVE accounts',
     closed(async () => {
+      // Decision 59: a real provider is off until its adapter exists (its own switch).
+      for (const mode of ['TEST', 'LIVE'])
+        expect(await failure(setAccount(w, w.as.owner, 'IYZICO', mode))).toEqual({
+          code: '23514',
+          constraint: 'payment_accounts_provider_disabled',
+        });
+      await w.owner.query("SELECT ledger.set_platform_switch('payments.iyzicoEnabled', true)");
       expect(await failure(setAccount(w, w.as.owner, 'IYZICO', 'LIVE'))).toEqual({
         code: '23514',
         constraint: 'payment_accounts_live_disabled',
@@ -365,6 +378,7 @@ describe('grants', () => {
         w.accounts.a = back.id;
       } finally {
         await w.owner.query("SELECT ledger.set_platform_switch('payments.liveEnabled', false)");
+        await w.owner.query("SELECT ledger.set_platform_switch('payments.iyzicoEnabled', false)");
       }
     }),
   );
@@ -375,32 +389,74 @@ describe('payment accounts', () => {
     const before = (
       await op<Json[]>(w.staff, w.as.otherOwner, 'ledger.list_payment_accounts()')
     ).find((x) => x.disabledAt === null)!;
+    const version = nextCredentialVersion();
     const rotated = await op(
       w.staff,
       w.as.otherOwner,
-      "ledger.set_payment_account('SIMULATOR', 'TEST', $1, 2, $2)",
-      [randomBytes(48), fingerprint()],
+      "ledger.set_payment_account('SIMULATOR', 'TEST', $1, 2, $2, $3, '{name,email}')",
+      [randomBytes(48), fingerprint(), version],
     );
-    expect(rotated).toMatchObject({ id: before.id, keyVersion: 2, version: before.version + 1 });
+    expect(rotated).toMatchObject({
+      id: before.id,
+      keyVersion: 2,
+      credentialVersion: version,
+      buyerFields: ['name', 'email'],
+      version: before.version + 1,
+    });
     expect(JSON.stringify(rotated)).not.toMatch(/credential"/);
+    // Finding 10: a credential sealed under an older (or the same) version cannot be written back.
+    for (const old of [version, version - 1, before.credentialVersion as number])
+      expect(
+        await failure(
+          op(
+            w.staff,
+            w.as.otherOwner,
+            "ledger.set_payment_account('SIMULATOR', 'TEST', $1, 2, $2, $3)",
+            [randomBytes(48), fingerprint(), old],
+          ),
+        ),
+      ).toEqual({ code: '23514', constraint: 'payment_accounts_credential_version' });
     // A manager may not; a bad fingerprint, key version or a simulator in LIVE are refused.
     expect(
       await failure(
-        op(w.staff, w.as.manager, "ledger.set_payment_account('SIMULATOR', 'TEST', $1, 1, $2)", [
-          randomBytes(8),
-          fingerprint(),
-        ]),
+        op(
+          w.staff,
+          w.as.manager,
+          "ledger.set_payment_account('SIMULATOR', 'TEST', $1, 1, $2, $3)",
+          [randomBytes(8), fingerprint(), nextCredentialVersion()],
+        ),
       ),
     ).toEqual({ code: '42501' });
+    const next = nextCredentialVersion;
     for (const [args, constraint] of [
-      [['SIMULATOR', 'TEST', randomBytes(8), 1, 'x'], 'payment_accounts_fingerprint'],
-      [['SIMULATOR', 'TEST', randomBytes(8), 0, fingerprint()], 'payment_accounts_key_version'],
-      [['STRIPE', 'TEST', randomBytes(8), 1, fingerprint()], 'payment_accounts_provider'],
-      [['SIMULATOR', 'TEST', null, 1, fingerprint()], 'payment_accounts_credential'],
+      [['SIMULATOR', 'TEST', randomBytes(8), 1, 'x', next(), []], 'payment_accounts_fingerprint'],
+      [
+        ['SIMULATOR', 'TEST', randomBytes(8), 0, fingerprint(), next(), []],
+        'payment_accounts_key_version',
+      ],
+      [
+        ['STRIPE', 'TEST', randomBytes(8), 1, fingerprint(), next(), []],
+        'payment_accounts_provider',
+      ],
+      [['SIMULATOR', 'TEST', null, 1, fingerprint(), next(), []], 'payment_accounts_credential'],
+      [
+        ['SIMULATOR', 'TEST', randomBytes(8), 1, fingerprint(), null, []],
+        'payment_accounts_credential_version',
+      ],
+      [
+        ['SIMULATOR', 'TEST', randomBytes(8), 1, fingerprint(), next(), ['password']],
+        'payment_accounts_buyer_fields',
+      ],
+      [
+        ['SIMULATOR', 'TEST', randomBytes(8), 1, fingerprint(), next(), null],
+        'payment_accounts_buyer_fields',
+      ],
     ] as const)
       expect(
         await failure(
-          op(w.staff, w.as.otherOwner, 'ledger.set_payment_account($1, $2, $3, $4, $5)', [...args]),
+          op(w.staff, w.as.otherOwner, 'ledger.set_payment_account($1, $2, $3, $4, $5, $6, $7)', [
+            ...args,
+          ]),
         ),
       ).toMatchObject({ constraint });
     // Disabling: by its version, once.
@@ -472,6 +528,9 @@ describe('tenants', () => {
     ).toBeNull();
     expect(
       await call('ledger.guest_cancel_payment($1, $2)', [stranger.hash, payment.id]),
+    ).toBeNull();
+    expect(
+      await call('ledger.guest_check_payment($1, $2)', [stranger.hash, payment.return_code]),
     ).toBeNull();
     expect(
       await call("ledger.guest_start_payment($1, $2, 'ROUND', $3)", [

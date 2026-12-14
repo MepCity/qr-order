@@ -158,6 +158,9 @@ importers:
       '@qr/domain':
         specifier: workspace:*
         version: link:../../packages/domain
+      '@qr/payments':
+        specifier: workspace:*
+        version: link:../../packages/payments
       pg:
         specifier: 'catalog:'
         version: 8.23.1
@@ -266,6 +269,9 @@ importers:
 
   apps/worker:
     dependencies:
+      '@qr/payments':
+        specifier: workspace:*
+        version: link:../../packages/payments
       pg:
         specifier: 'catalog:'
         version: 8.23.1
@@ -335,6 +341,22 @@ importers:
       typescript:
         specifier: 'catalog:'
         version: 5.9.3
+
+  packages/payments:
+    dependencies:
+      '@qr/domain':
+        specifier: workspace:*
+        version: link:../domain
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.19.5
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 4.0.18(@types/node@24.19.5)
 
   packages/sample-data:
     dependencies:
