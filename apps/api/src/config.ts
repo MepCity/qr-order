@@ -25,6 +25,8 @@ export interface RateLimitConfig {
   readonly sessionPerClient: BucketConfig;
   /** Opening a guest session, per service point (whoever asks). */
   readonly sessionPerPoint: BucketConfig;
+  /** Guest service call writes, per client address. */
+  readonly callsPerClient: BucketConfig;
   /** Every other guest request, per client address. */
   readonly guestPerClient: BucketConfig;
   /** Every guest request whose client address is unknown, per service point. */
@@ -106,6 +108,7 @@ export interface AppConfig {
 export const RATE_LIMIT_DEFAULTS: RateLimitConfig = Object.freeze({
   sessionPerClient: Object.freeze({ capacity: 10, perMinute: 10 }),
   sessionPerPoint: Object.freeze({ capacity: 30, perMinute: 30 }),
+  callsPerClient: Object.freeze({ capacity: 20, perMinute: 20 }),
   guestPerClient: Object.freeze({ capacity: 120, perMinute: 120 }),
   guestPerPoint: Object.freeze({ capacity: 240, perMinute: 240 }),
   unresolved: Object.freeze({ capacity: 30, perMinute: 30 }),
@@ -232,6 +235,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): A
     rateLimits: Object.freeze({
       sessionPerClient: scaled(d.sessionPerClient, factor),
       sessionPerPoint: scaled(d.sessionPerPoint, factor),
+      callsPerClient: scaled(d.callsPerClient, factor),
       guestPerClient: scaled(d.guestPerClient, factor),
       guestPerPoint: scaled(d.guestPerPoint, factor),
       unresolved: scaled(d.unresolved, factor),

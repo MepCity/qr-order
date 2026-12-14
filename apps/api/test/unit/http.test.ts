@@ -44,6 +44,14 @@ describe('loggedRoute', () => {
     expect(loggedRoute('GET', '/v1/q/' + token + '/orders/abc').route).toBe(
       '/v1/q/:token/orders/:id',
     );
+    expect(loggedRoute('GET', '/v1/q/' + token + '/rounds').route).toBe('/v1/q/:token/rounds');
+    expect(loggedRoute('POST', '/v1/q/' + token + '/rounds/abc/withdraw').route).toBe(
+      '/v1/q/:token/rounds/:id/withdraw',
+    );
+    expect(loggedRoute('POST', '/v1/q/' + token + '/calls').route).toBe('/v1/q/:token/calls');
+    expect(loggedRoute('DELETE', '/v1/q/' + token + '/calls/abc').route).toBe(
+      '/v1/q/:token/calls/:id',
+    );
     expect(loggedRoute('GET', '/readyz')).toEqual({ route: '/readyz' });
     expect(loggedRoute('GET', '/healthz')).toEqual({ route: '/healthz' });
     expect(loggedRoute('HEAD', '/healthz')).toEqual({ route: '/healthz' });

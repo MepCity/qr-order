@@ -333,11 +333,13 @@ describe('rounds', () => {
       acceptedBy: ids.manager,
     });
     expect(await ticketsOf(round)).toHaveLength(2);
-    // Nothing is owed any more.
-    expect(await failure(settle(as.manager, 2, 25000))).toEqual({
-      code: '23514',
-      constraint: 'round_settlements_amount',
-    });
+    // A second record is refused as such, before the amount is looked at (once settled the
+    // round owes nothing, so any amount would also be wrong: the clearer answer wins).
+    for (const amount of [25000, 0, 1])
+      expect(await failure(settle(as.manager, 2, amount))).toEqual({
+        code: '23505',
+        constraint: 'round_settlements_once',
+      });
     const detail = await op(staff, as.manager, 'visit_detail($1)', [g.visit]);
     const mine = detail.rounds.find((r: Json) => r.id === round);
     expect(mine).toMatchObject({
@@ -646,6 +648,35 @@ describe('visits', () => {
     expect(
       await failure(asGuest(runtime, g, 'guest_create_call($1, $2)', [g.hash, 'WAITER'])),
     ).toEqual({ code: '23514', constraint: 'service_calls_open_visit' });
+    // The session of a closed visit reads and withdraws nothing, whatever the API checked first.
+    for (const [fn, params] of [
+      ['guest_rounds($1)', [g.hash]],
+      ['guest_rounds_token($1)', [g.hash]],
+      ['guest_withdraw_round($1, $2)', [g.hash, waiting]],
+      ['guest_withdraw_call($1, $2)', [g.hash, call.id]],
+    ] as const)
+      expect({ fn, r: await asGuest(runtime, g, fn, [...params]) }).toEqual({ fn, r: null });
+  });
+
+  it('end what an idle AUTO visit lets its sessions read or withdraw', async () => {
+    const g = await freshGuest();
+    const waiting = await place(runtime, g);
+    const call = await asGuest(runtime, g, 'guest_create_call($1, $2)', [g.hash, 'WAITER']);
+    expect((await asGuest(runtime, g, 'guest_rounds($1)', [g.hash])).rounds).toHaveLength(1);
+    await own(
+      a.tenantId,
+      `UPDATE visits SET mode = 'AUTO', idle_minutes = 10, opened_at = now() - interval '1 hour',
+         last_activity_at = now() - interval '11 minutes' WHERE id = $1`,
+      [g.visit],
+    );
+    for (const [fn, params] of [
+      ['guest_rounds($1)', [g.hash]],
+      ['guest_rounds_token($1)', [g.hash]],
+      ['guest_withdraw_round($1, $2)', [g.hash, waiting]],
+      ['guest_withdraw_call($1, $2)', [g.hash, call.id]],
+    ] as const)
+      expect({ fn, r: await asGuest(runtime, g, fn, [...params]) }).toEqual({ fn, r: null });
+    expect(await roundRow(waiting)).toMatchObject({ state: 'AWAITING_STAFF' });
   });
 
   it('with money due close only with a reason, and staff open new ones', async () => {
@@ -824,10 +855,56 @@ describe('the feed', () => {
       code: '22023',
       constraint: 'feed_read_range',
     });
+    // The position alone, without reading events: what a stream without a position starts at.
+    expect(await op(staff, as.staff, 'feed_position($1)', [g.branch])).toEqual({ seq: after.seq });
   });
 });
 
 describe('audit', () => {
+  /** Audit rows per entity id written by `run`. */
+  async function auditedBy(ids: string[], run: () => Promise<unknown>) {
+    const count = async () =>
+      (
+        await su.query<{ id: string; n: number }>(
+          `SELECT entity_id AS id, count(*)::int AS n FROM identity.audit_log
+           WHERE tenant_id = $1 AND entity_id = ANY ($2) GROUP BY 1`,
+          [a.tenantId, ids],
+        )
+      ).rows;
+    const before = new Map((await count()).map((r) => [r.id, r.n]));
+    await run();
+    return Object.fromEntries((await count()).map((r) => [r.id, r.n - (before.get(r.id) ?? 0)]));
+  }
+
+  it('records one change of a ticket and of its round when the last item is voided', async () => {
+    const g = await freshGuest();
+    const { round, tickets } = await accepted(g, [TEA]);
+    const [bar] = tickets;
+    const changes = await auditedBy([round, bar!.id], () =>
+      op(staff, as.staff, 'void_ticket_item($1, 1, $2, $3)', [bar!.id, bar!.version, 'Yok']),
+    );
+    // The ticket is cancelled and the round ends in one update each, not a version bump first.
+    expect(changes).toEqual({ [round]: 1, [bar!.id]: 1 });
+    expect(await roundRow(round)).toMatchObject({ state: 'CANCELLED', version: 3 });
+    // A line void that leaves the round running versions the round and the ticket once each.
+    const g2 = await freshGuest();
+    const two = await accepted(g2, [TEA, TEA]);
+    const [bar2] = two.tickets;
+    const v = await version(two.round);
+    const partial = await auditedBy([two.round, bar2!.id], () =>
+      op(staff, as.staff, 'void_ticket_item($1, 1, $2, $3)', [bar2!.id, bar2!.version, 'Yok']),
+    );
+    expect(partial).toEqual({ [two.round]: 1, [bar2!.id]: 1 });
+    expect(await version(two.round)).toBe(v + 1);
+    // A round cancel writes the round once, whether ticket_ended or cancel_round ends it.
+    const g3 = await freshGuest();
+    const three = await accepted(g3);
+    const cancel = await auditedBy([three.round], () =>
+      op(staff, as.manager, 'cancel_round($1, $2, $3)', [three.round, 2, 'Yanlış']),
+    );
+    expect(cancel).toEqual({ [three.round]: 1 });
+  });
+
   it('records transitions with the staff member who made them', async () => {
     const g = await freshGuest();
     const round = await place(runtime, g);
@@ -1136,6 +1213,10 @@ describe('every operations function refuses other tenants, other roles and other
     'feed_read(uuid,bigint,integer)': {
       action: 'orders.read',
       call: (c) => ['feed_read($1, 0, 10)', [c.branch]],
+    },
+    'feed_position(uuid)': {
+      action: 'orders.read',
+      call: (c) => ['feed_position($1)', [c.branch]],
     },
   };
   const GUEST_FUNCTIONS: Record<string, Call> = {

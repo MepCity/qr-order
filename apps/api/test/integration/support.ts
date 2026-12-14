@@ -14,7 +14,7 @@ import type { PaymentMethod, SettingsDocument } from '@qr/domain';
 import type { SeedRecord } from '@qr/sample-data';
 import { Client } from 'pg';
 import { afterAll, beforeAll, expect } from 'vitest';
-import { createApp } from '../../src/app.js';
+import { createApp, type AppOptions } from '../../src/app.js';
 import { loadConfig, type AppConfig } from '../../src/config.js';
 import type { LogEntry } from '../../src/logging.js';
 import type { AdminLimiters } from '../../src/admin/admin-limits.js';
@@ -60,6 +60,7 @@ export function useApi(
     adminLimiters?: AdminLimiters;
     deriveKey?: DeriveKey;
     adminSleep?: (ms: number) => Promise<unknown>;
+    feed?: AppOptions['feed'];
   } = {},
 ) {
   const ctx = {
@@ -76,6 +77,7 @@ export function useApi(
       ...(options.adminLimiters ? { adminLimiters: options.adminLimiters } : {}),
       ...(options.deriveKey ? { deriveKey: options.deriveKey } : {}),
       ...(options.adminSleep ? { adminSleep: options.adminSleep } : {}),
+      ...(options.feed ? { feed: options.feed } : {}),
     });
     ctx.app.useLogger(false);
     await ctx.app.listen(0, '127.0.0.1');

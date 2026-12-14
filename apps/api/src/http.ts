@@ -47,6 +47,30 @@ const ROUTES: readonly Route[] = [
     route: '/v1/q/:token/orders/:id',
     limit: 'guest',
   },
+  {
+    verb: 'GET',
+    pattern: /^\/v1\/q\/([^/]+)\/rounds$/,
+    route: '/v1/q/:token/rounds',
+    limit: 'guest',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/q\/([^/]+)\/rounds\/[^/]+\/withdraw$/,
+    route: '/v1/q/:token/rounds/:id/withdraw',
+    limit: 'guest',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/q\/([^/]+)\/calls$/,
+    route: '/v1/q/:token/calls',
+    limit: 'calls',
+  },
+  {
+    verb: 'DELETE',
+    pattern: /^\/v1\/q\/([^/]+)\/calls\/[^/]+$/,
+    route: '/v1/q/:token/calls/:id',
+    limit: 'calls',
+  },
   // Admin routes carry no token in the path: the session is the cookie. Ids are not captured.
   // Every route under ADMIN_PREFIX is in the admin limit family unless it names another one.
   {
@@ -418,6 +442,139 @@ const ROUTES: readonly Route[] = [
     route: '/v1/admin/menu-bindings/:scope/:id',
   },
   { verb: 'GET', pattern: /^\/v1\/admin\/audit$/, route: '/v1/admin/audit' },
+  // Operations (E2): stations, routes, stock-outs, boards, rounds, tickets, visits, calls, feed & stream.
+  {
+    verb: 'GET',
+    pattern: /^\/v1\/admin\/branches\/[^/]+\/stations$/,
+    route: '/v1/admin/branches/:id/stations',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/branches\/[^/]+\/stations$/,
+    route: '/v1/admin/branches/:id/stations',
+  },
+  { verb: 'PATCH', pattern: /^\/v1\/admin\/stations\/[^/]+$/, route: '/v1/admin/stations/:id' },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/stations\/[^/]+\/archive$/,
+    route: '/v1/admin/stations/:id/archive',
+  },
+  {
+    verb: 'PUT',
+    pattern: /^\/v1\/admin\/branches\/[^/]+\/station-routes$/,
+    route: '/v1/admin/branches/:id/station-routes',
+  },
+  {
+    verb: 'DELETE',
+    pattern: /^\/v1\/admin\/branches\/[^/]+\/station-routes$/,
+    route: '/v1/admin/branches/:id/station-routes',
+  },
+  {
+    verb: 'PUT',
+    pattern: /^\/v1\/admin\/branches\/[^/]+\/stock-outs\/[^/]+$/,
+    route: '/v1/admin/branches/:id/stock-outs/:productId',
+  },
+  {
+    verb: 'DELETE',
+    pattern: /^\/v1\/admin\/branches\/[^/]+\/stock-outs\/[^/]+$/,
+    route: '/v1/admin/branches/:id/stock-outs/:productId',
+  },
+  {
+    verb: 'GET',
+    pattern: /^\/v1\/admin\/branches\/[^/]+\/board$/,
+    route: '/v1/admin/branches/:id/board',
+  },
+  {
+    verb: 'GET',
+    pattern: /^\/v1\/admin\/branches\/[^/]+\/pass$/,
+    route: '/v1/admin/branches/:id/pass',
+  },
+  {
+    verb: 'GET',
+    pattern: /^\/v1\/admin\/branches\/[^/]+\/inbox$/,
+    route: '/v1/admin/branches/:id/inbox',
+  },
+  {
+    verb: 'GET',
+    pattern: /^\/v1\/admin\/branches\/[^/]+\/feed$/,
+    route: '/v1/admin/branches/:id/feed',
+  },
+  {
+    verb: 'GET',
+    pattern: /^\/v1\/admin\/branches\/[^/]+\/stream$/,
+    route: '/v1/admin/branches/:id/stream',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/rounds\/[^/]+\/accept$/,
+    route: '/v1/admin/rounds/:id/accept',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/rounds\/[^/]+\/reject$/,
+    route: '/v1/admin/rounds/:id/reject',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/rounds\/[^/]+\/cancel$/,
+    route: '/v1/admin/rounds/:id/cancel',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/rounds\/[^/]+\/settlement$/,
+    route: '/v1/admin/rounds/:id/settlement',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/rounds\/[^/]+\/room-approval$/,
+    route: '/v1/admin/rounds/:id/room-approval',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/tickets\/[^/]+\/advance$/,
+    route: '/v1/admin/tickets/:id/advance',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/tickets\/[^/]+\/revert$/,
+    route: '/v1/admin/tickets/:id/revert',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/tickets\/[^/]+\/cancel$/,
+    route: '/v1/admin/tickets/:id/cancel',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/tickets\/[^/]+\/items\/[^/]+\/void$/,
+    route: '/v1/admin/tickets/:id/items/:itemNo/void',
+  },
+  {
+    verb: 'GET',
+    pattern: /^\/v1\/admin\/branches\/[^/]+\/visits$/,
+    route: '/v1/admin/branches/:id/visits',
+  },
+  { verb: 'GET', pattern: /^\/v1\/admin\/visits\/[^/]+$/, route: '/v1/admin/visits/:id' },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/points\/[^/]+\/visits$/,
+    route: '/v1/admin/points/:id/visits',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/visits\/[^/]+\/close$/,
+    route: '/v1/admin/visits/:id/close',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/calls\/[^/]+\/acknowledge$/,
+    route: '/v1/admin/calls/:id/acknowledge',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/calls\/[^/]+\/done$/,
+    route: '/v1/admin/calls/:id/done',
+  },
   { verb: 'GET', pattern: /^\/healthz$/, route: '/healthz' },
   { verb: 'GET', pattern: /^\/readyz$/, route: '/readyz' },
 ];

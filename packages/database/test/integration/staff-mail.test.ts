@@ -108,7 +108,8 @@ describe('the mail outbox', () => {
     expect(byName.create_invitation?.slice(0, 2)).toEqual(['invitee', 'invited_role']);
     expect(byName.request_password_reset).toEqual(['email']);
     // The functions that take an invitation or reset token only look up its hash. Session tokens:
-    // enter_staff looks one up; login_verify stores the API's, but only for the right password.
+    // enter_staff and enter_staff_passive look one up; login_verify stores the API's, but only for
+    // the right password.
     const takers = rows
       .filter((r) => r.args.includes('token'))
       .map((r) => r.name)
@@ -117,6 +118,7 @@ describe('the mail outbox', () => {
       'accept_invitation',
       'confirm_password_reset',
       'enter_staff',
+      'enter_staff_passive',
       'invitation_challenge',
       'join_invitation',
       'login_verify',

@@ -9,8 +9,10 @@ import { SAFE_METHODS, adminBoundary } from '../../src/admin/admin-http.js';
 import type { AdminLimits } from '../../src/admin/admin-limits.js';
 import { AreasController } from '../../src/admin/areas.controller.js';
 import { AuditController } from '../../src/admin/audit.controller.js';
+import { BoardsController } from '../../src/admin/boards.controller.js';
 import { BranchesController } from '../../src/admin/branches.controller.js';
 import { BrandsController } from '../../src/admin/brands.controller.js';
+import { CallsController } from '../../src/admin/calls.controller.js';
 import { MenuBindingsController } from '../../src/admin/menu-bindings.controller.js';
 import { MenuItemsController } from '../../src/admin/menu-items.controller.js';
 import { MenuOverridesController } from '../../src/admin/menu-overrides.controller.js';
@@ -20,8 +22,12 @@ import { OptionGroupsController } from '../../src/admin/option-groups.controller
 import { PointsController } from '../../src/admin/points.controller.js';
 import { ProductsController } from '../../src/admin/products.controller.js';
 import { QrLinksController } from '../../src/admin/qr-links.controller.js';
+import { RoundsController } from '../../src/admin/rounds.controller.js';
 import { SettingsController } from '../../src/admin/settings.controller.js';
 import { StaffController, StaffRecoveryController } from '../../src/admin/staff.controller.js';
+import { StationsController } from '../../src/admin/stations.controller.js';
+import { TicketsController } from '../../src/admin/tickets.controller.js';
+import { VisitsController } from '../../src/admin/visits.controller.js';
 import { expectOneRow, requirePermission, staffError } from '../../src/admin/staff-errors.js';
 import { clearedCookie, readCookie, sessionCookie } from '../../src/admin/cookie.js';
 import { Derivations } from '../../src/admin/derivations.js';
@@ -136,8 +142,8 @@ describe('admin boundary', () => {
 
   it('guards every served route under the prefix, and only those', () => {
     const admin = SERVED_ROUTES.filter((r) => r.route.startsWith(ADMIN_PREFIX));
-    // 86 of K1–K3, 12 of K4 (staff, invitations, joining, invitation and reset steps), 1 of audit.
-    expect(admin.length).toBe(99);
+    // 86 of K1–K3, 12 of K4, 1 of audit, 28 of E2 operations.
+    expect(admin.length).toBe(127);
     for (const { verb, route } of SERVED_ROUTES) {
       const url = route
         .replace(':token', 'a'.repeat(43))
@@ -147,6 +153,7 @@ describe('admin boundary', () => {
         .replace(':productId', 'latte')
         .replace(':groupId', 'milk')
         .replace(':choiceId', 'oat')
+        .replace(':itemNo', '1')
         .replace(':id', randomUUID());
       const inside = route.startsWith(ADMIN_PREFIX);
       // Every admin route has a rate-limit family; no other route has one.
@@ -190,6 +197,12 @@ describe('admin boundary', () => {
       MenuOverridesController,
       MenuBindingsController,
       AuditController,
+      StationsController,
+      BoardsController,
+      RoundsController,
+      TicketsController,
+      VisitsController,
+      CallsController,
     ]) {
       const base = Reflect.getMetadata(PATH_METADATA, controller) as string;
       expect('/' + base + '/').toMatch(new RegExp('^' + ADMIN_PREFIX));
@@ -249,6 +262,45 @@ describe('staff permission and error mapping', () => {
     [{ code: '23502', constraint: 'invitations_password_required' }, '422 PASSWORD_REQUIRED'],
     // A required value sent as NULL (e.g. create_station without a name).
     [{ code: '23502' }, '400 INVALID_REQUEST'],
+    // Operations constraints (0009_operations.sql, 0010_operations_api.sql).
+    [{ code: '23514', constraint: 'rounds_version' }, '412 VERSION_MISMATCH'],
+    [{ code: '23514', constraint: 'tickets_version' }, '412 VERSION_MISMATCH'],
+    [{ code: '23514', constraint: 'service_calls_version' }, '412 VERSION_MISMATCH'],
+    [{ code: '23514', constraint: 'visits_version' }, '412 VERSION_MISMATCH'],
+    [{ code: '23514', constraint: 'stations_version' }, '412 VERSION_MISMATCH'],
+    [{ code: '23514', constraint: 'rounds_transition' }, '409 INVALID_TRANSITION'],
+    [{ code: '23514', constraint: 'tickets_transition' }, '409 INVALID_TRANSITION'],
+    [{ code: '23514', constraint: 'service_calls_transition' }, '409 INVALID_TRANSITION'],
+    [{ code: '23514', constraint: 'operations_read_committed' }, '409 TRY_AGAIN'],
+    [{ code: '22023', constraint: 'operations_version_required' }, '428 VERSION_REQUIRED'],
+    [{ code: '22023', constraint: 'operations_reason_required' }, '422 REASON_REQUIRED'],
+    [{ code: '22023', constraint: 'operations_reason_length' }, '422 REASON_TOO_LONG'],
+    [{ code: '22023', constraint: 'operations_reference' }, '422 INVALID_REFERENCE'],
+    [{ code: '22023', constraint: 'round_settlements_method' }, '422 INVALID_METHOD'],
+    [{ code: '23514', constraint: 'round_settlements_room_charge' }, '409 ROOM_CHARGE'],
+    [{ code: '23514', constraint: 'round_settlements_amount' }, '409 AMOUNT_MISMATCH'],
+    [{ code: '23505', constraint: 'round_settlements_once' }, '409 ALREADY_SETTLED'],
+    [{ code: '23514', constraint: 'ticket_items_voided' }, '409 ALREADY_VOIDED'],
+    [{ code: '23514', constraint: 'visits_busy' }, '409 VISIT_BUSY'],
+    [{ code: '23514', constraint: 'visits_closed' }, '409 VISIT_CLOSED'],
+    [{ code: '23514', constraint: 'visits_close_reason' }, '422 REASON_REQUIRED'],
+    [{ code: '22023', constraint: 'visits_staff_mode' }, '400 INVALID_REQUEST'],
+    [{ code: '23505', constraint: 'visits_one_open' }, '409 VISIT_OPEN'],
+    [{ code: '23514', constraint: 'visits_live_point' }, '409 PARENT_ARCHIVED'],
+    [{ code: '22023', constraint: 'branch_stock_outs_until' }, '400 INVALID_REQUEST'],
+    [{ code: '23505', constraint: 'stations_name' }, '409 NAME_TAKEN'],
+    [{ code: '23514', constraint: 'stations_limit' }, '409 STATION_LIMIT'],
+    [{ code: '23514', constraint: 'stations_name_text' }, '400 INVALID_REQUEST'],
+    [{ code: '23514', constraint: 'stations_position' }, '400 INVALID_REQUEST'],
+    [{ code: '23514', constraint: 'station_routes_routing_key' }, '400 INVALID_REQUEST'],
+    [{ code: '23514', constraint: 'rounds_released_without_lines' }, '500 INTERNAL'],
+    [{ code: '23514', constraint: 'stations_live_branch' }, '409 PARENT_ARCHIVED'],
+    [{ code: '23514', constraint: 'stations_routed' }, '409 STATION_ROUTED'],
+    [{ code: '23514', constraint: 'stations_busy' }, '409 STATION_BUSY'],
+    [{ code: '23514', constraint: 'stations_branch_fixed' }, '409 BRANCH_FIXED'],
+    [{ code: '23514', constraint: 'station_routes_default' }, '409 DEFAULT_ROUTE'],
+    [{ code: '23514', constraint: 'station_routes_live_station' }, '409 PARENT_ARCHIVED'],
+    [{ code: '22023', constraint: 'feed_read_range' }, '400 INVALID_REQUEST'],
     [{ code: '23505', constraint: 'brands_pkey' }, '409 CONFLICT'],
     [{ code: '23503' }, '409 CONFLICT'],
     [{ code: '22P02' }, '400 INVALID_REQUEST'],

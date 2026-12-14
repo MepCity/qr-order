@@ -31,12 +31,42 @@ const { api, su } = useAdminApi();
 
 const routes = servedAdminRoutes();
 
-const send = (actor: Actor | undefined, key: string, prepared: Prepared) =>
-  adminCall(api, methodOf(key), prepared.path, {
+const send = async (actor: Actor | undefined, key: string, prepared: Prepared) => {
+  if (caseOf(key).streaming) {
+    const controller = new AbortController();
+    const headers: Record<string, string> = {
+      Origin: PANEL_ORIGIN,
+      'X-QR-Panel': '1',
+      ...(actor?.cookie ? { Cookie: '__Host-qr-staff=' + actor.cookie } : {}),
+      ...prepared.headers,
+    };
+    const r = await fetch(api.origin + '/v1/admin/' + prepared.path.replace(/^\/+/, ''), {
+      method: methodOf(key),
+      headers,
+      signal: controller.signal,
+    });
+    if (r.status === 200) {
+      expect(r.headers.get('content-type')).toContain('text/event-stream');
+      expect(r.headers.get('cache-control')).toBe('no-store, no-transform');
+      expect(r.headers.get('x-accel-buffering')).toBe('no');
+      controller.abort();
+      await r.body?.cancel().catch(() => {});
+      return { status: r.status, headers: r.headers, text: '', data: undefined };
+    }
+    const text = await r.text();
+    return {
+      status: r.status,
+      headers: r.headers,
+      text,
+      data: text ? JSON.parse(text) : undefined,
+    };
+  }
+  return adminCall(api, methodOf(key), prepared.path, {
     cookie: actor?.cookie,
     body: prepared.body,
     headers: prepared.headers,
   });
+};
 
 describe('admin route matrix (admin-route-matrix.ts)', () => {
   it('has exactly one entry per served admin route, a trail for every write and a reason for every exemption', () => {
@@ -456,9 +486,8 @@ describe('K2 + K3 security matrices', () => {
         !r.route.startsWith('/v1/admin/auth/') &&
         !SAFE_METHODS.has(r.verb),
     );
-    // 19 K2 write routes + 32 K3 write routes + 5 K4 write routes (staff, invitations and
-    // joining; the unauthenticated K4 steps live under /v1/admin/auth/, admin-staff.test.ts) = 56.
-    expect(writes.length).toBe(56);
+    // 19 K2 + 32 K3 + 5 K4 + 20 E2 operations write routes = 76.
+    expect(writes.length).toBe(76);
 
     for (const { verb, route } of writes) {
       const path = route
@@ -469,6 +498,7 @@ describe('K2 + K3 security matrices', () => {
         .replace(':productId', 'prod')
         .replace(':groupId', 'grp')
         .replace(':choiceId', 'ch')
+        .replace(':itemNo', '1')
         .replace(':id', randomUUID());
 
       const noHeader = await adminCall(api, verb, path, {

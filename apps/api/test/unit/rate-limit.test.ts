@@ -181,6 +181,7 @@ describe('RateLimits', () => {
   const config = {
     sessionPerClient: { capacity: 2, perMinute: 2 },
     sessionPerPoint: { capacity: 3, perMinute: 3 },
+    callsPerClient: { capacity: 2, perMinute: 2 },
     guestPerClient: { capacity: 5, perMinute: 5 },
     guestPerPoint: { capacity: 4, perMinute: 4 },
     unresolved: { capacity: 2, perMinute: 2 },
@@ -227,6 +228,7 @@ describe('RateLimits', () => {
     await refusedAfter(() => l.admit(phone, 'session', 'tokenA'), 2);
     await expect(l.admit(request('203.0.113.10'), 'session', 'tokenA')).resolves.toBeUndefined();
     await refusedAfter(() => l.admit(phone, 'guest', 'tokenA'), 5);
+    await refusedAfter(() => l.admit(phone, 'calls', 'tokenA'), 2);
     expect(lookups).toEqual([]);
   });
 

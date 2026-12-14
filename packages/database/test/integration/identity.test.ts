@@ -348,6 +348,151 @@ describe('sessions', () => {
     expect((await seen()).getTime()).toBeGreaterThan(before.getTime());
   });
 
+  it('are checked by enter_staff_passive like enter_staff, without being kept alive or acted with', async () => {
+    const s = await login(staff, boss);
+    // Six minutes unseen: enter_staff would record the session as seen now.
+    await su.query(
+      `UPDATE identity.staff_sessions SET created_at = created_at - interval '6 minutes',
+         last_seen_at = last_seen_at - interval '6 minutes' WHERE id = $1`,
+      [s.sessionId],
+    );
+    const seen = async () =>
+      (
+        await su.query('SELECT last_seen_at FROM identity.staff_sessions WHERE id = $1', [
+          s.sessionId,
+        ])
+      ).rows[0].last_seen_at as Date;
+    const before = await seen();
+    const passive = async <T>(token: string, fn: () => Promise<T>) => {
+      await staff.query('BEGIN');
+      try {
+        const entered = await staff.query('SELECT * FROM identity.enter_staff_passive($1, $2)', [
+          token,
+          'stream-1',
+        ]);
+        return { entered: entered.rows, result: await fn() };
+      } finally {
+        await staff.query('ROLLBACK');
+      }
+    };
+    for (let i = 0; i < 5; i++) {
+      const { entered, result } = await passive(s.token, async () => ({
+        context: (await staff.query('SELECT * FROM identity.staff_context()')).rows,
+        tenant: (await staff.query('SELECT current_tenant() AS t')).rows[0].t as string,
+        allows: (await staff.query("SELECT identity.staff_allows('staff.manage') AS ok")).rows[0]
+          .ok as boolean,
+        correlation: (await staff.query("SELECT current_setting('qr.correlation') AS c")).rows[0]
+          .c as string,
+      }));
+      // The same context enter_staff makes: row security and permissions work as usual.
+      expect(entered).toEqual([
+        { session_id: s.sessionId, user_id: boss.id, tenant_id: a.tenantId, role: 'OWNER' },
+      ]);
+      expect(result).toEqual({
+        context: entered,
+        tenant: a.tenantId,
+        allows: true,
+        correlation: 'stream-1',
+      });
+    }
+    expect(await seen()).toEqual(before);
+    // Read-only: nothing can be changed with it, its own session included.
+    for (const call of [
+      'SELECT identity.end_staff_session()',
+      `SELECT identity.revoke_other_staff_sessions()`,
+      `SELECT * FROM identity.switch_staff_tenant('${a.tenantId}')`,
+    ])
+      expect({ call, failure: await failure(passive(s.token, () => staff.query(call))) }).toEqual({
+        call,
+        failure: { code: '25006' },
+      });
+    expect(await context(s.token)).toHaveLength(1);
+    expect((await seen()).getTime()).toBeGreaterThan(before.getTime());
+    // An ended session gets no context from it either, and is not revived by it.
+    await su.query(
+      `UPDATE identity.staff_sessions SET created_at = least(created_at, now() - interval '13 hours'),
+         last_seen_at = now() - interval '12 hours 1 second' WHERE id = $1`,
+      [s.sessionId],
+    );
+    expect((await passive(s.token, () => Promise.resolve(null))).entered).toEqual([]);
+    expect(await context(s.token)).toEqual([]);
+    expect((await passive('x'.repeat(43), () => Promise.resolve(null))).entered).toEqual([]);
+    // qr_staff may call it; nobody else may call the shared helper behind both.
+    const rights = await su.query(
+      `SELECT has_function_privilege('qr_staff', 'identity.enter_staff_passive(text, text)',
+                'EXECUTE') AS passive,
+              has_function_privilege('qr_staff', 'identity.open_staff_context(text, text)',
+                'EXECUTE') AS helper`,
+    );
+    expect(rights.rows).toEqual([{ passive: true, helper: false }]);
+  });
+
+  it('announce on qr_staff_session, at commit, whose streams to check: ids only', async () => {
+    const listener = await connect(db.superuser);
+    const heard: string[] = [];
+    listener.on('notification', (msg) => {
+      if (msg.channel === 'qr_staff_session' && msg.payload) heard.push(msg.payload);
+    });
+    await listener.query('LISTEN qr_staff_session');
+    const expectHeard = async (wanted: string[]) => {
+      const deadline = Date.now() + 2000;
+      while (wanted.some((w) => !heard.includes(w)) && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(heard).toEqual(expect.arrayContaining(wanted));
+      heard.length = 0;
+    };
+    try {
+      const worker = await member(su, a.tenantId, 'MANAGER');
+      await member(su, b.tenantId, 'STAFF', worker);
+      const [one, two, three] = [
+        await login(staff, worker),
+        await login(staff, worker),
+        await login(staff, worker),
+      ];
+      heard.length = 0;
+      // Being seen is no change: nothing is announced.
+      await context(one.token);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(heard).toEqual([]);
+      // Tenant switch, revocation of one, of the others, logout.
+      await select(staff, one.token, b.tenantId);
+      await expectHeard(['session:' + one.sessionId]);
+      await inStaff(staff, one.token, () =>
+        staff.query('SELECT identity.revoke_staff_session($1)', [two.sessionId]),
+      );
+      await expectHeard(['session:' + two.sessionId]);
+      await inStaff(staff, one.token, () =>
+        staff.query('SELECT identity.revoke_other_staff_sessions()'),
+      );
+      await expectHeard(['session:' + three.sessionId]);
+      await inStaff(staff, one.token, () => staff.query('SELECT identity.end_staff_session()'));
+      await expectHeard(['session:' + one.sessionId]);
+      // A rolled-back change announces nothing.
+      const four = await login(staff, worker);
+      await staff.query('BEGIN');
+      await staff.query('SELECT * FROM identity.enter_staff($1, NULL)', [four.token]);
+      await staff.query('SELECT identity.end_staff_session()');
+      await staff.query('ROLLBACK');
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(heard).toEqual([]);
+      // Membership revoked or its role changed by an owner: the user's streams.
+      const owning = await login(staff, boss);
+      await inStaff(staff, owning.token, () =>
+        staff.query("SELECT identity.set_member_role($1, 'STAFF')", [worker.id]),
+      );
+      await expectHeard(['user:' + worker.id]);
+      await inStaff(staff, owning.token, () =>
+        staff.query('SELECT identity.revoke_member($1)', [worker.id]),
+      );
+      await expectHeard(['user:' + worker.id]);
+      // A disabled user's sessions end, each announced.
+      await owner.query('SELECT identity.disable_staff_user($1)', [worker.id]);
+      await expectHeard(['session:' + four.sessionId]);
+    } finally {
+      await listener.end();
+    }
+  });
+
   it('carry no context into another transaction, even when set for the whole connection', async () => {
     const s = await login(staff, boss);
     await staff.query('BEGIN');

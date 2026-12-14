@@ -14,6 +14,9 @@ export interface StaffContext {
   readonly role: StaffRole | null;
 }
 
+const ENTER_STAFF = 'SELECT * FROM identity.enter_staff($1, $2)';
+const ENTER_STAFF_PASSIVE = 'SELECT * FROM identity.enter_staff_passive($1, $2)';
+
 interface ContextRow {
   session_id: string;
   user_id: string;
@@ -74,7 +77,30 @@ export class StaffDatabase {
    *     … parameterised statements on db …
    *   })
    */
-  async withStaff<T>(
+  withStaff<T>(
+    token: string | undefined,
+    correlation: string | undefined,
+    fn: (db: PoolClient, context: StaffContext) => Promise<T>,
+  ): Promise<T> {
+    return this.run(ENTER_STAFF, token, correlation, fn);
+  }
+
+  /**
+   * withStaff for the live stream only (docs/kararlar.md 48): the same session checks through
+   * identity.enter_staff_passive, which does not record the session as seen (an open stream alone
+   * never keeps a session alive) and makes the transaction read-only (nothing can be changed in
+   * it). Every other route uses withStaff: only real staff requests keep a session alive.
+   */
+  withStaffPassive<T>(
+    token: string | undefined,
+    correlation: string | undefined,
+    fn: (db: PoolClient, context: StaffContext) => Promise<T>,
+  ): Promise<T> {
+    return this.run(ENTER_STAFF_PASSIVE, token, correlation, fn);
+  }
+
+  private async run<T>(
+    enter: string,
     token: string | undefined,
     correlation: string | undefined,
     fn: (db: PoolClient, context: StaffContext) => Promise<T>,
@@ -85,10 +111,7 @@ export class StaffDatabase {
     let discard = false;
     try {
       await db.query('BEGIN');
-      const { rows } = await db.query<ContextRow>('SELECT * FROM identity.enter_staff($1, $2)', [
-        token,
-        correlation ?? null,
-      ]);
+      const { rows } = await db.query<ContextRow>(enter, [token, correlation ?? null]);
       const row = rows[0];
       if (!row) throw unauthorized('SESSION_INVALID');
       const result = await fn(db, {

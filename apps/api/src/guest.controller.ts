@@ -1,5 +1,26 @@
-import { Body, Controller, Get, Header, Headers, Inject, Param, Post, Query } from '@nestjs/common';
+import type { ServerResponse } from 'node:http';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Header,
+  Headers,
+  HttpCode,
+  Inject,
+  Param,
+  Post,
+  Query,
+  Res,
+} from '@nestjs/common';
 import { Database } from './database.js';
+import {
+  createCallBody,
+  createGuestCall,
+  readGuestRounds,
+  withdrawGuestCall,
+  withdrawGuestRound,
+} from './guest-operations.js';
 import { guestMenu } from './menu.js';
 import { guestAt, openGuest, place, receipt, sessionAt } from './orders.js';
 import { RateLimits } from './rate-limit/rate-limits.js';
@@ -65,5 +86,63 @@ export class GuestController {
     return this.store.atPoint(token, async (db, p) =>
       receipt(db, await guestAt(db, p, auth), orderId),
     );
+  }
+
+  @Get('rounds')
+  async rounds(
+    @Param('token') token: string,
+    @Headers('authorization') auth: string | undefined,
+    @Headers('if-none-match') ifNoneMatch: string | undefined,
+    @Res() res: ServerResponse,
+  ) {
+    const result = await this.store.atPoint(token, (db, p) =>
+      readGuestRounds(db, p, auth, ifNoneMatch),
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('ETag', result.etag);
+    if (result.notModified) {
+      res.statusCode = 304;
+      res.end();
+      return;
+    }
+    res.statusCode = 200;
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.end(JSON.stringify({ rounds: result.rounds }));
+  }
+
+  @Post('rounds/:id/withdraw')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  withdrawRound(
+    @Param('token') token: string,
+    @Headers('authorization') auth: string | undefined,
+    @Param('id') id: string,
+  ) {
+    const roundId = parse(requestKey, id);
+    return this.store.atPoint(token, (db, p) => withdrawGuestRound(db, p, auth, roundId));
+  }
+
+  @Post('calls')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  createCall(
+    @Param('token') token: string,
+    @Headers('authorization') auth: string | undefined,
+    @Body() raw: unknown,
+  ) {
+    const { kind } = parse(createCallBody, raw);
+    return this.store.atPoint(token, (db, p) => createGuestCall(db, p, auth, kind));
+  }
+
+  @Delete('calls/:id')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  withdrawCall(
+    @Param('token') token: string,
+    @Headers('authorization') auth: string | undefined,
+    @Param('id') id: string,
+  ) {
+    const callId = parse(requestKey, id);
+    return this.store.atPoint(token, (db, p) => withdrawGuestCall(db, p, auth, callId));
   }
 }

@@ -10,11 +10,18 @@ import { AreasController } from './admin/areas.controller.js';
 import { AreasService } from './admin/areas.service.js';
 import { AuditController } from './admin/audit.controller.js';
 import { AuditService } from './admin/audit.service.js';
+import { BoardsController } from './admin/boards.controller.js';
+import { BoardsService } from './admin/boards.service.js';
 import { BranchesController } from './admin/branches.controller.js';
 import { BranchesService } from './admin/branches.service.js';
 import { BrandsController } from './admin/brands.controller.js';
 import { BrandsService } from './admin/brands.service.js';
+import { CallsController } from './admin/calls.controller.js';
+import { CallsService } from './admin/calls.service.js';
 import { Derivations, type DeriveKey } from './admin/derivations.js';
+import { FeedHub, type FeedHubOptions } from './admin/feed-hub.js';
+import { FeedListener, type FeedListenerOptions } from './admin/feed-listener.js';
+import { FeedStreamService, type FeedStreamOptions } from './admin/feed-stream.service.js';
 import { MenuBindingsController } from './admin/menu-bindings.controller.js';
 import { MenuBindingsService } from './admin/menu-bindings.service.js';
 import { MenuItemsController } from './admin/menu-items.controller.js';
@@ -34,6 +41,8 @@ import { ProductsController } from './admin/products.controller.js';
 import { ProductsService } from './admin/products.service.js';
 import { QrLinksController } from './admin/qr-links.controller.js';
 import { QrLinksService } from './admin/qr-links.service.js';
+import { RoundsController } from './admin/rounds.controller.js';
+import { RoundsService } from './admin/rounds.service.js';
 import { SettingsController } from './admin/settings.controller.js';
 import { SettingsService } from './admin/settings.service.js';
 import { StaffDatabase } from './admin/staff-database.js';
@@ -44,6 +53,12 @@ import {
   StaffRecoveryController,
 } from './admin/staff.controller.js';
 import { StaffService } from './admin/staff.service.js';
+import { StationsController } from './admin/stations.controller.js';
+import { StationsService } from './admin/stations.service.js';
+import { TicketsController } from './admin/tickets.controller.js';
+import { TicketsService } from './admin/tickets.service.js';
+import { VisitsController } from './admin/visits.controller.js';
+import { VisitsService } from './admin/visits.service.js';
 import type { AppConfig } from './config.js';
 import { Database } from './database.js';
 import { GuestController } from './guest.controller.js';
@@ -70,6 +85,12 @@ export interface AppOptions {
   readonly deriveKey?: DeriveKey;
   /** How a slowed login waits. Defaults to a timer; tests record the wait instead. */
   readonly adminSleep?: (ms: number) => Promise<unknown>;
+  /** Live feed stream overrides (concurrency limits, timers, LISTEN client) for tests. */
+  readonly feed?: {
+    readonly hub?: FeedHubOptions;
+    readonly listener?: FeedListenerOptions;
+    readonly stream?: FeedStreamOptions;
+  };
 }
 
 export async function createApp(config: AppConfig, options: AppOptions = {}) {
@@ -107,6 +128,20 @@ export async function createApp(config: AppConfig, options: AppOptions = {}) {
   const menuOverrides = new MenuOverridesService(staff);
   const menuBindings = new MenuBindingsService(staff);
   const audit = new AuditService(staff);
+  const stations = new StationsService(staff);
+  const rounds = new RoundsService(staff);
+  const tickets = new TicketsService(staff);
+  const visits = new VisitsService(staff);
+  const calls = new CallsService(staff);
+  const boards = new BoardsService(staff);
+  const feedHub = new FeedHub(options.feed?.hub);
+  const feedListener = new FeedListener(
+    config.staff.database,
+    feedHub,
+    log,
+    options.feed?.listener,
+  );
+  const feedStream = new FeedStreamService(staff, feedHub, log, options.feed?.stream);
   @Module({
     controllers: [
       GuestController,
@@ -128,6 +163,12 @@ export async function createApp(config: AppConfig, options: AppOptions = {}) {
       MenuOverridesController,
       MenuBindingsController,
       AuditController,
+      StationsController,
+      BoardsController,
+      RoundsController,
+      TicketsController,
+      VisitsController,
+      CallsController,
     ],
     providers: [
       { provide: Database, useFactory: () => database },
@@ -152,6 +193,15 @@ export async function createApp(config: AppConfig, options: AppOptions = {}) {
       { provide: MenuOverridesService, useValue: menuOverrides },
       { provide: MenuBindingsService, useValue: menuBindings },
       { provide: AuditService, useValue: audit },
+      { provide: StationsService, useValue: stations },
+      { provide: RoundsService, useValue: rounds },
+      { provide: TicketsService, useValue: tickets },
+      { provide: VisitsService, useValue: visits },
+      { provide: CallsService, useValue: calls },
+      { provide: BoardsService, useValue: boards },
+      { provide: FeedHub, useValue: feedHub },
+      { provide: FeedListener, useFactory: () => feedListener },
+      { provide: FeedStreamService, useValue: feedStream },
       { provide: STAFF_COOKIE, useValue: config.staff.cookie },
     ],
   })

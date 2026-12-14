@@ -269,15 +269,19 @@ $$;
 -- tickets that never started (NEW and no first_started_at: a step back to NEW does not make
 -- prepared food voidable by STAFF). A live ticket left without active items is cancelled
 -- (which ends the round when it was the last: ticket_ended); every other touched ticket, and the
--- round when a line was voided, gets a new version. Returns the number of items voided.
+-- round when a line was voided, gets a new version. Each touched ticket and the round change once:
+-- one update, one audit row (a ticket is cancelled in the same update that versions it; the round
+-- is versioned only when ticket_ended did not already end it, and not at all with `bump_round`
+-- false, for a caller that writes the round itself). Returns the number of items voided.
 CREATE FUNCTION operations_void_items(round uuid, ticket_ids uuid[], item_nos integer[],
-  reason text, actor uuid) RETURNS integer
+  reason text, actor uuid, bump_round boolean DEFAULT true) RETURNS integer
 LANGUAGE plpgsql SET search_path = pg_catalog
 AS $$
 DECLARE
   rnd public.rounds%ROWTYPE;
   whole_lines integer[];
   touched uuid[];
+  emptied uuid[];
   voided integer;
 BEGIN
   SELECT * INTO rnd FROM public.rounds AS x WHERE x.id = round;
@@ -317,17 +321,20 @@ BEGIN
   )
   SELECT count(*), coalesce(array_agg(DISTINCT c.ticket_id), '{}') INTO voided, touched
   FROM changed AS c;
-  UPDATE public.tickets AS t SET updated_at = now()
-  WHERE t.tenant_id = rnd.tenant_id AND t.id = ANY (touched);
-  UPDATE public.tickets AS t
-  SET state = 'CANCELLED', cancelled_at = now(), cancelled_by = actor, cancel_reason = reason
+  SELECT coalesce(array_agg(t.id), '{}') INTO emptied FROM public.tickets AS t
   WHERE t.tenant_id = rnd.tenant_id AND t.id = ANY (touched)
     AND t.state IN ('NEW', 'IN_PROGRESS', 'READY')
     AND NOT EXISTS (SELECT 1 FROM public.ticket_items AS i
       WHERE (i.tenant_id, i.ticket_id) = (t.tenant_id, t.id) AND i.status = 'ACTIVE');
-  IF cardinality(whole_lines) > 0 THEN
-    UPDATE public.rounds AS x SET version = x.version WHERE (x.tenant_id, x.id) = (rnd.tenant_id,
-      rnd.id);
+  UPDATE public.tickets AS t
+  SET state = CASE WHEN t.id = ANY (emptied) THEN 'CANCELLED' ELSE t.state END,
+      cancelled_at = CASE WHEN t.id = ANY (emptied) THEN now() ELSE t.cancelled_at END,
+      cancelled_by = CASE WHEN t.id = ANY (emptied) THEN actor ELSE t.cancelled_by END,
+      cancel_reason = CASE WHEN t.id = ANY (emptied) THEN reason ELSE t.cancel_reason END
+  WHERE t.tenant_id = rnd.tenant_id AND t.id = ANY (touched);
+  IF bump_round AND cardinality(whole_lines) > 0 THEN
+    UPDATE public.rounds AS x SET version = x.version
+    WHERE (x.tenant_id, x.id) = (rnd.tenant_id, rnd.id) AND x.version = rnd.version;
   END IF;
   RETURN voided;
 END
@@ -430,7 +437,7 @@ BEGIN
   FROM public.ticket_items AS i
   WHERE (i.tenant_id, i.round_id) = (rnd.tenant_id, rnd.id) AND i.status = 'ACTIVE'
     AND i.selection_position IS NULL;
-  PERFORM public.operations_void_items(rnd.id, ids, nos, why, actor);
+  PERFORM public.operations_void_items(rnd.id, ids, nos, why, actor, false);
   UPDATE public.rounds AS x
   SET state = 'CANCELLED', ended_at = now(), ended_by = actor, end_reason = why
   WHERE x.id = round AND x.state = 'ACCEPTED';
@@ -474,6 +481,13 @@ BEGIN
   IF rnd.payment_method = 'ROOM_CHARGE' THEN
     RAISE EXCEPTION 'a room charge is posted to the room, not settled at the till'
       USING ERRCODE = 'check_violation', CONSTRAINT = 'round_settlements_room_charge';
+  END IF;
+  -- Checked before the amount: once settled the round owes nothing, and "already settled" is
+  -- the clearer answer to a second record than "the amount is wrong".
+  IF EXISTS (SELECT 1 FROM public.round_settlements AS x
+             WHERE (x.tenant_id, x.round_id) = (rnd.tenant_id, rnd.id)) THEN
+    RAISE EXCEPTION 'the round is already settled'
+      USING ERRCODE = 'unique_violation', CONSTRAINT = 'round_settlements_once';
   END IF;
   late := EXISTS (SELECT 1 FROM public.visits AS v
                   WHERE v.id = rnd.visit_id AND v.closed_at IS NOT NULL);
@@ -1259,6 +1273,23 @@ BEGIN
 END
 $$;
 
+-- Where the feed of a branch stands now, without reading any event: `{seq}` (orders.read). A
+-- live stream opened without a position starts here and sends only what follows. NULL: no such
+-- branch for this tenant (404).
+CREATE FUNCTION feed_position(branch uuid) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog
+AS $$
+DECLARE
+  actor uuid := public.operations_actor('orders.read');
+BEGIN
+  PERFORM 1 FROM public.branches AS b WHERE b.id = branch;
+  IF NOT FOUND THEN
+    RETURN NULL;
+  END IF;
+  RETURN jsonb_build_object('seq', public.feed_head(branch));
+END
+$$;
+
 -- ---------------------------------------------------------------------------------------------
 -- Guest functions (qr_runtime). The guest is the session whose token hash the API sends; a round
 -- or call of another session, visit or tenant is not found (NULL).
@@ -1267,6 +1298,18 @@ CREATE FUNCTION guest_session(session_hash text) RETURNS public.guests
 LANGUAGE sql STABLE SET search_path = pg_catalog
 AS $$
   SELECT g.* FROM public.guests AS g WHERE g.token_hash = session_hash AND g.expires_at > now()
+$$;
+
+-- The same session, only while its visit can still be used: open, and an AUTO visit not past its
+-- idle deadline (the guest API's sessionAt asks the same first; this is the database's own check,
+-- so reading or withdrawing never reaches a closed or idle visit, whoever calls).
+CREATE FUNCTION guest_live_session(session_hash text) RETURNS public.guests
+LANGUAGE sql STABLE SET search_path = pg_catalog
+AS $$
+  SELECT g.* FROM public.guests AS g
+  JOIN public.visits AS v ON (v.tenant_id, v.id) = (g.tenant_id, g.visit_id)
+  WHERE g.token_hash = session_hash AND g.expires_at > now() AND v.closed_at IS NULL
+    AND (v.idle_minutes IS NULL OR public.idle_deadline(v.last_activity_at, v.idle_minutes) > now())
 $$;
 
 -- What a guest sees of one round.
@@ -1293,12 +1336,12 @@ $$;
 
 -- Changes whenever anything the guest's round list shows changes (round or ticket versions):
 -- the API's ETag, cheap enough to answer a poll with 304 before building the list. NULL for a
--- session that is unknown or expired (as guest_rounds).
+-- session that is unknown or expired, or whose visit closed or went idle (as guest_rounds).
 CREATE FUNCTION guest_rounds_token(session_hash text) RETURNS text
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog
 AS $$
 DECLARE
-  me public.guests%ROWTYPE := public.guest_session(session_hash);
+  me public.guests%ROWTYPE := public.guest_live_session(session_hash);
 BEGIN
   IF me.id IS NULL THEN
     RETURN NULL;
@@ -1316,7 +1359,7 @@ CREATE FUNCTION guest_rounds(session_hash text) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog
 AS $$
 DECLARE
-  me public.guests%ROWTYPE := public.guest_session(session_hash);
+  me public.guests%ROWTYPE := public.guest_live_session(session_hash);
 BEGIN
   IF me.id IS NULL THEN
     RETURN NULL;
@@ -1332,7 +1375,7 @@ CREATE FUNCTION guest_withdraw_round(session_hash text, round uuid) RETURNS json
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog
 AS $$
 DECLARE
-  me public.guests%ROWTYPE := public.guest_session(session_hash);
+  me public.guests%ROWTYPE := public.guest_live_session(session_hash);
   rnd public.rounds%ROWTYPE;
 BEGIN
   PERFORM public.operations_write_check(0);
@@ -1406,7 +1449,7 @@ CREATE FUNCTION guest_withdraw_call(session_hash text, call uuid) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog
 AS $$
 DECLARE
-  me public.guests%ROWTYPE := public.guest_session(session_hash);
+  me public.guests%ROWTYPE := public.guest_live_session(session_hash);
   cal public.service_calls%ROWTYPE;
 BEGIN
   PERFORM public.operations_write_check(0);
@@ -1450,9 +1493,10 @@ REVOKE ALL ON FUNCTION round_transition_allowed(text, text), ticket_transition_a
   operations_call_json(service_calls), operations_visit_json(visits),
   operations_station_json(stations), operations_line_json(lines),
   operations_ticket_card(tickets),
-  operations_void_items(uuid, uuid[], integer[], text, uuid),
+  operations_void_items(uuid, uuid[], integer[], text, uuid, boolean),
   operations_hold_round(uuid, integer, boolean), operations_hold_ticket(uuid, integer),
-  operations_hold_call(uuid, integer), guest_session(text), guest_round_json(rounds)
+  operations_hold_call(uuid, integer), guest_session(text), guest_live_session(text),
+  guest_round_json(rounds)
   FROM PUBLIC;
 -- qr_directory closes a visit's calls (visit_closed), which runs the call transition rule.
 GRANT EXECUTE ON FUNCTION call_transition_allowed(text, text) TO qr_directory;
@@ -1469,7 +1513,8 @@ GRANT EXECUTE ON FUNCTION accept_round(uuid, integer), reject_round(uuid, intege
   update_station(uuid, integer, text, integer), archive_station(uuid, integer),
   set_station_route(uuid, uuid, text, uuid), delete_station_route(uuid, uuid, text),
   list_stations(uuid), station_board(uuid, uuid), pass_board(uuid), inbox(uuid),
-  open_visits(uuid), visit_detail(uuid), feed_read(uuid, bigint, integer) TO qr_staff;
+  open_visits(uuid), visit_detail(uuid), feed_read(uuid, bigint, integer),
+  feed_position(uuid) TO qr_staff;
 
 -- qr_runtime: the guest API. visit_spend is an invoker function over rounds and line_voids;
 -- the order path reads stock stops (menu and order checks, lines_stock_check).

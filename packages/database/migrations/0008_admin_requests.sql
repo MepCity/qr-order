@@ -18,18 +18,21 @@ CREATE INDEX admin_requests_created ON admin_requests (created_at);
 ALTER TABLE admin_requests ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON admin_requests USING (tenant_id = (SELECT current_tenant()));
 
--- qr_staff: reads and records the keys of its tenant, as a role that may create something there;
--- never updates or deletes one (a record cannot be redirected to another row).
+-- qr_staff: reads and records the keys of its tenant, as a role that may create something there
+-- (structures, menus, stations: every create route that takes an Idempotency-Key); never updates
+-- or deletes one (a record cannot be redirected to another row).
 GRANT SELECT (tenant_id, key, resource, digest, resource_id, created_at),
   INSERT (tenant_id, key, resource, digest, resource_id) ON admin_requests TO qr_staff;
 CREATE POLICY staff_reads ON admin_requests AS RESTRICTIVE FOR SELECT TO qr_staff
   USING (tenant_id = (SELECT identity.staff_tenant())
     AND ((SELECT identity.staff_allows('structure.write'))
-      OR (SELECT identity.staff_allows('menu.write'))));
+      OR (SELECT identity.staff_allows('menu.write'))
+      OR (SELECT identity.staff_allows('stations.write'))));
 CREATE POLICY staff_inserts ON admin_requests AS RESTRICTIVE FOR INSERT TO qr_staff
   WITH CHECK (tenant_id = (SELECT identity.staff_tenant())
     AND ((SELECT identity.staff_allows('structure.write'))
-      OR (SELECT identity.staff_allows('menu.write'))));
+      OR (SELECT identity.staff_allows('menu.write'))
+      OR (SELECT identity.staff_allows('stations.write'))));
 CREATE POLICY staff_updates ON admin_requests AS RESTRICTIVE FOR UPDATE TO qr_staff
   USING (false) WITH CHECK (false);
 CREATE POLICY staff_deletes ON admin_requests AS RESTRICTIVE FOR DELETE TO qr_staff

@@ -135,6 +135,10 @@ describe('Luwi House Coffee tenant', () => {
     expect(resolveSettings(layers('Salon'), []).visit).toEqual({ mode: 'AUTO', idleMinutes: 45 });
     expect(resolveSettings(layers('Bahçe'), []).visit).toEqual({ mode: 'AUTO', idleMinutes: 45 });
     expect(resolveSettings(layers('Otel'), []).visit.mode).toBe('STAFF');
+    // Guests at tables may call staff (POST /calls); hotel rooms may not.
+    expect(resolveSettings(layers('Salon'), []).service).toEqual({ callWaiter: true });
+    expect(resolveSettings(layers('Bahçe'), []).service).toEqual({ callWaiter: true });
+    expect(resolveSettings(layers('Otel'), []).service).toEqual({ callWaiter: false });
   });
 });
 

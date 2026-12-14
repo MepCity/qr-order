@@ -7,13 +7,14 @@ import { MemoryTokenBucket, type RateLimiter } from './token-bucket.js';
 export interface RateLimiters {
   readonly sessionPerClient: RateLimiter;
   readonly sessionPerPoint: RateLimiter;
+  readonly callsPerClient: RateLimiter;
   readonly guestPerClient: RateLimiter;
   readonly guestPerPoint: RateLimiter;
   readonly unresolved: RateLimiter;
 }
 
 /** Which family of limits a guest route belongs to. */
-export type GuestLimit = 'session' | 'guest';
+export type GuestLimit = 'session' | 'guest' | 'calls';
 
 /** Finds the service point behind a well-formed QR token, or null for an unknown one. */
 export type PointLookup = (token: string) => Promise<string | null>;
@@ -27,6 +28,7 @@ export function memoryLimiters(config: AppConfig['rateLimits'], now?: () => numb
   return {
     sessionPerClient: make(config.sessionPerClient),
     sessionPerPoint: make(config.sessionPerPoint),
+    callsPerClient: make(config.callsPerClient),
     guestPerClient: make(config.guestPerClient),
     guestPerPoint: make(config.guestPerPoint),
     unresolved: make(config.unresolved),
@@ -62,7 +64,11 @@ export class RateLimits {
     const address = clientAddress(req, this.proxy);
     if (address !== null) {
       const family =
-        limit === 'session' ? this.limiters.sessionPerClient : this.limiters.guestPerClient;
+        limit === 'session'
+          ? this.limiters.sessionPerClient
+          : limit === 'calls'
+            ? this.limiters.callsPerClient
+            : this.limiters.guestPerClient;
       enforce(family, addressKey(address));
       return;
     }

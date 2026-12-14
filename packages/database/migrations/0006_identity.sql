@@ -426,10 +426,9 @@ $$;
 
 -- Opens the staff context of this transaction from the raw cookie token and returns it, or no row
 -- for an unknown, expired, revoked or disabled session (the context is then empty). Pins the
--- session's selected tenant for the rest of the transaction. Records when the session was last
--- seen, at most every five minutes, and never waits for that: a session row locked by another
--- transaction is simply not touched this time.
-CREATE FUNCTION identity.enter_staff(token text, correlation text)
+-- session's selected tenant for the rest of the transaction. Shared by enter_staff and
+-- enter_staff_passive; granted to nobody.
+CREATE FUNCTION identity.open_staff_context(token text, correlation text)
 RETURNS TABLE (session_id uuid, user_id uuid, tenant_id uuid, role text)
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
@@ -455,6 +454,25 @@ BEGIN
   IF correlation ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' THEN
     PERFORM set_config('qr.correlation', correlation, true);
   END IF;
+  RETURN QUERY SELECT ctx.session_id, ctx.user_id, ctx.tenant_id, ctx.role;
+END
+$$;
+
+-- The staff context of a request (identity.open_staff_context). Records when the session was last
+-- seen, at most every five minutes, and never waits for that: a session row locked by another
+-- transaction is simply not touched this time. Only this keeps a session from going idle.
+CREATE FUNCTION identity.enter_staff(token text, correlation text)
+RETURNS TABLE (session_id uuid, user_id uuid, tenant_id uuid, role text)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $$
+#variable_conflict use_column
+DECLARE
+  ctx record;
+BEGIN
+  SELECT * INTO ctx FROM identity.open_staff_context(token, correlation) AS c;
+  IF NOT FOUND THEN
+    RETURN;
+  END IF;
   UPDATE identity.staff_sessions AS s SET last_seen_at = now()
   WHERE s.id = (
     SELECT x.id FROM identity.staff_sessions AS x
@@ -462,6 +480,20 @@ BEGIN
     FOR UPDATE SKIP LOCKED
   );
   RETURN QUERY SELECT ctx.session_id, ctx.user_id, ctx.tenant_id, ctx.role;
+END
+$$;
+
+-- The same context with the same checks, for a live stream re-reading the feed (docs/kararlar.md
+-- 48): it does not record the session as seen, so an open stream alone never keeps a session
+-- alive, and it makes the rest of the transaction read-only, so the context cannot be used to
+-- change anything. It widens nothing: whoever holds the token may call enter_staff anyway.
+CREATE FUNCTION identity.enter_staff_passive(token text, correlation text)
+RETURNS TABLE (session_id uuid, user_id uuid, tenant_id uuid, role text)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+  PERFORM set_config('transaction_read_only', 'on', true);
+  RETURN QUERY SELECT * FROM identity.open_staff_context(token, correlation);
 END
 $$;
 
@@ -908,6 +940,32 @@ CREATE TRIGGER sessions_end AFTER UPDATE OF disabled_at ON identity.staff_users
   FOR EACH ROW WHEN (OLD.disabled_at IS NULL AND NEW.disabled_at IS NOT NULL)
   EXECUTE FUNCTION identity.staff_user_disabled();
 
+-- Tells the API, at commit, whose live streams to check again now instead of at their next
+-- re-validation (docs/kararlar.md 48): `session:<id>` when a session ends (logout, revocation,
+-- password change, disabled user) or selects another tenant, `user:<id>` when a membership of
+-- the user is revoked or changes its role. Ids only; the API re-validates each stream with its own
+-- session, so a notification can trigger a check but never decides anything.
+CREATE FUNCTION identity.session_changed() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+  IF TG_TABLE_NAME = 'staff_sessions' THEN
+    PERFORM pg_notify('qr_staff_session', 'session:' || NEW.id::text);
+  ELSE
+    PERFORM pg_notify('qr_staff_session', 'user:' || NEW.user_id::text);
+  END IF;
+  RETURN NULL;
+END
+$$;
+CREATE TRIGGER stream_check AFTER UPDATE OF revoked_at, tenant_id ON identity.staff_sessions
+  FOR EACH ROW WHEN (OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL
+    OR OLD.tenant_id IS DISTINCT FROM NEW.tenant_id)
+  EXECUTE FUNCTION identity.session_changed();
+CREATE TRIGGER stream_check AFTER UPDATE OF revoked_at, role ON identity.memberships
+  FOR EACH ROW WHEN (OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL
+    OR OLD.role IS DISTINCT FROM NEW.role)
+  EXECUTE FUNCTION identity.session_changed();
+
 -- Membership changes by an OWNER in the staff context (the API checks first, the database again;
 -- the trigger checks once more after taking the tenant lock). With `expected_version` (If-Match in
 -- the staff API) a membership changed meanwhile is refused (memberships_version). False: no active
@@ -1316,7 +1374,8 @@ GRANT USAGE ON SCHEMA identity TO qr_staff, qr_owner, qr_platform;
 -- qr_staff: the API's calls and its policies.
 GRANT EXECUTE ON FUNCTION identity.staff_context(), identity.staff_tenant(), identity.staff_role(),
   identity.staff_allows(text), identity.current_staff(), identity.member_tenants(),
-  identity.kdf_policy(), identity.enter_staff(text, text), identity.login_challenge(text),
+  identity.kdf_policy(), identity.enter_staff(text, text), identity.enter_staff_passive(text, text),
+  identity.login_challenge(text),
   identity.login_verify(text, bytea, text), identity.rehash_staff_password(bytea, bytea, bytea),
   identity.end_staff_session(),
   identity.list_staff_sessions(), identity.revoke_staff_session(uuid),

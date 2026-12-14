@@ -56,7 +56,7 @@ export interface Tenant {
 }
 
 export async function makeTenant(api: Api, su: Client): Promise<Tenant> {
-  const fx = await fixture(api);
+  const fx = await fixture(api, { methods: ['ONLINE', 'PAY_LATER', 'ROOM_CHARGE'] });
   const inviterFx = await fixture(api);
   const owner = await loginAs(api, await createOwner(api, fx.tenant));
   const inviterOwner = await loginAs(api, await createOwner(api, inviterFx.tenant));
@@ -174,6 +174,8 @@ export interface RouteCase {
   readonly prepare: (t: Tenant, actor: Actor | undefined) => Promise<Prepared>;
   /** Required for every route whose verb changes state. */
   readonly trail?: Trail;
+  /** True for Server-Sent Events routes that keep the HTTP response open on 200. */
+  readonly streaming?: true;
 }
 
 // -----------------------------------------------------------------------------------------------
@@ -325,6 +327,131 @@ async function target(t: Tenant) {
   t.users.add(account.id);
   t.ids.add(account.id);
   return account.id;
+}
+
+async function freshStation(t: Tenant) {
+  const branchId = await branch(t);
+  const res = await own(t, 'POST', `branches/${branchId}/stations`, {
+    name: tag('Station'),
+    position: 1,
+  });
+  return { branchId, stationId: stringField(res.data, 'id') };
+}
+
+async function freshRoute(t: Tenant) {
+  const { branchId, stationId } = await freshStation(t);
+  const key = 'BAR';
+  const res = await own(t, 'PUT', `branches/${branchId}/station-routes`, {
+    routingKey: key,
+    stationId,
+  });
+  return { branchId, stationId, routingKey: key, routeId: stringField(res.data, 'id') };
+}
+
+async function freshStockOut(t: Tenant) {
+  const branchId = await branch(t);
+  const productId = await product(t);
+  await own(t, 'PUT', `branches/${branchId}/stock-outs/${productId}`, {});
+  return { branchId, productId };
+}
+
+async function freshStaffVisit(t: Tenant) {
+  const { branchId, pointId } = await point(t);
+  const visit = await own(t, 'POST', `points/${pointId}/visits`, { mode: 'STAFF' });
+  return { branchId, pointId, visitId: stringField(visit.data, 'id') };
+}
+
+async function freshGuestOrder(
+  t: Tenant,
+  opts: {
+    payment?: 'PAY_LATER' | 'ONLINE' | 'ROOM_CHARGE';
+    staffApproval?: boolean;
+    lines?: number;
+  } = {},
+) {
+  const payment = opts.payment ?? 'PAY_LATER';
+  const createdPoint = await own(t, 'POST', 'points', {
+    branchId: t.fx.branchId,
+    areaId: t.fx.areaId,
+    kind: 'TABLE',
+    label: { tr: tag('Op') },
+  });
+  const pointId = stringField(createdPoint.data, 'id');
+  await own(
+    t,
+    'PUT',
+    `settings/point/${pointId}`,
+    {
+      visit: { mode: 'AUTO', idleMinutes: 60 },
+      ordering: { staffApproval: opts.staffApproval ?? false },
+      // Guest calls (freshGuestCall) need it; it changes nothing for orders.
+      service: { callWaiter: true },
+    },
+    ifMatch(0),
+  );
+  const qr = (await own(t, 'POST', `points/${pointId}/qr-links`)).data;
+  const qrToken = stringField(qr, 'token');
+  const menuRes = await fetch(`${t.api.origin}/v1/q/${qrToken}/menu`);
+  const menuData = (await menuRes.json()) as {
+    currency: string;
+    settings: { version: string };
+  };
+  const sessRes = await fetch(`${t.api.origin}/v1/q/${qrToken}/sessions`, { method: 'POST' });
+  const sessData = (await sessRes.json()) as { token: string };
+  const lineCount = opts.lines ?? 1;
+  const items = Array.from({ length: lineCount }, () => ({
+    productId: 'iced-latte',
+    expectedUnitMinor: 18000,
+    quantity: 1,
+  }));
+  const orderRes = await fetch(`${t.api.origin}/v1/q/${qrToken}/orders`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer ' + sessData.token,
+      'Idempotency-Key': randomUUID(),
+    },
+    body: JSON.stringify({
+      payment,
+      policyVersion: menuData.settings.version,
+      currency: menuData.currency,
+      items,
+    }),
+  });
+  const orderData = (await orderRes.json()) as { id: string; totalMinor: number };
+  if (orderRes.status !== 201) throw new Error(`guest order setup failed: ${orderRes.status}`);
+  t.ids.add(orderData.id);
+  const { rows: ticketRows } = await t.su.query<{ id: string }>(
+    'SELECT id FROM tickets WHERE round_id = $1 ORDER BY created_at LIMIT 1',
+    [orderData.id],
+  );
+  const ticketId = ticketRows[0]?.id;
+  if (ticketId) t.ids.add(ticketId);
+  return {
+    branchId: t.fx.branchId,
+    pointId,
+    qrToken,
+    guestToken: sessData.token,
+    roundId: orderData.id,
+    totalMinor: orderData.totalMinor,
+    ticketId,
+  };
+}
+
+async function freshGuestCall(t: Tenant) {
+  const { qrToken, guestToken, branchId } = await freshGuestOrder(t, { staffApproval: true });
+  const callRes = await fetch(`${t.api.origin}/v1/q/${qrToken}/calls`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer ' + guestToken,
+    },
+    body: JSON.stringify({ kind: 'WAITER' }),
+  });
+  const callData = (await callRes.json()) as { id: string };
+  if (callRes.status !== 200) throw new Error(`guest call setup failed: ${callRes.status}`);
+  t.ids.add(callData.id);
+  return { branchId, callId: callData.id };
 }
 
 const requireActor = (actor: Actor | undefined): Actor => {
@@ -1160,6 +1287,387 @@ export const ADMIN_ROUTE_CASES: Readonly<Record<string, RouteCase>> = {
 
   // ---- Audit (K6): audit.read, OWNER only.
   'GET /v1/admin/audit': listRoute('audit.read', 'audit'),
+
+  // ---- Operations (E2): stations, routes, stock-outs, boards, rounds, tickets, visits, calls, feed & stream.
+  'GET /v1/admin/branches/:id/stations': {
+    access: { kind: 'tenant', action: 'orders.read', roles: ALL },
+    crossTenant: { kind: 'refused' },
+    ok: 200,
+    prepare: (t) => Promise.resolve({ path: `branches/${t.fx.branchId}/stations` }),
+  },
+  'POST /v1/admin/branches/:id/stations': writeRoute(
+    'stations.write',
+    201,
+    async (t) => ({
+      path: `branches/${await branch(t)}/stations`,
+      body: { name: tag('Station'), position: 1 },
+      headers: { 'Idempotency-Key': randomUUID() },
+    }),
+    { audit: created('stations') },
+  ),
+  'PATCH /v1/admin/stations/:id': writeRoute(
+    'stations.write',
+    200,
+    async (t) => {
+      const { stationId } = await freshStation(t);
+      return {
+        path: `stations/${stationId}`,
+        body: { name: tag('Renamed') },
+        headers: ifMatch(1),
+        refs: { id: stationId },
+      };
+    },
+    { audit: row('stations', 'UPDATE', ref('id')) },
+  ),
+  'POST /v1/admin/stations/:id/archive': writeRoute(
+    'stations.write',
+    200,
+    async (t) => {
+      const { stationId } = await freshStation(t);
+      return {
+        path: `stations/${stationId}/archive`,
+        headers: ifMatch(1),
+        refs: { id: stationId },
+      };
+    },
+    { audit: row('stations', 'UPDATE', ref('id')) },
+  ),
+  'PUT /v1/admin/branches/:id/station-routes': writeRoute(
+    'stations.write',
+    200,
+    async (t) => {
+      const { branchId, stationId } = await freshStation(t);
+      return {
+        path: `branches/${branchId}/station-routes`,
+        body: { routingKey: 'BAR', stationId },
+      };
+    },
+    { audit: created('station_routes') },
+  ),
+  'DELETE /v1/admin/branches/:id/station-routes': writeRoute(
+    'stations.write',
+    200,
+    async (t) => {
+      const { branchId, routingKey, routeId } = await freshRoute(t);
+      return {
+        path: `branches/${branchId}/station-routes?routingKey=${routingKey}`,
+        refs: { id: routeId },
+      };
+    },
+    { audit: row('station_routes', 'DELETE', ref('id')) },
+  ),
+  'PUT /v1/admin/branches/:id/stock-outs/:productId': {
+    access: { kind: 'tenant', action: 'orders.manage', roles: ALL },
+    crossTenant: { kind: 'refused' },
+    ok: 200,
+    prepare: async (t) => {
+      const branchId = await branch(t);
+      const productId = await product(t);
+      return {
+        path: `branches/${branchId}/stock-outs/${productId}`,
+        body: {},
+        refs: { key: `${branchId}:${productId}` },
+      };
+    },
+    trail: { audit: row('branch_stock_outs', 'INSERT', ref('key')) },
+  },
+  'DELETE /v1/admin/branches/:id/stock-outs/:productId': {
+    access: { kind: 'tenant', action: 'orders.manage', roles: ALL },
+    crossTenant: { kind: 'refused' },
+    ok: 200,
+    prepare: async (t) => {
+      const { branchId, productId } = await freshStockOut(t);
+      return {
+        path: `branches/${branchId}/stock-outs/${productId}`,
+        refs: { key: `${branchId}:${productId}` },
+      };
+    },
+    trail: { audit: row('branch_stock_outs', 'DELETE', ref('key')) },
+  },
+  'GET /v1/admin/branches/:id/board': {
+    access: { kind: 'tenant', action: 'orders.read', roles: ALL },
+    crossTenant: { kind: 'refused' },
+    ok: 200,
+    prepare: (t) => Promise.resolve({ path: `branches/${t.fx.branchId}/board` }),
+  },
+  'GET /v1/admin/branches/:id/pass': {
+    access: { kind: 'tenant', action: 'orders.read', roles: ALL },
+    crossTenant: { kind: 'refused' },
+    ok: 200,
+    prepare: (t) => Promise.resolve({ path: `branches/${t.fx.branchId}/pass` }),
+  },
+  'GET /v1/admin/branches/:id/inbox': {
+    access: { kind: 'tenant', action: 'orders.read', roles: ALL },
+    crossTenant: { kind: 'refused' },
+    ok: 200,
+    prepare: (t) => Promise.resolve({ path: `branches/${t.fx.branchId}/inbox` }),
+  },
+  'GET /v1/admin/branches/:id/feed': {
+    access: { kind: 'tenant', action: 'orders.read', roles: ALL },
+    crossTenant: { kind: 'refused' },
+    ok: 200,
+    prepare: (t) => Promise.resolve({ path: `branches/${t.fx.branchId}/feed?after=0` }),
+  },
+  'GET /v1/admin/branches/:id/stream': {
+    access: { kind: 'tenant', action: 'orders.read', roles: ALL },
+    crossTenant: { kind: 'refused' },
+    ok: 200,
+    streaming: true,
+    prepare: (t) => Promise.resolve({ path: `branches/${t.fx.branchId}/stream` }),
+  },
+  'POST /v1/admin/rounds/:id/accept': {
+    access: { kind: 'tenant', action: 'orders.manage', roles: ALL },
+    crossTenant: { kind: 'refused' },
+    ok: 200,
+    prepare: async (t) => {
+      const { roundId } = await freshGuestOrder(t, { staffApproval: true });
+      return { path: `rounds/${roundId}/accept`, headers: ifMatch(1), refs: { id: roundId } };
+    },
+    trail: { audit: row('rounds', 'UPDATE', ref('id')) },
+  },
+  'POST /v1/admin/rounds/:id/reject': {
+    access: { kind: 'tenant', action: 'orders.manage', roles: ALL },
+    crossTenant: { kind: 'refused' },
+    ok: 200,
+    prepare: async (t) => {
+      const { roundId } = await freshGuestOrder(t, { staffApproval: true });
+      return {
+        path: `rounds/${roundId}/reject`,
+        body: { reason: 'Out of stock' },
+        headers: ifMatch(1),
+        refs: { id: roundId },
+      };
+    },
+    trail: { audit: row('rounds', 'UPDATE', ref('id')) },
+  },
+  'POST /v1/admin/rounds/:id/cancel': writeRoute(
+    'orders.void',
+    200,
+    async (t) => {
+      const { roundId, ticketId } = await freshGuestOrder(t, { staffApproval: false });
+      return {
+        path: `rounds/${roundId}/cancel`,
+        body: { reason: 'Guest cancelled' },
+        headers: ifMatch(2),
+        refs: { roundId, ticketId: ticketId! },
+      };
+    },
+    {
+      audit: (c) => [
+        {
+          tenant: c.t.fx.tenant,
+          entity: 'line_voids',
+          entityId: `${ref('roundId')(c)}:0`,
+          action: 'INSERT',
+        },
+        {
+          tenant: c.t.fx.tenant,
+          entity: 'ticket_items',
+          entityId: `${ref('ticketId')(c)}:1`,
+          action: 'UPDATE',
+        },
+        // One change of the ticket (its item voided, then cancelled) and of the round
+        // (cancelled): an intermediate state is not recorded (docs/operasyon.md).
+        {
+          tenant: c.t.fx.tenant,
+          entity: 'tickets',
+          entityId: ref('ticketId')(c),
+          action: 'UPDATE',
+        },
+        { tenant: c.t.fx.tenant, entity: 'rounds', entityId: ref('roundId')(c), action: 'UPDATE' },
+      ],
+    },
+  ),
+  'POST /v1/admin/rounds/:id/settlement': writeRoute(
+    'orders.settle',
+    200,
+    async (t) => {
+      const { roundId, totalMinor } = await freshGuestOrder(t, { payment: 'ONLINE' });
+      return {
+        path: `rounds/${roundId}/settlement`,
+        body: { method: 'CASH', amountMinor: totalMinor, reference: 'TILL-1' },
+        headers: ifMatch(1),
+        refs: { id: roundId },
+      };
+    },
+    {
+      audit: (c) => [
+        ...row('round_settlements', 'INSERT', ref('id'))(c),
+        ...row('rounds', 'UPDATE', ref('id'))(c),
+      ],
+    },
+  ),
+  'POST /v1/admin/rounds/:id/room-approval': writeRoute(
+    'orders.settle',
+    200,
+    async (t) => {
+      const { roundId } = await freshGuestOrder(t, { payment: 'ROOM_CHARGE' });
+      return {
+        path: `rounds/${roundId}/room-approval`,
+        body: { reference: 'FOLIO-1' },
+        headers: ifMatch(1),
+        refs: { id: roundId },
+      };
+    },
+    { audit: row('rounds', 'UPDATE', ref('id')) },
+  ),
+  'POST /v1/admin/tickets/:id/advance': {
+    access: { kind: 'tenant', action: 'orders.manage', roles: ALL },
+    crossTenant: { kind: 'refused' },
+    ok: 200,
+    prepare: async (t) => {
+      const { ticketId } = await freshGuestOrder(t, { staffApproval: false });
+      return { path: `tickets/${ticketId!}/advance`, headers: ifMatch(1), refs: { id: ticketId! } };
+    },
+    trail: { audit: row('tickets', 'UPDATE', ref('id')) },
+  },
+  'POST /v1/admin/tickets/:id/revert': {
+    access: { kind: 'tenant', action: 'orders.manage', roles: ALL },
+    crossTenant: { kind: 'refused' },
+    ok: 200,
+    prepare: async (t) => {
+      const { ticketId } = await freshGuestOrder(t, { staffApproval: false });
+      // Move NEW -> IN_PROGRESS -> READY so READY -> IN_PROGRESS exercises orders.manage.
+      await own(t, 'POST', `tickets/${ticketId!}/advance`, undefined, ifMatch(1));
+      await own(t, 'POST', `tickets/${ticketId!}/advance`, undefined, ifMatch(2));
+      return { path: `tickets/${ticketId!}/revert`, headers: ifMatch(3), refs: { id: ticketId! } };
+    },
+    trail: { audit: row('tickets', 'UPDATE', ref('id')) },
+  },
+  'POST /v1/admin/tickets/:id/cancel': {
+    access: { kind: 'tenant', action: 'orders.manage', roles: ALL },
+    crossTenant: { kind: 'refused' },
+    ok: 200,
+    prepare: async (t) => {
+      const { roundId, ticketId } = await freshGuestOrder(t, { staffApproval: false });
+      return {
+        path: `tickets/${ticketId!}/cancel`,
+        body: { reason: 'Wrong item' },
+        headers: ifMatch(1),
+        refs: { roundId, ticketId: ticketId! },
+      };
+    },
+    trail: {
+      audit: (c) => [
+        {
+          tenant: c.t.fx.tenant,
+          entity: 'line_voids',
+          entityId: `${ref('roundId')(c)}:0`,
+          action: 'INSERT',
+        },
+        {
+          tenant: c.t.fx.tenant,
+          entity: 'ticket_items',
+          entityId: `${ref('ticketId')(c)}:1`,
+          action: 'UPDATE',
+        },
+        // One change of the ticket (its item voided, then cancelled) and of the round
+        // (cancelled): an intermediate state is not recorded (docs/operasyon.md).
+        {
+          tenant: c.t.fx.tenant,
+          entity: 'tickets',
+          entityId: ref('ticketId')(c),
+          action: 'UPDATE',
+        },
+        { tenant: c.t.fx.tenant, entity: 'rounds', entityId: ref('roundId')(c), action: 'UPDATE' },
+      ],
+    },
+  },
+  'POST /v1/admin/tickets/:id/items/:itemNo/void': {
+    access: { kind: 'tenant', action: 'orders.manage', roles: ALL },
+    crossTenant: { kind: 'refused' },
+    ok: 200,
+    prepare: async (t) => {
+      // Two lines on a NEW ticket: voiding item 1 keeps the ticket live.
+      const { roundId, ticketId } = await freshGuestOrder(t, { staffApproval: false, lines: 2 });
+      return {
+        path: `tickets/${ticketId!}/items/1/void`,
+        body: { reason: 'Guest changed mind' },
+        headers: ifMatch(1),
+        refs: { roundId, ticketId: ticketId! },
+      };
+    },
+    trail: {
+      audit: (c) => [
+        {
+          tenant: c.t.fx.tenant,
+          entity: 'line_voids',
+          entityId: `${ref('roundId')(c)}:0`,
+          action: 'INSERT',
+        },
+        {
+          tenant: c.t.fx.tenant,
+          entity: 'ticket_items',
+          entityId: `${ref('ticketId')(c)}:1`,
+          action: 'UPDATE',
+        },
+        {
+          tenant: c.t.fx.tenant,
+          entity: 'tickets',
+          entityId: ref('ticketId')(c),
+          action: 'UPDATE',
+        },
+        { tenant: c.t.fx.tenant, entity: 'rounds', entityId: ref('roundId')(c), action: 'UPDATE' },
+      ],
+    },
+  },
+  'GET /v1/admin/branches/:id/visits': {
+    access: { kind: 'tenant', action: 'orders.read', roles: ALL },
+    crossTenant: { kind: 'refused' },
+    ok: 200,
+    prepare: (t) => Promise.resolve({ path: `branches/${t.fx.branchId}/visits` }),
+  },
+  'GET /v1/admin/visits/:id': {
+    access: { kind: 'tenant', action: 'orders.read', roles: ALL },
+    crossTenant: { kind: 'refused' },
+    ok: 200,
+    prepare: async (t) => ({ path: `visits/${(await freshStaffVisit(t)).visitId}` }),
+  },
+  'POST /v1/admin/points/:id/visits': {
+    access: { kind: 'tenant', action: 'orders.manage', roles: ALL },
+    crossTenant: { kind: 'refused' },
+    ok: 201,
+    prepare: async (t) => ({
+      path: `points/${(await point(t)).pointId}/visits`,
+      body: { mode: 'STAFF' },
+    }),
+    trail: { audit: created('visits') },
+  },
+  'POST /v1/admin/visits/:id/close': {
+    access: { kind: 'tenant', action: 'orders.manage', roles: ALL },
+    crossTenant: { kind: 'refused' },
+    ok: 200,
+    prepare: async (t) => {
+      const { visitId } = await freshStaffVisit(t);
+      return {
+        path: `visits/${visitId}/close`,
+        body: {},
+        headers: ifMatch(1),
+        refs: { id: visitId },
+      };
+    },
+    trail: { audit: row('visits', 'UPDATE', ref('id')) },
+  },
+  'POST /v1/admin/calls/:id/acknowledge': {
+    access: { kind: 'tenant', action: 'orders.manage', roles: ALL },
+    crossTenant: { kind: 'refused' },
+    ok: 200,
+    prepare: async (t) => {
+      const { callId } = await freshGuestCall(t);
+      return { path: `calls/${callId}/acknowledge`, headers: ifMatch(1), refs: { id: callId } };
+    },
+    trail: { audit: row('service_calls', 'UPDATE', ref('id')) },
+  },
+  'POST /v1/admin/calls/:id/done': {
+    access: { kind: 'tenant', action: 'orders.manage', roles: ALL },
+    crossTenant: { kind: 'refused' },
+    ok: 200,
+    prepare: async (t) => {
+      const { callId } = await freshGuestCall(t);
+      return { path: `calls/${callId}/done`, headers: ifMatch(1), refs: { id: callId } };
+    },
+    trail: { audit: row('service_calls', 'UPDATE', ref('id')) },
+  },
 };
 
 async function defaultStationOf(t: Tenant, branchId: string) {
@@ -1226,10 +1734,32 @@ export async function snapshotTenant(
      WHERE user_id = ANY($1::uuid[]) ORDER BY id`,
     [[...users]],
   );
+  const opsTables = [
+    ['stations', 'id'],
+    ['station_routes', 'id'],
+    ['branch_stock_outs', 'branch_id, product_id'],
+    ['visits', 'id'],
+    ['rounds', 'id'],
+    ['tickets', 'id'],
+    ['ticket_items', 'ticket_id, item_no'],
+    ['line_voids', 'round_id, line_position'],
+    ['round_settlements', 'round_id'],
+    ['service_calls', 'id'],
+    ['branch_feed', 'id'],
+  ] as const;
+  const ops: Record<string, unknown[]> = {};
+  for (const [table, orderBy] of opsTables) {
+    const { rows } = await su.query(
+      `SELECT * FROM ${table} WHERE tenant_id = $1 ORDER BY ${orderBy}`,
+      [tenantId],
+    );
+    ops[table] = rows;
+  }
   return JSON.stringify({
     menu,
     members: members.rows,
     invitations: invitations.rows,
     sessions: sessions.rows,
+    ops,
   });
 }

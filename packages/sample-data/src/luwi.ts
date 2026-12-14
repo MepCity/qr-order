@@ -128,6 +128,8 @@ export const luwi: TenantDefinition = {
     ...methods('ONLINE', 'PAY_LATER', 'ROOM_CHARGE'),
     visit: AUTO_TABLES,
     ordering: { staffApproval: true },
+    // Tables may call a waiter or ask for the bill; hotel rooms (Otel) turn it off.
+    service: { callWaiter: true },
   },
   products: luwiProducts(),
   optionGroups: LUWI_OPTION_GROUPS,
@@ -180,7 +182,11 @@ export const luwi: TenantDefinition = {
             {
               // Rooms of the Livinton Hotel above the branch.
               name: 'Otel',
-              settings: { ...methods('ONLINE', 'ROOM_CHARGE'), visit: { mode: 'STAFF' } },
+              settings: {
+                ...methods('ONLINE', 'ROOM_CHARGE'),
+                visit: { mode: 'STAFF' },
+                service: { callWaiter: false },
+              },
               points: [
                 { alias: 'oda-204', label: { tr: 'Oda 204', en: 'Room 204' }, kind: 'ROOM' },
               ],

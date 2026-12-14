@@ -2,12 +2,16 @@
 
 Tüm yollar `/v1/q/{anahtar}` altındadır. `{anahtar}` basılı QR’daki 128 bitlik rastgele değerdir: base64url, 22 karakter. Sunucu yalnız SHA-256 özetini saklar. İstek gövdesi JSON’dur. İşletme kimliği ve ödeme durumu istemciden kabul edilmez.
 
-| Yöntem | Yol          | Davranış                                                                                               |
-| ------ | ------------ | ------------------------------------------------------------------------------------------------------ |
-| GET    | /menu        | Bağlı menü, fiyatlar, satış durumu, siparişin açık olup olmadığı ve çözülmüş ayarlar                   |
-| POST   | /sessions    | Sipariş açıksa ziyarete katılır (gerekirse açar) ve 4 saatlik misafir anahtarı verir. Bkz. Ziyaretler. |
-| POST   | /orders      | Geçerli oturum ve istek anahtarıyla tur oluşturur. Tekrarı aynı kaydı döndürür.                        |
-| GET    | /orders/{id} | Sadece isteği veren oturumun kendi turu (fiş)                                                          |
+| Yöntem | Yol                   | Davranış                                                                                                                     |
+| ------ | --------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| GET    | /menu                 | Bağlı menü, fiyatlar, satış durumu, siparişin açık olup olmadığı ve çözülmüş ayarlar                                         |
+| POST   | /sessions             | Sipariş açıksa ziyarete katılır (gerekirse açar) ve 4 saatlik misafir anahtarı verir. Bkz. Ziyaretler.                       |
+| POST   | /orders               | Geçerli oturum ve istek anahtarıyla tur oluşturur. Tekrarı aynı kaydı döndürür.                                              |
+| GET    | /orders/{id}          | Sadece isteği veren oturumun kendi turu (fiş)                                                                                |
+| GET    | /rounds               | Oturumun kendi turları, misafir durumu (`status`) ve tur numarası (`number`); ucuz `ETag` (`If-None-Match` → gövdesiz `304`) |
+| POST   | /rounds/{id}/withdraw | Bekleyen (`AWAITING_*`) kendi turunu geri çeker (`WITHDRAWN`)                                                                |
+| POST   | /calls                | Garson (`WAITER`) veya hesap (`BILL`) çağrısı açar; aynı türde açık çağrı varsa onu `200` ile döndürür                       |
+| DELETE | /calls/{id}           | Ziyaretin `OPEN` durumundaki çağrısını geri çeker (`WITHDRAWN`)                                                              |
 
 Bilinmeyen, biçimsiz, iptal edilmiş ve arşivlenmiş noktaya ait anahtar aynı yanıtı alır: 404 `UNKNOWN_POINT`. Yüzde kodlu anahtar (`%41…`) da biçimsiz sayılır; sunucu çözüp eşleştirmez. Bir servis noktasının birden çok etkin anahtarı olabilir (yeniden basım geçişi). Web istemcisi aynı kökenden `/api/v1/q/{anahtar}` yoluyla erişir, misafir sayfası `/q/{anahtar}` adresindedir.
 
@@ -31,6 +35,7 @@ Sınırlar istemci adresi ve servis noktası başına, bellek içi jeton kovası
 | --------------------------------------- | -------------- | ----------------------- |
 | `POST /sessions`                        | İstemci adresi | 10 anlık, dakikada 10   |
 | `POST /sessions`                        | Servis noktası | 30 anlık, dakikada 30   |
+| `POST /calls`, `DELETE /calls/{id}`     | İstemci adresi | 20 anlık, dakikada 20   |
 | Diğer misafir istekleri                 | İstemci adresi | 120 anlık, dakikada 120 |
 | Adresi bilinmeyen tüm misafir istekleri | Servis noktası | 240 anlık, dakikada 240 |
 | Adresi bilinmeyen, noktası olmayan      | Tek ortak kova | 30 anlık, dakikada 30   |
@@ -198,48 +203,57 @@ Her satırda adet 1–20, turda 1–40 satır, not başına en çok 300 Unicode 
 
 Her hata aynı gövdeyle döner: `{ "statusCode": 409, "message": "PRICE_CHANGED", "details": { … } }`. `message` sabit bir koddur, metin değildir. `details` yalnız ürün hatalarında (`items`) ve kapalı siparişte (`reason`) bulunur. `IN_PROGRESS` ve `RATE_LIMITED` ayrıca `Retry-After` başlığı taşır. Beklenmeyen hatalar ayrıntı vermez.
 
-| HTTP | `message`                                       | İşlem                                                                                                        |
-| ---- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| 400  | `INVALID_REQUEST`, `INVALID_JSON`               | Alan, tip, istek anahtarı, adet, satır sayısı veya `locale` biçimini düzeltin.                               |
-| 401  | `SESSION_REQUIRED`, `SESSION_INVALID`           | Oturum yok, süre dolmuş, ziyaret kapanmış veya konum değişmiş. Eski siparişi otomatik tekrarlamayın.         |
-| 401  | `LOGIN_FAILED`                                  | Yönetim: e-posta veya parola hatalı ya da hesap kapalı (ayırt edilmez).                                      |
-| 403  | `ORIGIN_REFUSED`, `PASSWORD_INCORRECT`          | Yönetim: istek panel kaynağından değil; parola değişiminde mevcut parola yanlış.                             |
-| 403  | `TENANT_REQUIRED`, `PERMISSION_DENIED`          | Yönetim: önce işletme seçin; rolün bu işleme izni yok (veritabanı da reddeder).                              |
-| 409  | `LAST_OWNER`, `CONFLICT`                        | Yönetim: işletmenin son sahibi düşürülemez; çakışan kayıt (benzersizlik, yabancı anahtar, kural).            |
-| 409  | `BRAND_FIXED`, `BRANCH_FIXED`                   | Yönetim: şubenin markası; alan veya servis noktasının şubesi değiştirilemez.                                 |
-| 409  | `AREA_BRANCH_MISMATCH`                          | Yönetim: servis noktasının alanı kendi şubesinde olmalıdır.                                                  |
-| 409  | `CURRENCY_LOCKED`                               | Yönetim: şubede açık ziyaret varken para birimi değiştirilemez.                                              |
-| 409  | `OPEN_VISITS`                                   | Yönetim: altında açık ziyaret olan nokta, alan, şube veya marka arşivlenemez. Önce ziyareti kapatın.         |
-| 409  | `PARENT_ARCHIVED`                               | Yönetim: arşivlenmiş marka, şube veya alan altında kayıt eklenemez, arşivden çıkarılamaz, oraya taşınamaz.   |
-| 409  | `ORDER_MISMATCH`                                | Yönetim: sıralama listesi mevcut etkin alt kayıtların birebir permütasyonu değildir.                         |
-| 409  | `OPTION_RANGE_INVALID`                          | Yönetim: seçenek grubunun `max` değeri `max(min, 1)` sınırından küçük olamaz.                                |
-| 409  | `TRY_AGAIN`                                     | Yönetim: eşzamanlı işlemle çakıştı. `Retry-After` sonrası aynı isteği yeniden deneyin.                       |
-| 409  | `ALREADY_MEMBER`, `SIGN_IN_REQUIRED`            | Yönetim: adres zaten üye; hesabı olan adres daveti oturum açarak kabul eder (`invitations/join`).            |
-| 409  | `INVITATION_LIMIT`                              | Yönetim: işletmenin saatlik davet sınırı veya açık davet sınırı doldu. Açık davetleri geri alın, bekleyin.   |
-| 404  | `TOKEN_INVALID`                                 | Yönetim: davet veya sıfırlama anahtarı kullanılamaz (ayırt edilmez).                                         |
-| 503  | `TRY_AGAIN`                                     | Yönetim: deyim zaman aşımı; işlem geri alındı. `Retry-After` sonrası yeniden deneyin.                        |
-| 503  | `MAIL_DISABLED`                                 | Yönetim: posta teslimi kapalı (`QR_MAIL_MODE=disabled`); davet ve sıfırlama açılmaz.                         |
-| 412  | `VERSION_MISMATCH`                              | Yönetim: kayıt siz okuduktan sonra değişti. Yeniden okuyup tekrar deneyin.                                   |
-| 428  | `PRECONDITION_REQUIRED`                         | Yönetim: güncelleme, arşivleme, iptal ve ayar yazımında `If-Match` başlığı zorunludur.                       |
-| 404  | `UNKNOWN_POINT`, `ORDER_NOT_FOUND`, `NOT_FOUND` | Anahtar, oturuma ait sipariş veya yol bulunamadı.                                                            |
-| 409  | `PRICE_CHANGED`, `ITEM_UNAVAILABLE`             | `details.items` içindeki ürünleri gösterin, menüyü yenileyin ve tekrar onay isteyin.                         |
-| 409  | `POLICY_CHANGED`, `METHOD_UNAVAILABLE`          | Menüyü yenileyin, ödeme yöntemini yeniden seçtirin.                                                          |
-| 409  | `CURRENCY_CHANGED`                              | Şubenin para birimi değişti. Menüyü yenileyin, sepeti koruyup yeniden onay isteyin.                          |
-| 409  | `ORDERING_CLOSED`                               | Sipariş kapalı; neden `details.reason` içinde (menü yanıtıyla aynı kodlar).                                  |
-| 409  | `POINT_CLOSED`                                  | `STAFF`/`STAY` noktasında açık ziyaret yok. Personele başvurun.                                              |
-| 409  | `TABLE_BUSY`                                    | Masanın önceki ziyareti boşta kaldı ama işi bitmedi. Personele başvurun (vitrin metni E3).                   |
-| 409  | `REQUEST_KEY_REUSED`                            | Anahtar bu ziyarette (yönetimde: bu işletmede, 24 saat) başka içerikle kullanılmış. Yeni anahtar.            |
-| 409  | `IN_PROGRESS`                                   | Aynı anahtarla ilk istek sürüyor. `Retry-After` sonrası aynı anahtar ve gövdeyle yeniden deneyin.            |
-| 413  | `PAYLOAD_TOO_LARGE`                             | Gövde `ORDER_BODY_LIMIT_BYTES` (447 KiB) sınırını aşıyor. Gövde okunmadı; bkz. aşağı.                        |
-| 415  | `UNSUPPORTED_MEDIA_TYPE`                        | Gövde UTF-8 kodlu JSON olmalı.                                                                               |
-| 422  | `INVALID_SELECTION`                             | `details.items` içindeki satırların seçimlerini düzelttirin (menüyü yenileyin).                              |
-| 422  | `TOTAL_LIMIT`                                   | Tur toplamı üst sınırı aşıyor. Sepeti bölün.                                                                 |
-| 422  | `SPEND_LIMIT`                                   | Ziyaretin toplam harcama limiti aşılıyor (`settings.ordering.spendLimitMinor`).                              |
-| 422  | `NOTES_DISABLED`                                | Bu noktada not kabul edilmiyor (`settings.ordering.notes=false`). Notları kaldırın.                          |
-| 422  | `WEAK_PASSWORD`                                 | Yönetim: yeni parola kurala uymuyor; neden `details.reason` içinde.                                          |
-| 422  | `SETTINGS_POLICY_VIOLATION`                     | Yönetim: ayar belgesi üst düzeyi genişletiyor veya desteklenmeyen ödeme yöntemi içeriyor (`details.issues`). |
-| 429  | `RATE_LIMITED`                                  | Hız sınırı aşıldı. `Retry-After` saniye bekleyin; otomatik tekrar sınırlı tutulmalı.                         |
-| 500  | `INTERNAL`                                      | Durum belirsizse aynı istek anahtarıyla yeniden deneyin.                                                     |
+| HTTP | `message`                                                                        | İşlem                                                                                                                |
+| ---- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| 400  | `INVALID_REQUEST`, `INVALID_JSON`                                                | Alan, tip, istek anahtarı, adet, satır sayısı veya `locale` biçimini düzeltin.                                       |
+| 401  | `SESSION_REQUIRED`, `SESSION_INVALID`                                            | Oturum yok, süre dolmuş, ziyaret kapanmış veya konum değişmiş. Eski siparişi otomatik tekrarlamayın.                 |
+| 401  | `LOGIN_FAILED`                                                                   | Yönetim: e-posta veya parola hatalı ya da hesap kapalı (ayırt edilmez).                                              |
+| 403  | `ORIGIN_REFUSED`, `PASSWORD_INCORRECT`                                           | Yönetim: istek panel kaynağından değil; parola değişiminde mevcut parola yanlış.                                     |
+| 403  | `TENANT_REQUIRED`, `PERMISSION_DENIED`                                           | Yönetim: önce işletme seçin; rolün bu işleme izni yok (veritabanı da reddeder).                                      |
+| 409  | `LAST_OWNER`, `CONFLICT`                                                         | Yönetim: işletmenin son sahibi düşürülemez; çakışan kayıt (benzersizlik, yabancı anahtar, kural).                    |
+| 409  | `BRAND_FIXED`, `BRANCH_FIXED`                                                    | Yönetim: şubenin markası; alan veya servis noktasının şubesi değiştirilemez.                                         |
+| 409  | `AREA_BRANCH_MISMATCH`                                                           | Yönetim: servis noktasının alanı kendi şubesinde olmalıdır.                                                          |
+| 409  | `CURRENCY_LOCKED`                                                                | Yönetim: şubede açık ziyaret varken para birimi değiştirilemez.                                                      |
+| 409  | `OPEN_VISITS`                                                                    | Yönetim: altında açık ziyaret olan nokta, alan, şube veya marka arşivlenemez. Önce ziyareti kapatın.                 |
+| 409  | `PARENT_ARCHIVED`                                                                | Yönetim: arşivlenmiş marka, şube veya alan altında kayıt eklenemez, arşivden çıkarılamaz, oraya taşınamaz.           |
+| 409  | `ORDER_MISMATCH`                                                                 | Yönetim: sıralama listesi mevcut etkin alt kayıtların birebir permütasyonu değildir.                                 |
+| 409  | `OPTION_RANGE_INVALID`                                                           | Yönetim: seçenek grubunun `max` değeri `max(min, 1)` sınırından küçük olamaz.                                        |
+| 409  | `TRY_AGAIN`                                                                      | Yönetim: eşzamanlı işlemle çakıştı. `Retry-After` sonrası aynı isteği yeniden deneyin.                               |
+| 409  | `ALREADY_MEMBER`, `SIGN_IN_REQUIRED`                                             | Yönetim: adres zaten üye; hesabı olan adres daveti oturum açarak kabul eder (`invitations/join`).                    |
+| 409  | `INVITATION_LIMIT`                                                               | Yönetim: işletmenin saatlik davet sınırı veya açık davet sınırı doldu. Açık davetleri geri alın, bekleyin.           |
+| 404  | `TOKEN_INVALID`                                                                  | Yönetim: davet veya sıfırlama anahtarı kullanılamaz (ayırt edilmez).                                                 |
+| 503  | `TRY_AGAIN`                                                                      | Yönetim: deyim zaman aşımı; işlem geri alındı. `Retry-After` sonrası yeniden deneyin.                                |
+| 503  | `MAIL_DISABLED`                                                                  | Yönetim: posta teslimi kapalı (`QR_MAIL_MODE=disabled`); davet ve sıfırlama açılmaz.                                 |
+| 412  | `VERSION_MISMATCH`                                                               | Yönetim: kayıt siz okuduktan sonra değişti. Yeniden okuyup tekrar deneyin.                                           |
+| 428  | `PRECONDITION_REQUIRED`                                                          | Yönetim: güncelleme, arşivleme, iptal ve ayar yazımında `If-Match` başlığı zorunludur.                               |
+| 404  | `UNKNOWN_POINT`, `ORDER_NOT_FOUND`, `NOT_FOUND`                                  | Anahtar, oturuma ait sipariş veya yol bulunamadı.                                                                    |
+| 409  | `PRICE_CHANGED`, `ITEM_UNAVAILABLE`                                              | `details.items` içindeki ürünleri gösterin, menüyü yenileyin ve tekrar onay isteyin.                                 |
+| 409  | `POLICY_CHANGED`, `METHOD_UNAVAILABLE`                                           | Menüyü yenileyin, ödeme yöntemini yeniden seçtirin.                                                                  |
+| 409  | `CURRENCY_CHANGED`                                                               | Şubenin para birimi değişti. Menüyü yenileyin, sepeti koruyup yeniden onay isteyin.                                  |
+| 409  | `ORDERING_CLOSED`                                                                | Sipariş kapalı; neden `details.reason` içinde (menü yanıtıyla aynı kodlar).                                          |
+| 409  | `POINT_CLOSED`                                                                   | `STAFF`/`STAY` noktasında açık ziyaret yok. Personele başvurun.                                                      |
+| 409  | `TABLE_BUSY`                                                                     | Masanın önceki ziyareti boşta kaldı ama işi bitmedi. Personele başvurun (vitrin metni E3).                           |
+| 409  | `REQUEST_KEY_REUSED`                                                             | Anahtar bu ziyarette (yönetimde: bu işletmede, 24 saat) başka içerikle kullanılmış. Yeni anahtar.                    |
+| 409  | `IN_PROGRESS`                                                                    | Aynı anahtarla ilk istek sürüyor. `Retry-After` sonrası aynı anahtar ve gövdeyle yeniden deneyin.                    |
+| 413  | `PAYLOAD_TOO_LARGE`                                                              | Gövde `ORDER_BODY_LIMIT_BYTES` (447 KiB) sınırını aşıyor. Gövde okunmadı; bkz. aşağı.                                |
+| 415  | `UNSUPPORTED_MEDIA_TYPE`                                                         | Gövde UTF-8 kodlu JSON olmalı.                                                                                       |
+| 422  | `INVALID_SELECTION`                                                              | `details.items` içindeki satırların seçimlerini düzelttirin (menüyü yenileyin).                                      |
+| 422  | `TOTAL_LIMIT`                                                                    | Tur toplamı üst sınırı aşıyor. Sepeti bölün.                                                                         |
+| 422  | `SPEND_LIMIT`                                                                    | Ziyaretin toplam harcama limiti aşılıyor (`settings.ordering.spendLimitMinor`).                                      |
+| 422  | `NOTES_DISABLED`                                                                 | Bu noktada not kabul edilmiyor (`settings.ordering.notes=false`). Notları kaldırın.                                  |
+| 422  | `WEAK_PASSWORD`                                                                  | Yönetim: yeni parola kurala uymuyor; neden `details.reason` içinde.                                                  |
+| 422  | `SETTINGS_POLICY_VIOLATION`                                                      | Yönetim: ayar belgesi üst düzeyi genişletiyor veya desteklenmeyen ödeme yöntemi içeriyor (`details.issues`).         |
+| 429  | `RATE_LIMITED`                                                                   | Hız sınırı aşıldı (çağrılarda ayrıca ziyaret başına 10 dakikada 10 çağrı sınırı). `Retry-After` saniye bekleyin.     |
+| 429  | `STREAM_LIMIT`                                                                   | Yönetim: eşzamanlı canlı akış sınırı aşıldı (API süreci başına: oturum 4, işletme 50, toplam 500).                   |
+| 405  | `METHOD_NOT_ALLOWED`                                                             | Yönetim: canlı akış yalnız `GET` ile açılır (`Allow: GET`); `HEAD` akış açmaz.                                       |
+| 409  | `CALLS_DISABLED`                                                                 | Bu noktada çağrı kapalı (`settings.service.callWaiter` açık değil). Çağrı düğmesini göstermeyin.                     |
+| 409  | `INVALID_TRANSITION`                                                             | Tur, fiş veya çağrı bulunduğu durumdan bu geçişi kabul etmez.                                                        |
+| 409  | `ROOM_CHARGE`, `AMOUNT_MISMATCH`, `ALREADY_SETTLED`                              | Yönetim: oda hesabı kasada tahsil edilmez; tutar borca eşit değil; tur zaten tahsil edilmiş (tutardan önce bakılır). |
+| 409  | `ALREADY_VOIDED`, `VISIT_BUSY`, `VISIT_CLOSED`, `VISIT_OPEN`                     | Yönetim: kalem zaten iptal; ziyaret meşgul/kapalı veya noktada zaten açık ziyaret var.                               |
+| 409  | `NAME_TAKEN`, `STATION_LIMIT`, `STATION_ROUTED`, `STATION_BUSY`, `DEFAULT_ROUTE` | Yönetim: istasyon adı dolu, 20 istasyon sınırı, yönlendirmeli/meşgul istasyon arşivi, varsayılan yönlendirme silme.  |
+| 422  | `REASON_REQUIRED`, `REASON_TOO_LONG`, `INVALID_REFERENCE`, `INVALID_METHOD`      | Yönetim: zorunlu neden eksik veya >200 karakter; referans 1–64 karakter değil; tahsil yöntemi geçersiz.              |
+| 428  | `VERSION_REQUIRED`                                                               | Yönetim: sürüm zorunlu (işlev düzeyi koruma; uç eksik `If-Match` için `PRECONDITION_REQUIRED` döner).                |
+| 500  | `INTERNAL`                                                                       | Durum belirsizse aynı istek anahtarıyla yeniden deneyin.                                                             |
 
 Gövde sınırı şema sınırlarından türetilir (`@qr/domain`, `order-body.ts`): her sınırı dolduran en büyük geçerli gövdenin en pahalı yazımı (`worstCaseJson`: dört boşluk girinti, ASCII dışı her karakter `\uXXXX` kaçışıyla), KiB’e yukarı yuvarlanmış. Notların en pahalısı kontrol karakterleri ve NFC’de birleşmeyen geniş karakterlerden oluşur; birim testi başka hiçbir notun daha pahalı olmadığını denetler. Not uzunluğu normalleştirmeden önce de sınırlıdır (`NOTE_RAW_MAX_LENGTH`, 1200 UTF-16 birimi, 400 `INVALID_REQUEST`): NFC birleştirme, `\r\n` ve kırpma notu kısaltabildiği için sınır, gönderilen metne konur. Geçerli hiçbir sipariş 413 almaz. Vitrin vekili de aynı sınırı uygular: `/api/v1/` isteğinin gövdesi sınırı aşarsa (bildirilen `Content-Length` veya parça parça gönderilmişse sayılan bayt) aynı 413 yanıtını kendisi verir; Next’in vekil için tuttuğu gövde (`proxyClientMaxBodySize`, sınırın iki katı) bu yüzden hiçbir zaman kesilmiş hâliyle API’ye ulaşmaz. 413 alan gövde okunmamıştır: ilk deneme için kesin rettir (istemci düzenlemeye döner, sepet korunur); daha önce yanıtı alınamamış bir denemenin tekrarı 413 alırsa ilk denemenin kaydedilip kaydedilmediği bilinmez, istemci bekleyen denemeyi korur. Vitrin göndermeden önce gövdenin gerçek UTF-8 boyutunu denetler.
 
@@ -488,3 +502,71 @@ Denetim kaydı okuma ucu `audit.read` izni ister (yalnız `OWNER`, `@qr/domain`)
 - **Filtreler:** `entity` (tablo adı, `^[a-z][a-z_]{0,62}$`), `entityId` (1–300 karakter), `actorId` (UUID), `action` (`INSERT`, `UPDATE`, `DELETE`), `from` ve `to` (saat dilimli ISO-8601 zaman damgası; ikisi birlikte verildiğinde `from <= to` ve aralık en çok 90 gün), `limit` (varsayılan 50, en çok 100), `cursor` (opak imleç). Geçersiz parametre veya aralık 400 `INVALID_REQUEST` (`details.fields`) döner.
 - **Satır biçimi:** `{ id, occurredAt, actor, action, entity, entityId, before, after, correlationId }`. `actor` sistem veya sahip aracı yazımlarında `null`, personel yazımlarında `{ id, displayName }` biçimindedir (`displayName` etkin üyeler için `identity.list_members()` üzerinden çözülür; üyeliği kaldırılmış eski personel için `null` kalır).
 - **Gizlilik:** veritabanı tetikleyicisi `identity.audited_tables` izin listesiyle yalnızca izinli sütunları yazar; QR veya davet anahtarı, parola özeti ve tuz hiçbir zaman kayda girmez ve yanıtta yer almaz.
+
+## Misafir API’si: turlar ve çağrılar (E2)
+
+Bütün uçlar geçerli misafir oturumu (`Authorization: Bearer <token>`) ve açık, boşta kalmamış ziyaret ister; aksi 401 `SESSION_REQUIRED` / `SESSION_INVALID`. Başka ziyarete veya oturuma ait tur/çağrı kimliği 404 `NOT_FOUND` alır.
+
+- **`GET /v1/q/{token}/rounds`**: `{ "rounds": [ ... ] }` ve güçlü `ETag: "<32 hex>"` döner (`guest_rounds_token` / `guest_rounds`). İstemci `If-None-Match` gönderdiğinde özet değişmemişse gövdesiz `304 Not Modified` döner. Her tur `id, number, state, status, paymentMethod, currency, totalMinor, voidedMinor, createdAt, reason, lines` taşır (`status` en gerideki iptal edilmemiş fişe göre belirlenir: `PENDING`, `RECEIVED`, `PREPARING`, `READY`, `SERVED`, `REJECTED`, `CANCELLED`, `WITHDRAWN`).
+- **`POST /v1/q/{token}/rounds/{id}/withdraw`**: `AWAITING_*` durumundaki kendi turunu `WITHDRAWN` yapar (200, `GuestRound`). Kabul edilmiş veya bitmiş tur 409 `INVALID_TRANSITION`.
+- **`POST /v1/q/{token}/calls`**: `{ "kind": "WAITER" | "BILL" }`. Yalnız noktanın çözümlenmiş `settings.service.callWaiter` ayarı açıksa (varsayılan kapalı; menü yanıtında `settings.service.callWaiter`); değilse oturum denetiminden sonra 409 `CALLS_DISABLED`. Açık veya onaylanmış aynı türde çağrı varsa onu, yoksa yeni çağrıyı 200 ile döndürür (`Call`). Ayrı `calls` istemci hız sınırı ailesinden geçer; veritabanı ayrıca ziyaret başına 10 dakikada en çok 10 çağrıya izin verir (429 `RATE_LIMITED`, `Retry-After`).
+- **`DELETE /v1/q/{token}/calls/{id}`**: Ziyaretin `OPEN` durumundaki çağrısını `WITHDRAWN` yapar (200, `Call`); ayar sonradan kapatılsa da geri çekme açıktır. Onaylanmış veya bitmiş çağrı 409 `INVALID_TRANSITION`.
+
+## Yönetim API’si: operasyon ve canlı akış (E2)
+
+Tüm uçlar `/v1/admin/` altındadır ve yapısal önek korumasından geçer (`Cache-Control: no-store`; `GET`/`HEAD` dışında `Origin` ve `X-QR-Panel: 1` zorunlu). Sürüm gerektiren yazmalar `If-Match: "<version>"` ister (eksikse 428 `PRECONDITION_REQUIRED`, eskiyse 412 `VERSION_MISMATCH`) ve yeni `ETag` döner.
+
+### İstasyonlar, yönlendirmeler ve satış durdurma
+
+| Yöntem | Yol                                              | İzin             | Davranış                                                                                           |
+| ------ | ------------------------------------------------ | ---------------- | -------------------------------------------------------------------------------------------------- |
+| GET    | `/v1/admin/branches/{id}/stations`               | `orders.read`    | `{ seq, stations, routes, stockOuts }`                                                             |
+| POST   | `/v1/admin/branches/{id}/stations`               | `stations.write` | `{ name, position? }` → 201 `Station` + `ETag`. İsteğe bağlı `Idempotency-Key` (`admin_requests`). |
+| PATCH  | `/v1/admin/stations/{id}`                        | `stations.write` | `{ name?, position? }` (`If-Match` zorunlu) → 200 `Station` + `ETag`.                              |
+| POST   | `/v1/admin/stations/{id}/archive`                | `stations.write` | `If-Match` zorunlu → 200 `Station` + `ETag`. Yönlendirmeli veya meşgul istasyon 409.               |
+| PUT    | `/v1/admin/branches/{id}/station-routes`         | `stations.write` | `{ areaId?, routingKey?, stationId }` → 200 `Route` (idempotent).                                  |
+| DELETE | `/v1/admin/branches/{id}/station-routes`         | `stations.write` | Sorgu `?areaId=&routingKey=` → 200 `{ branchId, areaId, routingKey, removed }`. Varsayılan 409.    |
+| PUT    | `/v1/admin/branches/{id}/stock-outs/{productId}` | `orders.manage`  | `{ until? }` (ISO-8601 veya `null`) → 200 `StockOut` (idempotent).                                 |
+| DELETE | `/v1/admin/branches/{id}/stock-outs/{productId}` | `orders.manage`  | 200 `{ branchId, productId, removed }`.                                                            |
+
+### Panolar, turlar, fişler, adisyonlar ve çağrılar
+
+| Yöntem | Yol                                          | İzin                                                 | Davranış                                                                                       |
+| ------ | -------------------------------------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| GET    | `/v1/admin/branches/{id}/board?station=`     | `orders.read`                                        | `{ seq, tickets }` (canlı fiş kartları).                                                       |
+| GET    | `/v1/admin/branches/{id}/pass`               | `orders.read`                                        | `{ seq, tickets, calls }` (hazır fişler ve açık çağrılar).                                     |
+| GET    | `/v1/admin/branches/{id}/inbox`              | `orders.read`                                        | `{ seq, rounds, calls }` (karar bekleyen turlar ve açık çağrılar).                             |
+| GET    | `/v1/admin/branches/{id}/visits`             | `orders.read`                                        | `{ seq, visits }` (açık adisyonlar).                                                           |
+| GET    | `/v1/admin/visits/{id}`                      | `orders.read`                                        | `{ seq, visit, spendMinor, dueMinor, roomChargeMinor, rounds, guests, calls }` + `ETag`.       |
+| POST   | `/v1/admin/points/{id}/visits`               | `orders.manage`                                      | `{ mode: "STAFF" \| "STAY" }` → 201 `Visit` + `ETag`.                                          |
+| POST   | `/v1/admin/visits/{id}/close`                | `orders.manage` (`force: true` → `orders.void`)      | `{ reason?, force? }` (`If-Match` zorunlu) → 200 `Visit + dueMinor, roomChargeMinor` + `ETag`. |
+| POST   | `/v1/admin/rounds/{id}/accept`               | `orders.manage`                                      | `If-Match` zorunlu → 200 `Round` + `ETag`.                                                     |
+| POST   | `/v1/admin/rounds/{id}/reject`               | `orders.manage`                                      | `{ reason }` (`If-Match` zorunlu) → 200 `Round` + `ETag`.                                      |
+| POST   | `/v1/admin/rounds/{id}/cancel`               | `orders.void`                                        | `{ reason }` (`If-Match` zorunlu) → 200 `Round` + `ETag`.                                      |
+| POST   | `/v1/admin/rounds/{id}/settlement`           | `orders.settle`                                      | `{ method, amountMinor, reference? }` (`If-Match` zorunlu) → 200 `Round` + `ETag`.             |
+| POST   | `/v1/admin/rounds/{id}/room-approval`        | `orders.settle`                                      | `{ reference? }` (`If-Match` zorunlu) → 200 `Round` + `ETag`.                                  |
+| POST   | `/v1/admin/tickets/{id}/advance`             | `orders.manage`                                      | `If-Match` zorunlu → 200 `Ticket` + `ETag`.                                                    |
+| POST   | `/v1/admin/tickets/{id}/revert`              | `orders.manage` (`IN_PROGRESS`→`NEW`: `orders.void`) | `If-Match` zorunlu → 200 `Ticket` + `ETag`.                                                    |
+| POST   | `/v1/admin/tickets/{id}/cancel`              | `orders.manage` (başlamış işte `orders.void`)        | `{ reason }` (`If-Match` zorunlu) → 200 `Ticket` + `ETag`.                                     |
+| POST   | `/v1/admin/tickets/{id}/items/{n}/void`      | `orders.manage` (başlamış işte `orders.void`)        | `{ reason }` (`If-Match` zorunlu, fiş sürümü) → 200 `TicketCard` + `ETag`.                     |
+| POST   | `/v1/admin/calls/{id}/acknowledge`           | `orders.manage`                                      | `If-Match` zorunlu → 200 `Call` + `ETag`.                                                      |
+| POST   | `/v1/admin/calls/{id}/done`                  | `orders.manage`                                      | `If-Match` zorunlu → 200 `Call` + `ETag`.                                                      |
+| GET    | `/v1/admin/branches/{id}/feed?after=&limit=` | `orders.read`                                        | `{ seq, reset, more, events }` (`after` ≥ 0 tam sayı, `limit` 1–500, varsayılan 200).          |
+
+### Canlı akış (`GET /v1/admin/branches/{id}/stream`)
+
+Server-Sent Events (`Content-Type: text/event-stream; charset=utf-8`, `Cache-Control: no-store, no-transform`, `X-Accel-Buffering: no`). `no-transform` hiçbir vekilin veya sıkıştırma katmanının akışı yeniden yazmamasını (ve bu yüzden arabelleğe almamasını) ister; panel vekili de aynı başlığı gönderir ve uçtan uca test (`apps/panel/e2e/live-stream.spec.ts`) tarayıcının `gzip`/`br` istediği halde yanıtın `Content-Encoding` taşımadığını, ilk baytın 1 sn, misafir siparişinin 2 sn içinde geldiğini doğrular. `orders.read` izni ister; başka işletmenin şubesinde akış açılmadan 404 `NOT_FOUND` döner.
+
+- **Yanıt sırası:** `GET` dışı yöntem 405 `METHOD_NOT_ALLOWED` (`Allow: GET`; çerçeve `HEAD` isteğini `GET` işleyicisine verirdi, akış ise gövdesiz bir yanıt için açık kalırdı), sonra oturum (401), işletme ve izin (403), istek (`id`, `after`, `Last-Event-ID`: 400), şube (404), sınırlar (429); ancak hepsi geçince 200 ve ilk bayt.
+
+- **Kaldığı yerden devam:** `Last-Event-ID` başlığı veya `?after=<seq>` (ikisi birden varsa `Last-Event-ID` önceliklidir; negatif olmayan 64-bit tam sayı olmalı, aksi 400 `INVALID_REQUEST`). İkisi de yoksa akış o anki baştan başlar ve yalnızca sonraki değişiklikleri iletir.
+- **Olaylar:**
+  - `changed`: `id: <seq>`, `event: changed`, `data: {"seq":…,"kind":"ROUND|TICKET|CALL|VISIT|STATION|STOCK","entityId":"…","visitId":…,"stationId":…,"at":"…"}`. API süreci başına tek `LISTEN qr_feed` bağlantısı yalnız şube kimliğiyle aboneleri uyandırır; her abone kendi oturumuyla `feed_read` çalıştırır. Başlangıç konumu (`after` verilmediğinde) `feed_position(branch)` ile okunur.
+  - `reset`: `after` başın ötesindeyse veya 48 saatlik saklama süresinin gerisinde kalmışsa `event: reset`, `data: {"seq":<head>}` gider; istemci tam görünümü yeniden yükleyip o `seq` değerinden sürdürür.
+  - **Kalp atışı:** her 20 saniyede bir `: heartbeat` yorumu gider (ilk açılışta ilk bayt `: connected` yorumuyla hemen gönderilir).
+- **Yedek yoklama:** bildirim gelmediğinde her 15 saniyede bir `feed_read` ile yedek yoklama yapılır; akış boşta veritabanı bağlantısı tutmaz.
+- **Akış oturumu canlı tutmaz (kararlar 48):** akışın her veritabanı erişimi (açılış dahil) `withStaffPassive` ile `identity.enter_staff_passive` üzerinden yapılır: aynı oturum denetimi, ama `last_seen_at` güncellenmez ve işlem salt okunurdur. 12 saatlik boşta kalma süresini yalnız gerçek personel istekleri uzatır; açık bir pano sekmesi uzatmaz.
+- **Oturum yenileme:** oturum, son başarılı okumadan en geç 60 saniye sonra yeniden doğrulanır; doğrulama (okuma kapısında bekleme veya yavaş veritabanı yüzünden) 60 + 10 saniye içinde tamamlanamazsa akış yine kapanır. Yani boşta süresi dolan oturumun akışı en geç ~70 saniyede kapanır. Oturum çıkışı, iptali, diğer oturumları sonlandırma, parola değişimi, işletme değişimi, kullanıcının kapatılması ile üyeliğin kaldırılması veya rolünün değişmesi veritabanında `qr_staff_session` kanalına yalnız kimlik içeren bir bildirim (`session:<id>` veya `user:<id>`) gönderir; o oturumun veya kullanıcının akışları beklemeden yeniden doğrulanır ve geçersizse kapanır. Bildirim yalnız bir tetikleyicidir: karar her zaman doğrulamanın kendisidir.
+- **Okuma eşzamanlılığı (kararlar 49):** API süreci başına tek `LISTEN` bağlantısı (`qr_feed` ve `qr_staff_session`; TCP keepalive açık) şube bildirimlerini 150 ms pencerede birleştirir; her abone yine kendi oturumuyla okur (aboneler arasında veri paylaşılmaz). Bütün akış okumaları süreç başına 3 eşzamanlı okumalık bir kapıdan geçer, böylece personel havuzunun (10 bağlantı) en az 7 bağlantısı her zaman yönetim isteklerine kalır. `LISTEN` bağlantısı koptuktan sonra her akış 1 saniyelik rastgele bir aralığa yayılarak yeniden okur.
+- **Sınırlar ve yavaş tüketici:** sınırlar API süreci başınadır: oturum başına 4, işletme başına 50, toplam 500 eşzamanlı akış (aşım 429 `STREAM_LIMIT`; N süreçte N katı). Geri basınç altında sınırlı tampon aşılırsa bağlantı bellek büyütmek yerine kapatılır.
+- **Panel vekili:** `apps/panel` `/api/admin/branches/{id}/stream` yolunda arabelleksiz ve boyut sınırsız akış vekili açar; aynı başlık izin listesi (ek olarak `Last-Event-ID`), `Origin`/`X-QR-Panel` damgası ve güvenilir vekil istemci adresi iletimini uygular, tarayıcı/API kopuşlarını iki yönlü aktarır ve kalp atışından uzun (45 sn) sessizlik zaman aşımı uygular.
