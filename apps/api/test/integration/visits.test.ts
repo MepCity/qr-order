@@ -116,6 +116,40 @@ describe('AUTO visits', () => {
     const visits = await visitsAt(v);
     expect(visits.map((x) => x.idle_minutes)).toEqual([30, 120]);
   });
+
+  it('do not open at a point archived while the first scan is under way', async () => {
+    const v = await fixture(api, { settings: AUTO });
+    const writer = new Client({ connectionString: ownerUrl });
+    await writer.connect();
+    try {
+      await writer.query('BEGIN');
+      await writer.query("SELECT set_config('qr.tenant', $1, true)", [v.tenant]);
+      await writer.query('UPDATE service_points SET archived_at = now() WHERE id = $1', [
+        v.pointId,
+      ]);
+      const { rows } = await writer.query<{ xid: string }>(
+        'SELECT pg_current_xact_id()::text AS xid',
+      );
+      // The scan reads the point before the archive commits, then waits for it at the visit.
+      const scan = request(v.token, 'sessions', 'POST');
+      let waits = false;
+      for (let i = 0; i < 100 && !waits; i++) {
+        const lock = await api.admin.query(
+          `SELECT 1 FROM pg_locks
+           WHERE locktype = 'transactionid' AND transactionid::text = $1 AND NOT granted`,
+          [rows[0]?.xid],
+        );
+        waits = (lock.rowCount ?? 0) > 0;
+        if (!waits) await delay(20);
+      }
+      expect(waits).toBe(true);
+      await writer.query('COMMIT');
+      expect(await scan).toMatchObject({ status: 404, data: { message: 'UNKNOWN_POINT' } });
+    } finally {
+      await writer.end();
+    }
+    expect(await visitsAt(v)).toEqual([]);
+  });
 });
 
 describe('visit mode changes', () => {

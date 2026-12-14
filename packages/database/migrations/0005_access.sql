@@ -18,9 +18,10 @@
 -- Trigger functions need no grant: PostgreSQL does not check EXECUTE when a trigger fires.
 REVOKE ALL ON FUNCTION current_tenant(), current_actor(), is_locale(text),
   is_localized_text(jsonb), is_locale_list(text[]), touch_updated_at(), next_row_version(),
-  keep_branch(), reject_change(),
-  idle_deadline(timestamptz, integer), settings_next_version(), settings_record_history(),
-  visits_activity_forward(), visits_hold_branch(), branches_currency_guard(), round_admission(),
+  keep_branch(), keep_brand(), hold_ancestors(uuid, uuid, uuid, uuid), hierarchy_live_parent(),
+  reject_change(), idle_deadline(timestamptz, integer), settings_next_version(),
+  settings_record_history(), visits_activity_forward(), visits_hold_hierarchy(),
+  branches_currency_guard(), hierarchy_archive_guard(), round_admission(),
   round_total_matches_lines(),
   line_selection_admission(), round_submitted_event() FROM PUBLIC;
 -- Every tenant_scope policy calls current_tenant(), so each role subject to one needs it.

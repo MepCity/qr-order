@@ -1,20 +1,11 @@
-import { randomUUID } from 'node:crypto';
-import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { ApiError, conflict, notFound } from '../errors.js';
-import { columnsOf, toggleArchived } from './archive.js';
-import { acquireCreateLock, idempotentResourceId, parseIdempotencyKey } from './idempotency.js';
-import {
-  archivedPredicate,
-  buildPage,
-  decodeCursor,
-  paginationQueryFields,
-  type CursorRow,
-  type Page,
-} from './pagination.js';
+import { columnsOf } from './archive.js';
+import { paginationQueryFields, type Page } from './pagination.js';
 import { parseIfMatch } from './preconditions.js';
 import type { StaffDatabase } from './staff-database.js';
-import { expectOneRow, requirePermission } from './staff-errors.js';
+import { expectOneRow } from './staff-errors.js';
+import { StructureResource, type CreateSpec, type StructureRow } from './structure-resource.js';
 import { createAreaBody, parseAdmin, parseUuid, updateAreaBody } from './validation.js';
 
 export interface AreaDto {
@@ -27,15 +18,10 @@ export interface AreaDto {
   readonly archivedAt: string | null;
 }
 
-interface AreaRow extends CursorRow {
+interface AreaRow extends StructureRow {
   id: string;
   branch_id: string;
   name: string;
-  version: number;
-  created_at: Date;
-  updated_at: Date;
-  archived_at: Date | null;
-  cursor_ts: string;
 }
 
 const COLS = columnsOf('areas');
@@ -58,45 +44,48 @@ const toDto = (row: AreaRow): AreaDto => ({
   archivedAt: row.archived_at ? row.archived_at.toISOString() : null,
 });
 
-export class AreasService {
-  constructor(private readonly db: StaffDatabase) {}
+const creating: CreateSpec<AreaRow, z.output<typeof createAreaBody>> = {
+  body: createAreaBody,
+  sameAs: (row, input) => row.branch_id === input.branchId && row.name === input.name,
+  insert: async (db, tenantId, id, input) => {
+    if ((await db.query('SELECT 1 FROM branches WHERE id = $1', [input.branchId])).rowCount !== 1) {
+      throw notFound('NOT_FOUND');
+    }
+    const { rows } = await db.query<AreaRow>(
+      `INSERT INTO areas (tenant_id, id, branch_id, name) VALUES ($1, $2, $3, $4) RETURNING ${COLS}`,
+      [tenantId, id, input.branchId, input.name],
+    );
+    const created = rows[0];
+    if (!created) throw new Error('area insert returned no row');
+    return created;
+  },
+};
 
-  list(token: string | undefined, rawQuery: unknown, correlation?: string): Promise<Page<AreaDto>> {
-    return this.db.withStaff(token, correlation, async (db, context) => {
-      requirePermission(context, 'catalog.read');
-      const query = parseAdmin(listQuery, rawQuery);
-      const cursor = query.cursor ? decodeCursor(query.cursor) : undefined;
-      const where: string[] = [];
-      const params: unknown[] = [];
-      if (query.branchId) {
-        params.push(query.branchId);
-        where.push(`branch_id = $${params.length}`);
-      }
-      const archivedSql = archivedPredicate(query.archived);
-      if (archivedSql) where.push(archivedSql);
-      if (cursor) {
-        params.push(cursor.createdAt, cursor.id);
-        where.push(
-          `(created_at, id) > ($${params.length - 1}::timestamptz, $${params.length}::uuid)`,
-        );
-      }
-      params.push(query.limit + 1);
-      const filter = where.length ? `WHERE ${where.join(' AND ')}` : '';
-      const { rows } = await db.query<AreaRow>(
-        `SELECT ${COLS} FROM areas ${filter} ORDER BY created_at ASC, id ASC LIMIT $${params.length}`,
-        params,
-      );
-      return buildPage(rows, query.limit, toDto);
+export class AreasService {
+  private readonly resource: StructureResource<
+    AreaRow,
+    AreaDto,
+    z.output<typeof listQuery>,
+    'name'
+  >;
+
+  constructor(db: StaffDatabase) {
+    this.resource = new StructureResource(db, {
+      table: 'areas',
+      resource: 'areas',
+      listQuery,
+      filters: (query) => [['branch_id', query.branchId]],
+      updatable: ['name'],
+      toDto,
     });
   }
 
+  list(token: string | undefined, rawQuery: unknown, correlation?: string): Promise<Page<AreaDto>> {
+    return this.resource.list(token, rawQuery, correlation);
+  }
+
   get(token: string | undefined, rawId: string, correlation?: string): Promise<AreaDto> {
-    return this.db.withStaff(token, correlation, async (db, context) => {
-      requirePermission(context, 'catalog.read');
-      const row = await this.findById(db, parseUuid(rawId));
-      if (!row) throw notFound('NOT_FOUND');
-      return toDto(row);
-    });
+    return this.resource.get(token, rawId, correlation);
   }
 
   create(
@@ -105,44 +94,7 @@ export class AreasService {
     rawKey: string | undefined,
     correlation?: string,
   ): Promise<AreaDto> {
-    return this.db.withStaff(token, correlation, async (db, context) => {
-      requirePermission(context, 'structure.write');
-      const tenantId = context.tenantId;
-      if (tenantId === null) throw notFound('NOT_FOUND');
-      const input = parseAdmin(createAreaBody, rawBody);
-      const key = parseIdempotencyKey(rawKey);
-      let id: string;
-      if (key) {
-        await acquireCreateLock(db, tenantId, 'areas', key);
-        id = idempotentResourceId(tenantId, 'areas', key);
-        const existing = await this.findById(db, id);
-        if (existing) {
-          if (
-            existing.version === 1 &&
-            existing.archived_at === null &&
-            existing.branch_id === input.branchId &&
-            existing.name === input.name
-          ) {
-            return toDto(existing);
-          }
-          throw conflict('REQUEST_KEY_REUSED');
-        }
-      } else {
-        id = randomUUID();
-      }
-      if (
-        (await db.query('SELECT 1 FROM branches WHERE id = $1', [input.branchId])).rowCount !== 1
-      ) {
-        throw notFound('NOT_FOUND');
-      }
-      const { rows } = await db.query<AreaRow>(
-        `INSERT INTO areas (tenant_id, id, branch_id, name) VALUES ($1, $2, $3, $4) RETURNING ${COLS}`,
-        [tenantId, id, input.branchId, input.name],
-      );
-      const created = rows[0];
-      if (!created) throw new Error('area insert returned no row');
-      return toDto(created);
-    });
+    return this.resource.create(token, rawBody, rawKey, creating, correlation);
   }
 
   update(
@@ -152,10 +104,7 @@ export class AreasService {
     rawBody: unknown,
     correlation?: string,
   ): Promise<AreaDto> {
-    return this.db.withStaff(token, correlation, async (db, context) => {
-      requirePermission(context, 'structure.write');
-      const tenantId = context.tenantId;
-      if (tenantId === null) throw notFound('NOT_FOUND');
+    return this.resource.write(token, correlation, async (db, tenantId) => {
       const id = parseUuid(rawId);
       const expectedVersion = parseIfMatch(ifMatch);
       const input = parseAdmin(updateAreaBody, rawBody);
@@ -175,13 +124,10 @@ export class AreasService {
           fields: [{ field: 'body', reason: 'at least one mutable field is required' }],
         });
       }
-      const { rows, rowCount } = await db.query<AreaRow>(
-        `UPDATE areas SET name = $1
-         WHERE tenant_id = $2 AND id = $3 AND version = $4 RETURNING ${COLS}`,
-        [input.name, tenantId, id, expectedVersion],
-      );
-      expectOneRow(rowCount, true);
-      const updated = rows[0];
+      const updated = await this.resource.applyUpdate(db, tenantId, id, expectedVersion, [
+        ['name', input.name],
+      ]);
+      expectOneRow(updated ? 1 : 0, true);
       if (!updated) throw new Error('area update returned no row');
       return toDto(updated);
     });
@@ -193,7 +139,7 @@ export class AreasService {
     ifMatch: string | undefined,
     correlation?: string,
   ): Promise<AreaDto> {
-    return this.setArchived(token, rawId, ifMatch, true, correlation);
+    return this.resource.setArchived(token, rawId, ifMatch, true, correlation);
   }
 
   restore(
@@ -202,33 +148,6 @@ export class AreasService {
     ifMatch: string | undefined,
     correlation?: string,
   ): Promise<AreaDto> {
-    return this.setArchived(token, rawId, ifMatch, false, correlation);
-  }
-
-  private setArchived(
-    token: string | undefined,
-    rawId: string,
-    ifMatch: string | undefined,
-    archive: boolean,
-    correlation?: string,
-  ): Promise<AreaDto> {
-    return this.db.withStaff(token, correlation, async (db, context) => {
-      requirePermission(context, 'structure.write');
-      if (context.tenantId === null) throw notFound('NOT_FOUND');
-      const row = await toggleArchived<AreaRow>(
-        db,
-        'areas',
-        context.tenantId,
-        parseUuid(rawId),
-        parseIfMatch(ifMatch),
-        archive,
-      );
-      return toDto(row);
-    });
-  }
-
-  private async findById(db: PoolClient, id: string): Promise<AreaRow | undefined> {
-    const { rows } = await db.query<AreaRow>(`SELECT ${COLS} FROM areas WHERE id = $1`, [id]);
-    return rows[0];
+    return this.resource.setArchived(token, rawId, ifMatch, false, correlation);
   }
 }

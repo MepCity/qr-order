@@ -54,29 +54,44 @@ $$;
 CREATE TRIGGER activity_forward BEFORE UPDATE OF last_activity_at ON visits
   FOR EACH ROW EXECUTE FUNCTION visits_activity_forward();
 
--- A branch keeps its currency while any of its visits is open, so every round of a visit has one
--- currency (spend limit, bill). A visit being opened holds its branch row FOR SHARE until it
--- commits, and a currency change locks that row before its check runs: whichever comes second
--- sees the other. SECURITY DEFINER because the guest API may not lock hierarchy rows itself.
+-- A visit opens only at a live point under a live area, branch and brand, and holds that chain
+-- until it commits: the point row and its ancestors FOR SHARE, bottom-up (hold_ancestors,
+-- 0002_hierarchy.sql). Two guards need that hold. A branch keeps its currency while any of its
+-- visits is open (branches_currency_guard below), so every round of a visit has one currency
+-- (spend limit, bill). A point, area, branch or brand is archived only without an open visit under
+-- it (hierarchy_archive_guard below). Each of those writers locks its row exclusively before its
+-- check runs, so whichever comes second sees the other: a writer that came first makes the
+-- opening wait and then read the committed row (archived: visits_live_point), an opening that
+-- came first makes the writer wait and then read the committed visit. A point that does not exist
+-- in the tenant is left to the foreign key. SECURITY DEFINER because the guest API may not lock
+-- hierarchy rows itself.
 --
--- Lock order: visit, then branch. A transaction that locks both takes the visit row first (the
+-- Lock order: visit, then hierarchy. A transaction that locks both takes the visit row first (the
 -- guest API closes an idle visit, then opens the next one: joinVisit in
--- apps/api/src/visits.repository.ts) and never locks a visit after its branch. A writer that
--- changes a branch and also closes or opens its visits (stage D staff API) does the visits first;
--- the reverse order can deadlock against a guest opening a visit.
-CREATE FUNCTION visits_hold_branch() RETURNS trigger
+-- apps/api/src/visits.repository.ts) and never locks a visit after a hierarchy row. Writers that
+-- hold a hierarchy row exclusively (archive, restore, currency change) only read visits. A writer
+-- that changes a branch and also closes or opens its visits (stage D staff API) does the visits
+-- first; the reverse order can deadlock against a guest opening a visit. The order among
+-- hierarchy rows is in docs/veri-modeli.md ("Kilit sırası").
+CREATE FUNCTION visits_hold_hierarchy() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog
 AS $$
+DECLARE
+  place record;
 BEGIN
-  PERFORM 1 FROM public.branches AS b
-  JOIN public.service_points AS p ON (p.tenant_id, p.branch_id) = (b.tenant_id, b.id)
+  SELECT p.area_id, p.branch_id, p.archived_at INTO place FROM public.service_points AS p
   WHERE (p.tenant_id, p.id) = (NEW.tenant_id, NEW.point_id)
-  FOR SHARE OF b;
+  FOR SHARE;
+  IF FOUND AND (place.archived_at IS NOT NULL
+      OR NOT public.hold_ancestors(NEW.tenant_id, place.area_id, place.branch_id, NULL)) THEN
+    RAISE EXCEPTION 'a visit needs a live service point'
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'visits_live_point';
+  END IF;
   RETURN NEW;
 END
 $$;
-CREATE TRIGGER hold_branch BEFORE INSERT ON visits
-  FOR EACH ROW EXECUTE FUNCTION visits_hold_branch();
+CREATE TRIGGER hold_hierarchy BEFORE INSERT ON visits
+  FOR EACH ROW EXECUTE FUNCTION visits_hold_hierarchy();
 
 -- The check reads visits committed after the branch row was locked, which only READ COMMITTED
 -- guarantees: each statement there takes a new snapshot. Under REPEATABLE READ or SERIALIZABLE
@@ -108,6 +123,53 @@ END
 $$;
 CREATE TRIGGER currency_guard BEFORE UPDATE OF currency ON branches
   FOR EACH ROW EXECUTE FUNCTION branches_currency_guard();
+
+-- A point, area, branch or brand is archived only while no visit under it is open (closed_at IS
+-- NULL; an idle AUTO visit counts until the cleanup job closes it). Archiving does not close
+-- visits: staff close them first. Race-free with a visit being opened through
+-- visits_hold_hierarchy above, under READ COMMITTED only, for the reason given for the currency
+-- guard. Nothing moves an open visit in from elsewhere: points and areas keep their branch,
+-- branches their brand (keep_branch, keep_brand), and a point moves into an area only while it
+-- holds that area FOR SHARE (hierarchy_live_parent, 0002_hierarchy.sql). SECURITY DEFINER: the
+-- check must see every open visit, whatever the writer may read (staff need orders.read for
+-- visits).
+CREATE FUNCTION hierarchy_archive_guard() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog
+AS $$
+BEGIN
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION '% can only be archived under READ COMMITTED', TG_TABLE_NAME
+      USING ERRCODE = 'check_violation', CONSTRAINT = TG_TABLE_NAME || '_archive_read_committed';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM public.visits AS v
+    JOIN public.service_points AS p ON (p.tenant_id, p.id) = (v.tenant_id, v.point_id)
+    JOIN public.branches AS b ON (b.tenant_id, b.id) = (p.tenant_id, p.branch_id)
+    WHERE v.tenant_id = NEW.tenant_id AND v.closed_at IS NULL
+      AND NEW.id = CASE TG_TABLE_NAME
+        WHEN 'service_points' THEN p.id
+        WHEN 'areas' THEN p.area_id
+        WHEN 'branches' THEN b.id
+        ELSE b.brand_id END
+  ) THEN
+    RAISE EXCEPTION '% cannot be archived while a visit under it is open', TG_TABLE_NAME
+      USING ERRCODE = 'check_violation', CONSTRAINT = TG_TABLE_NAME || '_open_visit';
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE TRIGGER archive_guard BEFORE UPDATE OF archived_at ON brands
+  FOR EACH ROW WHEN (OLD.archived_at IS NULL AND NEW.archived_at IS NOT NULL)
+  EXECUTE FUNCTION hierarchy_archive_guard();
+CREATE TRIGGER archive_guard BEFORE UPDATE OF archived_at ON branches
+  FOR EACH ROW WHEN (OLD.archived_at IS NULL AND NEW.archived_at IS NOT NULL)
+  EXECUTE FUNCTION hierarchy_archive_guard();
+CREATE TRIGGER archive_guard BEFORE UPDATE OF archived_at ON areas
+  FOR EACH ROW WHEN (OLD.archived_at IS NULL AND NEW.archived_at IS NOT NULL)
+  EXECUTE FUNCTION hierarchy_archive_guard();
+CREATE TRIGGER archive_guard BEFORE UPDATE OF archived_at ON service_points
+  FOR EACH ROW WHEN (OLD.archived_at IS NULL AND NEW.archived_at IS NOT NULL)
+  EXECUTE FUNCTION hierarchy_archive_guard();
 
 CREATE TABLE guests (
   tenant_id uuid NOT NULL,

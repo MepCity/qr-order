@@ -17,11 +17,25 @@ const KNOWN_CONSTRAINTS: Readonly<Record<string, ApiError>> = {
   memberships_last_owner: new ApiError(409, 'LAST_OWNER'),
   memberships_not_self: new ApiError(403, 'PERMISSION_DENIED'),
   memberships_owner_by_owner: new ApiError(403, 'PERMISSION_DENIED'),
+  branches_brand_fixed: new ApiError(409, 'BRAND_FIXED'),
   areas_branch_fixed: new ApiError(409, 'BRANCH_FIXED'),
   service_points_branch_fixed: new ApiError(409, 'BRANCH_FIXED'),
   service_points_tenant_id_branch_id_area_id_fkey: new ApiError(409, 'AREA_BRANCH_MISMATCH'),
   branches_currency_open_visit: new ApiError(409, 'CURRENCY_LOCKED'),
   branches_currency_read_committed: new ApiError(409, 'TRY_AGAIN', undefined, 1),
+  // hierarchy_archive_guard (0004_ordering.sql): an open visit under the row being archived.
+  brands_open_visit: new ApiError(409, 'OPEN_VISITS'),
+  branches_open_visit: new ApiError(409, 'OPEN_VISITS'),
+  areas_open_visit: new ApiError(409, 'OPEN_VISITS'),
+  service_points_open_visit: new ApiError(409, 'OPEN_VISITS'),
+  brands_archive_read_committed: new ApiError(409, 'TRY_AGAIN', undefined, 1),
+  branches_archive_read_committed: new ApiError(409, 'TRY_AGAIN', undefined, 1),
+  areas_archive_read_committed: new ApiError(409, 'TRY_AGAIN', undefined, 1),
+  service_points_archive_read_committed: new ApiError(409, 'TRY_AGAIN', undefined, 1),
+  // hierarchy_live_parent (0002_hierarchy.sql): created, restored or moved under an archived node.
+  branches_live_parent: new ApiError(409, 'PARENT_ARCHIVED'),
+  areas_live_parent: new ApiError(409, 'PARENT_ARCHIVED'),
+  service_points_live_parent: new ApiError(409, 'PARENT_ARCHIVED'),
 };
 
 interface DatabaseError {

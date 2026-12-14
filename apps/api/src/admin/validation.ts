@@ -2,19 +2,21 @@ import {
   CURRENCIES,
   LOCALE_PATTERN,
   SERVICE_POINT_KINDS,
+  STRUCTURE_LIMITS,
+  THEME_PATTERN,
+  TIME_ZONE_PATTERN,
   isTimeZone,
   type LocalizedText,
 } from '@qr/domain';
 import { z } from 'zod';
 import { ApiError, type FieldIssue } from '../errors.js';
 
-export const MAX_NAME_LENGTH = 200;
-export const MAX_NAME_RAW_LENGTH = 250;
-export const MAX_TIME_ZONE_LENGTH = 64;
-export const MAX_LOCALES = 20;
-
-const THEME_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/;
-const TIME_ZONE_PATTERN = /^[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)*$/;
+const {
+  maxNameLength: MAX_NAME_LENGTH,
+  maxNameRawLength: MAX_NAME_RAW_LENGTH,
+  maxTimeZoneLength: MAX_TIME_ZONE_LENGTH,
+  maxLocales: MAX_LOCALES,
+} = STRUCTURE_LIMITS;
 const uuidSchema = z.uuid().transform((value) => value.toLowerCase());
 
 /** Converts Zod validation issues into structured field issues and throws 400 INVALID_REQUEST. */

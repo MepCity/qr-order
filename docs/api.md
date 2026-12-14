@@ -209,6 +209,8 @@ Her hata aynı gövdeyle döner: `{ "statusCode": 409, "message": "PRICE_CHANGED
 | 409  | `BRAND_FIXED`, `BRANCH_FIXED`                   | Yönetim: şubenin markası; alan veya servis noktasının şubesi değiştirilemez.                                 |
 | 409  | `AREA_BRANCH_MISMATCH`                          | Yönetim: servis noktasının alanı kendi şubesinde olmalıdır.                                                  |
 | 409  | `CURRENCY_LOCKED`                               | Yönetim: şubede açık ziyaret varken para birimi değiştirilemez.                                              |
+| 409  | `OPEN_VISITS`                                   | Yönetim: altında açık ziyaret olan nokta, alan, şube veya marka arşivlenemez. Önce ziyareti kapatın.         |
+| 409  | `PARENT_ARCHIVED`                               | Yönetim: arşivlenmiş marka, şube veya alan altında kayıt eklenemez, arşivden çıkarılamaz, oraya taşınamaz.   |
 | 409  | `TRY_AGAIN`                                     | Yönetim: eşzamanlı işlemle çakıştı. `Retry-After` sonrası aynı isteği yeniden deneyin.                       |
 | 412  | `VERSION_MISMATCH`                              | Yönetim: kayıt siz okuduktan sonra değişti. Yeniden okuyup tekrar deneyin.                                   |
 | 428  | `PRECONDITION_REQUIRED`                         | Yönetim: güncelleme, arşivleme, iptal ve ayar yazımında `If-Match` başlığı zorunludur.                       |
@@ -351,9 +353,15 @@ Tüm uçlar `/v1/admin/` altındadır; seçili işletme oturumdan alınır, iste
 | POST   | `/v1/admin/{kaynak}/{id}/restore` | Arşivden çıkarır (200) ve yeni `ETag`. `If-Match` zorunlu; arşivli değilse 409.              |
 
 - **Filtre ve sayfalama:** `archived=exclude|include|only` (varsayılan `exclude`), `limit` (1–100, varsayılan 50), `cursor` (opak imleç). Ek filtreler: `branches` için `brandId`, `areas` için `branchId`, `points` için `branchId` ve `areaId`.
-- **Yineleme (`Idempotency-Key`):** UUID biçimindedir (büyük-küçük harf fark etmez). Aynı anahtar ve aynı içerikle tekrar ilk kaydı döndürür; farklı içerikte veya kayıt sonradan değiştirildiyse 409 `REQUEST_KEY_REUSED`, eşzamanlı istekte 409 `IN_PROGRESS` (`Retry-After: 1`).
+- **Yineleme (`Idempotency-Key`):** UUID biçimindedir (büyük-küçük harf fark etmez, küçük harfe çevrilir). Ayrı bir anahtar tablosu yoktur: kaydın kimliği işletme, kaynak türü ve anahtardan türetilir (SHA-256, UUID v5 biçimi; `admin/idempotency.ts`) ve tekrar, saklı kaydı gövdeyle karşılaştırır. Kurallar:
+  - Aynı anahtar ve aynı içerik (kırpma ve etiket alan sırası gözetilerek), kayıt o zamandan beri değişmemişse (`version` 1, arşivli değil): ilk kayıt 201 ile, yeni kayıt açılmadan döner.
+  - Farklı içerik, ya da kayıt bu arada düzenlenmiş, arşivlenmiş veya geri alınmışsa (aynı değerlere dönmüş olsa bile): 409 `REQUEST_KEY_REUSED`. İstemci bu yanıtı bir tekrarda alırsa ilk isteği kaydedilmiş sayar, yeni anahtarla yeniden oluşturmaz; listeyi okuyup kaydı bulur.
+  - Aynı anda gelen aynı anahtar: 409 `IN_PROGRESS` (`Retry-After: 1`; işlem süreli danışma kilidi).
+  - Anahtar kaynak türüne bağlıdır: aynı anahtar `brands` ve `areas` için ayrı iki kayıt açar. İşletmeler arasında da çakışmaz. Süresi yoktur; anahtar kayıt durdukça bağlıdır (yapı kayıtları silinmez, temizlenecek bir şey yoktur).
+  - Kimlik anahtarı bilenin hesaplayabileceği bir değerdir; kimlikler gizli değildir (erişim satır güvenliği ve izinle sınırlıdır) ve hiçbir uç istemciden kimlik almaz.
+  - Gerekçe: oluşturma gövdesinin her alanı kayıtta saklandığı için karşılaştırma tam bir gövde özeti kadar kesindir; ayrı tablo yalnız "düzenlenmiş kayıtta tekrar" durumunda 201 döndürebilirdi, bunun karşılığında işletme başına yeni bir tablo, satır güvenliği ve temizlik kuralı gerektirirdi.
 - **Eşzamanlılık (`If-Match`):** `If-Match: "<version>"` eksikse 428 `PRECONDITION_REQUIRED`, biçimsizse 400 `INVALID_REQUEST`, sürüm eskiyse 412 `VERSION_MISMATCH`.
-- **İş kuralları:** şube başka markaya taşınamaz (`409 BRAND_FIXED`); alan ve nokta başka şubeye taşınamaz (`409 BRANCH_FIXED`); noktanın alanı kendi şubesinde olmalıdır (`409 AREA_BRANCH_MISMATCH`); şubede açık ziyaret varken para birimi değişmez (`409 CURRENCY_LOCKED`); şube saat dilimi geçerli bir IANA bölgesi, `defaultLocale` `locales` içinde olmalıdır.
+- **İş kuralları:** şube başka markaya taşınamaz (`409 BRAND_FIXED`); alan ve nokta başka şubeye taşınamaz (`409 BRANCH_FIXED`); noktanın alanı kendi şubesinde olmalıdır (`409 AREA_BRANCH_MISMATCH`); şubede açık ziyaret varken para birimi değişmez (`409 CURRENCY_LOCKED`); altında açık ziyaret olan nokta, alan, şube veya marka arşivlenmez (`409 OPEN_VISITS`); arşivlenmiş bir üstün altında kayıt eklenmez, arşivden çıkarılmaz, nokta oraya taşınmaz (`409 PARENT_ARCHIVED`; geri alma yukarıdan aşağı yapılır); şube saat dilimi geçerli bir IANA bölgesi, `defaultLocale` `locales` içinde olmalıdır. Kurallar veritabanında zorlanır, API ayrıca önceden denetleyebilir ([veri-modeli.md](veri-modeli.md)). Sınırlar `@qr/domain` `STRUCTURE_LIMITS`’tedir.
 
 ### QR bağlantıları
 

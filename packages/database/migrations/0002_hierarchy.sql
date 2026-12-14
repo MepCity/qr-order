@@ -23,10 +23,13 @@ CREATE TRIGGER touch BEFORE UPDATE ON tenants FOR EACH ROW EXECUTE FUNCTION touc
 ALTER TABLE tenants ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON tenants USING (id = (SELECT current_tenant()));
 
+-- Name lengths and the theme and time zone patterns mirror STRUCTURE_LIMITS, THEME_PATTERN and
+-- TIME_ZONE_PATTERN in @qr/domain, the source of truth (a schema test compares them). char_length
+-- counts code points, the API UTF-16 units, so every name the API accepts fits here.
 CREATE TABLE brands (
   tenant_id uuid NOT NULL REFERENCES tenants (id),
   id uuid NOT NULL,
-  name text NOT NULL CHECK (btrim(name) <> ''),
+  name text NOT NULL CHECK (btrim(name) <> '' AND char_length(name) <= 200),
   -- Key of the guest theme (@qr/guest-theme). Unknown keys fall back to the neutral theme.
   theme text NOT NULL DEFAULT 'default' CHECK (theme ~ '^[a-z0-9][a-z0-9-]{0,31}$'),
   -- Set by next_row_version() on every write (If-Match in the admin API).
@@ -46,12 +49,13 @@ CREATE TABLE branches (
   tenant_id uuid NOT NULL,
   id uuid NOT NULL,
   brand_id uuid NOT NULL,
-  name text NOT NULL CHECK (btrim(name) <> ''),
+  name text NOT NULL CHECK (btrim(name) <> '' AND char_length(name) <= 200),
   -- Mirrors CURRENCIES in @qr/domain: all use two minor-unit digits.
   currency text NOT NULL CHECK (currency IN ('TRY', 'EUR', 'USD', 'GBP')),
   -- IANA zone name. Its existence is checked by the writer (isTimeZone in @qr/domain); a stored
   -- zone the runtime does not know closes ordering instead of failing requests.
-  time_zone text NOT NULL CHECK (time_zone ~ '^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+)*$'),
+  time_zone text NOT NULL CHECK (char_length(time_zone) <= 64
+    AND time_zone ~ '^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+)*$'),
   locales text[] NOT NULL CHECK (is_locale_list(locales)),
   default_locale text NOT NULL,
   -- Set by next_row_version() on every write (If-Match in the admin API).
@@ -69,6 +73,23 @@ CREATE TRIGGER version BEFORE INSERT OR UPDATE ON branches
   FOR EACH ROW EXECUTE FUNCTION next_row_version();
 ALTER TABLE branches ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON branches USING (tenant_id = (SELECT current_tenant()));
+
+-- A branch stays in the brand it was created in. Archiving a brand checks the open visits of its
+-- branches (hierarchy_archive_guard, 0004_ordering.sql); a branch moving in from another brand
+-- would carry its open visits past that check. The same rule as keep_branch below.
+CREATE FUNCTION keep_brand() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog
+AS $$
+BEGIN
+  IF NEW.brand_id IS DISTINCT FROM OLD.brand_id THEN
+    RAISE EXCEPTION 'branches cannot move to another brand'
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'branches_brand_fixed';
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE TRIGGER brand_fixed BEFORE UPDATE OF brand_id ON branches
+  FOR EACH ROW EXECUTE FUNCTION keep_brand();
 
 -- An area or a service point stays in the branch it was created in. Moving one would carry its
 -- open visit into a branch with another currency past branches_currency_guard (0004_ordering.sql)
@@ -90,7 +111,7 @@ CREATE TABLE areas (
   tenant_id uuid NOT NULL,
   id uuid NOT NULL,
   branch_id uuid NOT NULL,
-  name text NOT NULL CHECK (btrim(name) <> ''),
+  name text NOT NULL CHECK (btrim(name) <> '' AND char_length(name) <= 200),
   -- Set by next_row_version() on every write (If-Match in the admin API).
   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -141,6 +162,81 @@ CREATE TRIGGER branch_fixed BEFORE UPDATE OF branch_id ON service_points
   FOR EACH ROW EXECUTE FUNCTION keep_branch();
 ALTER TABLE service_points ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON service_points USING (tenant_id = (SELECT current_tenant()));
+
+-- A branch, area or point becomes live (inserted unarchived, restored, or a point given another
+-- area) only under live parents: nothing is restored or added beneath an archived node. Archiving
+-- a parent leaves its live children as they are; guests cannot reach them (loadPoint) and no
+-- visit opens there (visits_hold_hierarchy, 0004_ordering.sql).
+--
+-- hold_ancestors takes the area (if any), the branch and its brand FOR SHARE, in that order, and
+-- says whether each one that exists is live. A concurrent archive of one of them holds its row
+-- exclusively: the share lock waits for it, and under READ COMMITTED then reads the committed
+-- row, so the archive and the child becoming live cannot both succeed. A row that does not exist
+-- (or belongs to another tenant) is left to the foreign keys. Hierarchy lock order:
+-- docs/veri-modeli.md ("Kilit sırası").
+CREATE FUNCTION hold_ancestors(tenant uuid, area uuid, branch uuid, brand uuid) RETURNS boolean
+LANGUAGE plpgsql SET search_path = pg_catalog
+AS $$
+DECLARE
+  parent uuid := brand;
+  archived timestamptz;
+BEGIN
+  IF area IS NOT NULL THEN
+    SELECT a.archived_at INTO archived FROM public.areas AS a
+    WHERE (a.tenant_id, a.id) = (tenant, area) FOR SHARE;
+    IF archived IS NOT NULL THEN
+      RETURN false;
+    END IF;
+  END IF;
+  IF branch IS NOT NULL THEN
+    SELECT b.brand_id, b.archived_at INTO parent, archived FROM public.branches AS b
+    WHERE (b.tenant_id, b.id) = (tenant, branch) FOR SHARE;
+    IF archived IS NOT NULL THEN
+      RETURN false;
+    END IF;
+  END IF;
+  IF parent IS NOT NULL THEN
+    SELECT br.archived_at INTO archived FROM public.brands AS br
+    WHERE (br.tenant_id, br.id) = (tenant, parent) FOR SHARE;
+    IF archived IS NOT NULL THEN
+      RETURN false;
+    END IF;
+  END IF;
+  RETURN true;
+END
+$$;
+
+-- SECURITY DEFINER: the locks and the answer must not depend on what the writer may read or lock.
+CREATE FUNCTION hierarchy_live_parent() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog
+AS $$
+DECLARE
+  fields constant jsonb := to_jsonb(NEW);
+BEGIN
+  IF NOT public.hold_ancestors(NEW.tenant_id, (fields ->> 'area_id')::uuid,
+                               (fields ->> 'branch_id')::uuid, (fields ->> 'brand_id')::uuid) THEN
+    RAISE EXCEPTION '% cannot be live under an archived parent', TG_TABLE_NAME
+      USING ERRCODE = 'check_violation', CONSTRAINT = TG_TABLE_NAME || '_live_parent';
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE TRIGGER live_parent BEFORE INSERT ON branches
+  FOR EACH ROW WHEN (NEW.archived_at IS NULL) EXECUTE FUNCTION hierarchy_live_parent();
+CREATE TRIGGER live_parent_update BEFORE UPDATE OF archived_at ON branches
+  FOR EACH ROW WHEN (OLD.archived_at IS NOT NULL AND NEW.archived_at IS NULL)
+  EXECUTE FUNCTION hierarchy_live_parent();
+CREATE TRIGGER live_parent BEFORE INSERT ON areas
+  FOR EACH ROW WHEN (NEW.archived_at IS NULL) EXECUTE FUNCTION hierarchy_live_parent();
+CREATE TRIGGER live_parent_update BEFORE UPDATE OF archived_at ON areas
+  FOR EACH ROW WHEN (OLD.archived_at IS NOT NULL AND NEW.archived_at IS NULL)
+  EXECUTE FUNCTION hierarchy_live_parent();
+CREATE TRIGGER live_parent BEFORE INSERT ON service_points
+  FOR EACH ROW WHEN (NEW.archived_at IS NULL) EXECUTE FUNCTION hierarchy_live_parent();
+CREATE TRIGGER live_parent_update BEFORE UPDATE OF archived_at, area_id ON service_points
+  FOR EACH ROW WHEN (NEW.archived_at IS NULL
+    AND (OLD.archived_at IS NOT NULL OR NEW.area_id IS DISTINCT FROM OLD.area_id))
+  EXECUTE FUNCTION hierarchy_live_parent();
 
 CREATE TABLE qr_links (
   tenant_id uuid NOT NULL,

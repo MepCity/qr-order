@@ -264,6 +264,11 @@ describe('archived rows', () => {
     await archive('UPDATE menus SET archived_at = now() WHERE id = $1', [v.menuId]);
     expect((await menu(v.token)).ordering).toEqual({ open: false, reason: 'NO_MENU' });
     const yan = v.tokens.yan ?? '';
+    // Points with an open visit cannot be archived (hierarchy_archive_guard): staff close it first.
+    await archive(
+      'UPDATE visits SET closed_at = greatest(now(), last_activity_at) WHERE closed_at IS NULL',
+      [],
+    );
     await archive("UPDATE service_points SET archived_at = now() WHERE label ->> 'tr' = 'yan'", []);
     expect((await request(yan, 'menu')).data).toEqual(unknownBody);
     expect((await request(yan, 'sessions', 'POST')).data).toEqual(unknownBody);

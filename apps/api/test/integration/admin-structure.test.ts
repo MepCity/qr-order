@@ -517,6 +517,113 @@ describe('structure management (brands, branches, areas, points)', () => {
     expect(afterClose).toMatchObject({ status: 200, data: { currency: 'USD', version: 2 } });
   });
 
+  it('refuses archiving over an open visit (OPEN_VISITS) and anything live under an archived parent (PARENT_ARCHIVED)', async () => {
+    const fx = await fixture(api);
+    const boss = await createOwner(api, fx.tenant);
+    const { token } = await loginStaff(api, boss);
+    const brandId = (await adminCall(api, 'GET', `branches/${fx.branchId}`, { cookie: token })).data
+      .brandId as string;
+    const ids = {
+      points: fx.pointId,
+      areas: fx.areaId,
+      branches: fx.branchId,
+      brands: brandId,
+    } as const;
+    /** POSTs archive or restore with the row's current ETag. */
+    const toggle = async (
+      resource: keyof typeof ids,
+      id: string,
+      action: 'archive' | 'restore',
+    ) => {
+      const current = await adminCall(api, 'GET', `${resource}/${id}`, { cookie: token });
+      return adminCall(api, 'POST', `${resource}/${id}/${action}`, {
+        cookie: token,
+        headers: { 'If-Match': current.headers.get('etag') ?? '' },
+      });
+    };
+
+    // The fixture's point has an open STAFF visit: no level above it can be archived.
+    for (const resource of ['points', 'areas', 'branches', 'brands'] as const) {
+      expect({ resource, ...(await toggle(resource, ids[resource], 'archive')) }).toMatchObject({
+        resource,
+        status: 409,
+        data: { message: 'OPEN_VISITS' },
+      });
+    }
+    await withTenant(api.admin, fx.tenant, () =>
+      api.admin.query(
+        'UPDATE visits SET closed_at = greatest(now(), last_activity_at) WHERE closed_at IS NULL',
+      ),
+    );
+
+    // Area archived: no point is created in it, moved into it or restored under it.
+    expect(await toggle('areas', ids.areas, 'archive')).toMatchObject({ status: 200 });
+    expect(
+      await adminCall(api, 'POST', 'points', {
+        cookie: token,
+        body: { branchId: fx.branchId, areaId: fx.areaId, kind: 'TABLE', label: { tr: 'Yeni' } },
+      }),
+    ).toMatchObject({ status: 409, data: { message: 'PARENT_ARCHIVED' } });
+    const loose = (
+      await adminCall(api, 'POST', 'points', {
+        cookie: token,
+        body: { branchId: fx.branchId, kind: 'TABLE', label: { tr: 'Bar' } },
+      })
+    ).data;
+    expect(
+      await adminCall(api, 'PATCH', `points/${loose.id}`, {
+        cookie: token,
+        headers: { 'If-Match': '"1"' },
+        body: { areaId: fx.areaId },
+      }),
+    ).toMatchObject({ status: 409, data: { message: 'PARENT_ARCHIVED' } });
+    expect(await toggle('points', ids.points, 'archive')).toMatchObject({ status: 200 });
+    expect(await toggle('points', ids.points, 'restore')).toMatchObject({
+      status: 409,
+      data: { message: 'PARENT_ARCHIVED' },
+    });
+    expect(await toggle('areas', ids.areas, 'restore')).toMatchObject({ status: 200 });
+    expect(await toggle('points', ids.points, 'restore')).toMatchObject({ status: 200 });
+
+    // Brand archived: no branch is created or restored under it, no area or point under its
+    // branch.
+    expect(await toggle('brands', ids.brands, 'archive')).toMatchObject({ status: 200 });
+    for (const [resource, body] of [
+      [
+        'branches',
+        {
+          brandId,
+          name: 'İkinci',
+          currency: 'TRY',
+          timeZone: 'Europe/Istanbul',
+          locales: ['tr'],
+          defaultLocale: 'tr',
+        },
+      ],
+      ['areas', { branchId: fx.branchId, name: 'Teras' }],
+      ['points', { branchId: fx.branchId, kind: 'TABLE', label: { tr: 'Teras 1' } }],
+    ] as const) {
+      expect({
+        resource,
+        ...(await adminCall(api, 'POST', resource, { cookie: token, body })),
+      }).toMatchObject({ resource, status: 409, data: { message: 'PARENT_ARCHIVED' } });
+    }
+    expect(await toggle('branches', ids.branches, 'archive')).toMatchObject({ status: 200 });
+    expect(await toggle('branches', ids.branches, 'restore')).toMatchObject({
+      status: 409,
+      data: { message: 'PARENT_ARCHIVED' },
+    });
+    expect(await toggle('brands', ids.brands, 'restore')).toMatchObject({ status: 200 });
+    expect(await toggle('branches', ids.branches, 'restore')).toMatchObject({ status: 200 });
+
+    // A visit opens again once the chain is live; then archiving is refused once more.
+    await withTenant(api.admin, fx.tenant, () => openVisit(api.admin, fx.tenant, fx.pointId));
+    expect(await toggle('brands', ids.brands, 'archive')).toMatchObject({
+      status: 409,
+      data: { message: 'OPEN_VISITS' },
+    });
+  });
+
   it('handles validation errors, missing/stale If-Match, unknown ids and malformed ids without 500s', async () => {
     const fx = await fixture(api);
     const boss = await createOwner(api, fx.tenant);
