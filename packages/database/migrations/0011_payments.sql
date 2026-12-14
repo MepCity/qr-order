@@ -821,7 +821,9 @@ CREATE TABLE ledger.reconciliation_findings (
   -- Mirrors FINDING_KINDS in @qr/domain.
   kind text NOT NULL CONSTRAINT reconciliation_findings_kind CHECK (kind IN ('MISSING_PROVIDER',
     'MISSING_LOCAL', 'AMOUNT_MISMATCH', 'CURRENCY_MISMATCH', 'STATE_MISMATCH', 'INVALID_EVENTS',
-    'REFERENCE_CONFLICT', 'REFUND_STUCK', 'ACCOUNT_UNUSABLE', 'REFUND_UNRESOLVED', 'HOOK_BACKLOG')),
+    'REFERENCE_CONFLICT', 'REFUND_STUCK', 'ACCOUNT_UNUSABLE', 'REFUND_UNRESOLVED', 'HOOK_BACKLOG',
+    'DUPLICATE_PROVIDER_REF', 'PROVIDER_PENDING_STALE', 'RECONCILIATION_GAP',
+    'PROVIDER_DATA_MISSING')),
   payment_id uuid,
   refund_id uuid,
   -- The branch of its payment or refund (reconciliation_findings_branch); NULL for a finding
@@ -1050,8 +1052,75 @@ $$;
 -- (current_tenant(): the staff tenant, or qr.tenant, which the payments service sets with
 -- ledger.enter_tenant). Each takes the tenant it expects and finds nothing in another.
 
--- The visit, locked FOR NO KEY UPDATE first when `lock` (lock order), with its branch currency
--- and time zone.
+-- Whether a branch still has online payment work in flight in ledger tables (decision 66):
+-- any payment in a non-terminal state (CREATED, PENDING), any refund in a non-terminal state
+-- (REQUESTED, SENDING, UNKNOWN), or any active (unreleased) payment hold. Finished payments
+-- with unallocated remainders and unpaid/overpaid closed visits no longer block currency changes
+-- because every money record carries its historical currency.
+CREATE FUNCTION ledger.branch_has_unsettled(tenant uuid, branch uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM ledger.payments AS p
+    WHERE (p.tenant_id, p.branch_id) = (tenant, branch)
+      AND p.state IN ('CREATED', 'PENDING')
+  ) OR EXISTS (
+    SELECT 1 FROM ledger.refunds AS f
+    WHERE (f.tenant_id, f.branch_id) = (tenant, branch)
+      AND f.state IN ('REQUESTED', 'SENDING', 'UNKNOWN')
+  ) OR EXISTS (
+    SELECT 1 FROM ledger.payment_holds AS h
+    JOIN ledger.payments AS p ON (p.tenant_id, p.id) = (h.tenant_id, h.payment_id)
+    WHERE (p.tenant_id, p.branch_id) = (tenant, branch)
+      AND h.released_at IS NULL
+  )
+$$;
+
+-- A branch keeps its currency while work is in flight on it (decision 66): open visits (checked
+-- first by currency_guard in 0004_ordering.sql, which runs alphabetically before this trigger and
+-- enforces READ COMMITTED), non-terminal payments (CREATED/PENDING), non-terminal refunds
+-- (REQUESTED/SENDING/UNKNOWN), or active holds. Debt on closed visits and unallocated amounts on
+-- finished payments no longer block: every historical record preserves its own currency and later
+-- manual settlements or refunds stay in that currency. SECURITY DEFINER: checks every ledger row
+-- regardless of caller role; if a BYPASSRLS role updates branches without qr.tenant, pins
+-- qr.tenant locally for the check and restores it before returning. Takes SELECT ... FOR UPDATE on
+-- the branch row inside the guard as a defence layer against concurrent writers.
+CREATE FUNCTION branches_currency_unsettled_guard() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog
+AS $$
+DECLARE
+  prev_tenant text;
+  pinned boolean := false;
+  unsettled boolean;
+BEGIN
+  IF NEW.currency IS NOT DISTINCT FROM OLD.currency THEN
+    RETURN NEW;
+  END IF;
+  IF public.current_tenant() IS NULL THEN
+    prev_tenant := current_setting('qr.tenant', true);
+    PERFORM set_config('qr.tenant', OLD.tenant_id::text, true);
+    pinned := true;
+  END IF;
+  -- Defence layer: lock the branch row FOR UPDATE before reading in-flight state.
+  PERFORM 1 FROM public.branches AS b
+  WHERE (b.tenant_id, b.id) = (OLD.tenant_id, OLD.id)
+  FOR UPDATE;
+  unsettled := ledger.branch_has_unsettled(OLD.tenant_id, OLD.id);
+  IF pinned THEN
+    PERFORM set_config('qr.tenant', coalesce(prev_tenant, ''), true);
+  END IF;
+  IF unsettled THEN
+    RAISE EXCEPTION 'branch currency cannot change while payment work is in flight'
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'branches_currency_unsettled';
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE TRIGGER currency_unsettled_guard BEFORE UPDATE OF currency ON branches
+  FOR EACH ROW EXECUTE FUNCTION branches_currency_unsettled_guard();
+
+-- The visit, locked FOR NO KEY UPDATE first when `lock` (lock order), with its historical
+-- currency (from its earliest round when it has one, else the branch currency) and time zone.
 CREATE FUNCTION ledger_visit(tenant uuid, visit uuid, lock boolean)
 RETURNS TABLE (branch_id uuid, point_id uuid, closed_at timestamptz, currency text,
   time_zone text)
@@ -1063,18 +1132,23 @@ BEGIN
     FOR NO KEY UPDATE;
   END IF;
   RETURN QUERY
-    SELECT v.branch_id, v.point_id, v.closed_at, b.currency, b.time_zone
+    SELECT v.branch_id, v.point_id, v.closed_at,
+           coalesce((SELECT r.currency FROM public.rounds AS r
+                     WHERE (r.tenant_id, r.visit_id) = (v.tenant_id, v.id)
+                     ORDER BY r.created_at, r.id LIMIT 1), b.currency),
+           b.time_zone
     FROM public.visits AS v
     JOIN public.branches AS b ON (b.tenant_id, b.id) = (v.tenant_id, v.branch_id)
     WHERE (v.tenant_id, v.id) = (tenant, visit);
 END
 $$;
 
--- The visit's rounds, oldest first, with what each owes (due, may be negative) and may still be
--- paid; locked FOR NO KEY UPDATE by id first when `lock` (after the visit).
+-- The visit's rounds, oldest first, with their historical currency, what each owes (due, may be
+-- negative) and may still be paid; locked FOR NO KEY UPDATE by id first when `lock` (after the
+-- visit).
 CREATE FUNCTION ledger_rounds(tenant uuid, visit uuid, lock boolean)
 RETURNS TABLE (id uuid, guest_id uuid, state text, number integer, total_minor bigint,
-  version integer, created_at timestamptz, due_minor bigint, payable_minor bigint)
+  currency text, version integer, created_at timestamptz, due_minor bigint, payable_minor bigint)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog
 AS $$
 BEGIN
@@ -1083,7 +1157,7 @@ BEGIN
     ORDER BY r.id FOR NO KEY UPDATE;
   END IF;
   RETURN QUERY
-    SELECT r.id, r.guest_id, r.state, r.number, r.total_minor, r.version, r.created_at,
+    SELECT r.id, r.guest_id, r.state, r.number, r.total_minor, r.currency, r.version, r.created_at,
            public.round_due(r.id), public.round_payable(r.id)
     FROM public.rounds AS r WHERE (r.tenant_id, r.visit_id) = (tenant, visit)
     ORDER BY r.created_at, r.id;
@@ -1129,9 +1203,9 @@ END
 $$;
 
 -- Locks a round after its visit for a manual refund, compares the version the caller read and
--- touches it (new version, feed). NULL when there is none.
+-- touches it (new version, feed). Returns the round's historical currency too. NULL when none.
 CREATE FUNCTION ledger_touch_round(tenant uuid, round uuid, expected_version integer)
-RETURNS TABLE (visit_id uuid, version integer)
+RETURNS TABLE (visit_id uuid, version integer, currency text)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog
 AS $$
 DECLARE
@@ -1148,7 +1222,7 @@ BEGIN
   END IF;
   UPDATE public.rounds AS x SET version = x.version WHERE (x.tenant_id, x.id) = (tenant, round)
   RETURNING * INTO rnd;
-  RETURN QUERY SELECT rnd.visit_id, rnd.version;
+  RETURN QUERY SELECT rnd.visit_id, rnd.version, rnd.currency;
 END
 $$;
 
@@ -1255,8 +1329,9 @@ END
 $$;
 
 -- The order side of the day-end report of a branch: its collections of the business day by
--- source, method and lateness, and for its rounds of that day what may still be paid and the
--- refund debt (rounds that owe less than nothing). NULL for a branch of another tenant.
+-- source, method, historical round currency and lateness, and for its rounds of that day what may
+-- still be paid and the refund debt (rounds that owe less than nothing), each grouped by round
+-- currency so currencies are never mixed. NULL for a branch of another tenant.
 CREATE FUNCTION ledger_day_orders(tenant uuid, branch uuid, day date) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
 AS $$
@@ -1264,19 +1339,31 @@ AS $$
                             WHERE (b.tenant_id, b.id) = (tenant, branch)) THEN jsonb_build_object(
     'settlements', coalesce((
       SELECT jsonb_agg(jsonb_build_object('source', x.source, 'method', x.method,
-          'afterClose', x.after_close, 'count', x.n, 'amountMinor', x.total)
-        ORDER BY x.source, x.method, x.after_close)
-      FROM (SELECT s.source, s.method, s.after_close, count(*) AS n,
+          'currency', x.currency, 'afterClose', x.after_close, 'count', x.n,
+          'amountMinor', x.total)
+        ORDER BY x.source, x.method, x.currency, x.after_close)
+      FROM (SELECT s.source, s.method, r.currency, s.after_close, count(*) AS n,
                    sum(s.amount_minor)::bigint AS total
             FROM public.round_settlements AS s
             JOIN public.rounds AS r ON (r.tenant_id, r.id) = (s.tenant_id, s.round_id)
             WHERE s.tenant_id = tenant AND s.business_day = day AND r.branch_id = branch
-            GROUP BY s.source, s.method, s.after_close) AS x), '[]'),
-    'payableMinor', coalesce((SELECT sum(public.round_payable(r.id)) FROM public.rounds AS r
-      WHERE (r.tenant_id, r.branch_id, r.business_day) = (tenant, branch, day)), 0)::bigint,
-    'refundDebtMinor', coalesce((SELECT sum(greatest(-public.round_due(r.id), 0))
-      FROM public.rounds AS r
-      WHERE (r.tenant_id, r.branch_id, r.business_day) = (tenant, branch, day)), 0)::bigint) END
+            GROUP BY s.source, s.method, r.currency, s.after_close) AS x), '[]'),
+    'payable', coalesce((
+      SELECT jsonb_agg(jsonb_build_object('currency', x.currency, 'amountMinor', x.total)
+        ORDER BY x.currency)
+      FROM (SELECT r.currency, sum(public.round_payable(r.id))::bigint AS total
+            FROM public.rounds AS r
+            WHERE (r.tenant_id, r.branch_id, r.business_day) = (tenant, branch, day)
+            GROUP BY r.currency
+            HAVING sum(public.round_payable(r.id)) > 0) AS x), '[]'),
+    'refundDebt', coalesce((
+      SELECT jsonb_agg(jsonb_build_object('currency', x.currency, 'amountMinor', x.total)
+        ORDER BY x.currency)
+      FROM (SELECT r.currency, sum(greatest(-public.round_due(r.id), 0))::bigint AS total
+            FROM public.rounds AS r
+            WHERE (r.tenant_id, r.branch_id, r.business_day) = (tenant, branch, day)
+            GROUP BY r.currency
+            HAVING sum(greatest(-public.round_due(r.id), 0)) > 0) AS x), '[]')) END
 $$;
 
 -- The visit, locked FOR NO KEY UPDATE unless another transaction holds it (SKIP LOCKED): whether
@@ -1316,6 +1403,7 @@ ALTER FUNCTION ledger_waiting_rounds(integer) OWNER TO qr_directory;
 REVOKE CREATE ON SCHEMA public FROM qr_directory;
 
 REVOKE ALL ON FUNCTION round_payable(uuid), visit_payable(uuid),
+  branches_currency_unsettled_guard(),
   ledger_visit(uuid, uuid, boolean), ledger_try_visit(uuid, uuid),
   ledger_rounds(uuid, uuid, boolean),
   ledger_settle(uuid, uuid, uuid, bigint, boolean, timestamptz, date),

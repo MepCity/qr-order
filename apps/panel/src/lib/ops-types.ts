@@ -201,6 +201,7 @@ export interface VisitDto {
 
 export interface OpenVisitRowDto extends VisitDto {
   readonly pointLabel: LocalizedText;
+  readonly currency?: Currency;
   readonly rounds: number;
   readonly awaitingRounds: number;
   readonly liveTickets: number;
@@ -218,6 +219,7 @@ export interface OpenVisitsDto {
 export interface VisitDetailDto {
   readonly seq: number;
   readonly visit: VisitDto;
+  readonly currency?: Currency;
   readonly spendMinor: number;
   readonly dueMinor: number;
   readonly payableMinor: number;

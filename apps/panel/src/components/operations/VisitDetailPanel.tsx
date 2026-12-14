@@ -176,7 +176,12 @@ export function VisitDetailPanel({
                     </>
                   )}
                 </span>
-                <strong>{i18n.money(p.capturedMinor ?? p.amountMinor, p.currency)}</strong>
+                <strong>
+                  {i18n.money(
+                    p.capturedMinor ?? p.amountMinor,
+                    p.capturedMinor !== null ? (p.capturedCurrency ?? p.currency) : p.currency,
+                  )}
+                </strong>
               </li>
             ))}
           </ul>

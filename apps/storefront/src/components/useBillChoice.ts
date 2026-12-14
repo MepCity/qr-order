@@ -6,32 +6,38 @@ import type { MessageKey } from '../i18n/messages';
 import type { GuestBillDto } from './guestPayApi';
 import {
   checkCustomAmount,
-  choiceAvailable,
   minorToPayInput,
   payRequestFor,
+  reconcileBillChoice,
   type BillPayChoice,
   type PayRequestBody,
 } from './payAmounts';
 
-const ORDER: readonly BillPayChoice[] = ['own', 'table', 'custom'];
-
 /**
  * The guest's pay choice in the bill sheet. Amounts come from the bill (payAmounts.ts). A typed
  * amount is the guest's own text: never refilled when emptied, checked on blur and on submit.
- * When a reloaded bill changes the amount of the chosen option, the guest is told.
+ * When a reloaded bill changes the amount of the chosen option, the guest is told; when the
+ * chosen scope becomes unavailable, the choice is cleared rather than silently widened.
  */
 export function useBillChoice(bill: GuestBillDto | null, locale: string) {
-  const [choice, setChoice] = useState<BillPayChoice>('own');
+  const [choice, setChoice] = useState<BillPayChoice | null>(null);
   const [customInput, setCustomInput] = useState('');
   const [customError, setCustomError] = useState<MessageKey | null>(null);
   const [changedTo, setChangedTo] = useState<number | null>(null);
+  const [scopeCleared, setScopeCleared] = useState<BillPayChoice | null>(null);
   const separator = useMemo(() => decimalSeparator(locale), [locale]);
+  const hadBillRef = useRef(false);
   const shown = useRef<{ choice: BillPayChoice; amount: number } | null>(null);
 
   useEffect(() => {
-    if (!bill || choiceAvailable(choice, bill)) return;
-    const next = ORDER.find((c) => choiceAvailable(c, bill));
-    if (next) setChoice(next);
+    if (!bill) return;
+    const next = reconcileBillChoice(choice, bill, hadBillRef.current);
+    hadBillRef.current = true;
+    if (next.choice !== choice) setChoice(next.choice);
+    if (next.clearedFrom !== null) {
+      setScopeCleared(next.clearedFrom);
+      setChangedTo(null);
+    }
   }, [bill, choice]);
 
   const customCheck = bill && customInput.trim() ? checkCustomAmount(customInput, bill) : null;
@@ -40,10 +46,11 @@ export function useBillChoice(bill: GuestBillDto | null, locale: string) {
     : null;
 
   // own / table: an amount that changed under the guest's eyes is announced before they pay.
-  const fixedAmount = choice === 'custom' ? null : (request?.amountMinor ?? null);
+  const fixedAmount =
+    choice === 'custom' || choice === null ? null : (request?.amountMinor ?? null);
   useEffect(() => {
     const before = shown.current;
-    if (fixedAmount === null) {
+    if (fixedAmount === null || choice === null || choice === 'custom') {
       shown.current = null;
       return;
     }
@@ -56,6 +63,7 @@ export function useBillChoice(bill: GuestBillDto | null, locale: string) {
   const selectChoice = useCallback(
     (next: BillPayChoice) => {
       setChoice(next);
+      setScopeCleared(null);
       setChangedTo(null);
       setCustomError(null);
       if (next === 'custom' && bill && customInput === '') {
@@ -87,7 +95,7 @@ export function useBillChoice(bill: GuestBillDto | null, locale: string) {
 
   /** The request to send now, or null with the reason shown next to the amount field. */
   const submitRequest = useCallback((): PayRequestBody | null => {
-    if (!bill) return null;
+    if (!bill || choice === null) return null;
     if (choice === 'custom') {
       const check = checkCustomAmount(customInput, bill);
       if (!check.ok) {
@@ -96,6 +104,7 @@ export function useBillChoice(bill: GuestBillDto | null, locale: string) {
       }
     }
     setChangedTo(null);
+    setScopeCleared(null);
     return request;
   }, [bill, choice, customInput, request]);
 
@@ -104,6 +113,7 @@ export function useBillChoice(bill: GuestBillDto | null, locale: string) {
     customInput,
     customError,
     changedTo,
+    scopeCleared,
     request,
     selectChoice,
     changeCustom,

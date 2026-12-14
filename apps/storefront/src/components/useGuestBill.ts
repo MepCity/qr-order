@@ -120,6 +120,7 @@ export function useGuestBill(opts: {
     code,
     slot,
     token,
+    bill,
     localMode,
     onSessionEnded,
     onSettled: handleSettled,

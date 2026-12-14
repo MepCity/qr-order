@@ -69,28 +69,46 @@ describe('day report CSV formatting', () => {
     branchId: randomUUID(),
     businessDay: '2026-12-14',
     currentBusinessDay: '2026-12-14',
-    currency: 'TRY',
     settlements: [
-      { source: 'PROVIDER', method: 'ONLINE', afterClose: false, count: 2, amountMinor: 36000 },
-      { source: 'MANUAL', method: 'CASH', afterClose: true, count: 1, amountMinor: 5050 },
+      {
+        source: 'PROVIDER',
+        method: 'ONLINE',
+        currency: 'TRY',
+        afterClose: false,
+        count: 2,
+        amountMinor: 36000,
+      },
+      {
+        source: 'MANUAL',
+        method: 'CASH',
+        currency: 'TRY',
+        afterClose: true,
+        count: 1,
+        amountMinor: 5050,
+      },
     ],
-    payableMinor: 12000,
-    refundDebtMinor: 2500,
-    captures: {
-      count: 2,
-      amountMinor: 36000,
-      requestedMinor: 36000,
-      unallocatedMinor: 0,
-      afterCloseMinor: 0,
-      lateCount: 0,
-      mismatchCount: 0,
-      otherCurrencyCount: 0,
-    },
+    payable: [{ currency: 'TRY', amountMinor: 12000 }],
+    refundDebt: [{ currency: 'TRY', amountMinor: 2500 }],
+    captures: [
+      {
+        currency: 'TRY',
+        count: 2,
+        amountMinor: 36000,
+        requestedCount: 2,
+        requestedMinor: 36000,
+        unallocatedMinor: 0,
+        afterCloseMinor: 0,
+        lateCount: 0,
+        mismatchCount: 0,
+        otherCurrencyCount: 0,
+      },
+    ],
     refunds: [
       { source: 'PROVIDER', method: 'ONLINE', currency: 'TRY', count: 1, amountMinor: 10000 },
     ],
-    pendingPayments: { count: 1, amountMinor: 5000 },
-    pendingRefunds: { count: 0, amountMinor: 0 },
+    failedRefunds: [],
+    pendingPayments: [{ currency: 'TRY', count: 1, amountMinor: 5000 }],
+    pendingRefunds: [],
     stuckRefunds: [],
     unallocated: [],
   });
@@ -112,18 +130,127 @@ describe('day report CSV formatting', () => {
   });
 
   it('writes commas and decimal points for en, and keeps a negative amount a number', () => {
-    const negative: DayReportDto = { ...report(), payableMinor: -12000 };
+    const negative: DayReportDto = {
+      ...report(),
+      payable: [{ currency: 'TRY', amountMinor: -12000 }],
+    };
     const csv = formatDayReportCsv(negative, 'Kadıköy, Moda', 'en');
     expect(csv.startsWith('\uFEFFsection,key,source,method,currency,count,amount,note\r\n')).toBe(
       true,
     );
-    expect(csv).toContain('META,branch,,,TRY,,,"Kadıköy, Moda"');
+    expect(csv).toContain('META,branch,,,,,,"Kadıköy, Moda"');
     expect(csv).toContain('SETTLEMENT,in_visit,PROVIDER,ONLINE,TRY,2,360.00,');
     expect(csv).toContain('BALANCE,payable,,,TRY,,-120.00,');
     expect(csv).not.toContain("'-120");
     const tr = formatDayReportCsv(negative, 'Moda', 'tr');
     expect(tr).toContain('BALANCE;payable;;;TRY;;-120,00;');
     expect(tr).not.toContain("'-120");
+  });
+
+  it('keeps 100 TRY and 50 EUR as separate rows across every section (F-3)', () => {
+    const mixed: DayReportDto = {
+      branchId: randomUUID(),
+      businessDay: '2026-12-14',
+      currentBusinessDay: '2026-12-14',
+      settlements: [
+        {
+          source: 'MANUAL',
+          method: 'CASH',
+          currency: 'EUR',
+          afterClose: false,
+          count: 1,
+          amountMinor: 5000,
+        },
+        {
+          source: 'MANUAL',
+          method: 'CASH',
+          currency: 'TRY',
+          afterClose: false,
+          count: 1,
+          amountMinor: 10000,
+        },
+      ],
+      payable: [
+        { currency: 'EUR', amountMinor: 5000 },
+        { currency: 'TRY', amountMinor: 10000 },
+      ],
+      refundDebt: [
+        { currency: 'EUR', amountMinor: 2000 },
+        { currency: 'TRY', amountMinor: 4000 },
+      ],
+      captures: [
+        {
+          currency: 'EUR',
+          count: 2,
+          amountMinor: 15000,
+          requestedCount: 1,
+          requestedMinor: 10000,
+          unallocatedMinor: 5000,
+          afterCloseMinor: 0,
+          lateCount: 0,
+          mismatchCount: 1,
+          otherCurrencyCount: 1,
+        },
+        {
+          currency: 'TRY',
+          count: 1,
+          amountMinor: 10000,
+          requestedCount: 1,
+          requestedMinor: 10000,
+          unallocatedMinor: 0,
+          afterCloseMinor: 0,
+          lateCount: 0,
+          mismatchCount: 0,
+          otherCurrencyCount: 0,
+        },
+      ],
+      refunds: [
+        { source: 'PROVIDER', method: 'ONLINE', currency: 'EUR', count: 1, amountMinor: 5000 },
+        { source: 'MANUAL', method: 'CASH', currency: 'TRY', count: 1, amountMinor: 10000 },
+      ],
+      failedRefunds: [
+        { source: 'PROVIDER', method: 'ONLINE', currency: 'EUR', count: 1, amountMinor: 1500 },
+      ],
+      pendingPayments: [
+        { currency: 'EUR', count: 1, amountMinor: 5000 },
+        { currency: 'TRY', count: 1, amountMinor: 10000 },
+      ],
+      pendingRefunds: [
+        { currency: 'EUR', state: 'REQUESTED', count: 1, amountMinor: 5000 },
+        { currency: 'TRY', state: 'UNKNOWN', count: 1, amountMinor: 10000 },
+      ],
+      stuckRefunds: [
+        {
+          refundId: 'ref-eur',
+          paymentId: 'pay-eur',
+          amountMinor: 5000,
+          currency: 'EUR',
+          completedAt: '2026-12-14T10:00:00Z',
+        },
+      ],
+      unallocated: [{ paymentId: 'pay-eur', amountMinor: 5000, currency: 'EUR' }],
+    };
+    const csv = formatDayReportCsv(mixed, 'Moda', 'tr');
+    expect(csv).toContain('SETTLEMENT;in_visit;MANUAL;CASH;EUR;1;50,00;');
+    expect(csv).toContain('SETTLEMENT;in_visit;MANUAL;CASH;TRY;1;100,00;');
+    expect(csv).toContain('CAPTURES;captured;PROVIDER;ONLINE;EUR;2;150,00;');
+    expect(csv).toContain('CAPTURES;requested;PROVIDER;ONLINE;EUR;1;100,00;');
+    expect(csv).toContain('CAPTURES;other_currency;PROVIDER;ONLINE;EUR;1;;');
+    expect(csv).toContain('CAPTURES;captured;PROVIDER;ONLINE;TRY;1;100,00;');
+    expect(csv).toContain('CAPTURES;requested;PROVIDER;ONLINE;TRY;1;100,00;');
+    expect(csv).toContain('REFUND;completed;PROVIDER;ONLINE;EUR;1;50,00;');
+    expect(csv).toContain('REFUND;completed;MANUAL;CASH;TRY;1;100,00;');
+    expect(csv).toContain('REFUND;failed;PROVIDER;ONLINE;EUR;1;15,00;');
+    expect(csv).toContain('BALANCE;payable;;;EUR;;50,00;');
+    expect(csv).toContain('BALANCE;payable;;;TRY;;100,00;');
+    expect(csv).toContain('BALANCE;refund_debt;;;EUR;;20,00;');
+    expect(csv).toContain('BALANCE;refund_debt;;;TRY;;40,00;');
+    expect(csv).toContain('PENDING;payments;PROVIDER;ONLINE;EUR;1;50,00;');
+    expect(csv).toContain('PENDING;payments;PROVIDER;ONLINE;TRY;1;100,00;');
+    expect(csv).toContain('PENDING;refunds_requested;PROVIDER;ONLINE;EUR;1;50,00;');
+    expect(csv).toContain('PENDING;refunds_unknown;PROVIDER;ONLINE;TRY;1;100,00;');
+    expect(csv).toContain('STUCK_REFUND;ref-eur;PROVIDER;ONLINE;EUR;1;50,00;pay-eur');
+    expect(csv).toContain('UNALLOCATED;pay-eur;PROVIDER;ONLINE;EUR;1;50,00;');
   });
 
   it('names the file after the branch and the day', () => {

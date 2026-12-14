@@ -90,6 +90,8 @@ export const trCommon = {
   'error.BRANCH_FIXED': 'Alan veya servis noktasının bağlı olduğu şube değiştirilemez.',
   'error.AREA_BRANCH_MISMATCH': 'Servis noktasının alanı kendi şubesinde olmalıdır.',
   'error.CURRENCY_LOCKED': 'Şubede açık ziyaret varken para birimi değiştirilemez.',
+  'error.CURRENCY_UNSETTLED':
+    'Şubede ödenmemiş bakiye, iade borcu veya süren ödeme/iade varken para birimi değiştirilemez.',
   'error.OPEN_VISITS':
     'Altında açık ziyaret bulunduğu için bu kayıt arşivlenemez. Önce açık ziyaretleri kapatın.',
   'error.PARENT_ARCHIVED':

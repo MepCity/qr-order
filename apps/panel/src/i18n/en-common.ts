@@ -91,6 +91,8 @@ export const enCommon: Readonly<Record<keyof typeof trCommon, Message>> = {
   'error.BRANCH_FIXED': 'An area or service point cannot be moved to another branch.',
   'error.AREA_BRANCH_MISMATCH': 'A service point area must belong to the same branch.',
   'error.CURRENCY_LOCKED': 'Branch currency cannot change while visits are open.',
+  'error.CURRENCY_UNSETTLED':
+    'Branch currency cannot change while unsettled balances, refund debts, or open payments/refunds remain.',
   'error.OPEN_VISITS':
     'Cannot archive while there are open visits underneath. Close open visits first.',
   'error.PARENT_ARCHIVED': 'Cannot create, move, or restore under an archived parent.',

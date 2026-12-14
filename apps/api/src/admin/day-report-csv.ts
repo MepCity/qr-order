@@ -3,8 +3,14 @@ import { CURRENCIES, CURRENCY_MINOR_DIGITS, type Currency } from '@qr/domain';
 export interface DayReportSettlementDto {
   readonly source: string;
   readonly method: string;
+  readonly currency: string;
   readonly afterClose: boolean;
   readonly count: number;
+  readonly amountMinor: number;
+}
+
+export interface DayReportBalanceDto {
+  readonly currency: string;
   readonly amountMinor: number;
 }
 
@@ -17,8 +23,10 @@ export interface DayReportRefundDto {
 }
 
 export interface DayReportCapturesDto {
+  readonly currency: string;
   readonly count: number;
   readonly amountMinor: number;
+  readonly requestedCount: number;
   readonly requestedMinor: number;
   readonly unallocatedMinor: number;
   readonly afterCloseMinor: number;
@@ -27,7 +35,15 @@ export interface DayReportCapturesDto {
   readonly otherCurrencyCount: number;
 }
 
-export interface DayReportPendingDto {
+export interface DayReportPendingPaymentDto {
+  readonly currency: string;
+  readonly count: number;
+  readonly amountMinor: number;
+}
+
+export interface DayReportPendingRefundDto {
+  readonly currency: string;
+  readonly state: string;
   readonly count: number;
   readonly amountMinor: number;
 }
@@ -51,14 +67,14 @@ export interface DayReportDto {
   readonly businessDay: string;
   /** The branch's business day now (the report's day when `day` was omitted). */
   readonly currentBusinessDay: string;
-  readonly currency: Currency;
   readonly settlements: readonly DayReportSettlementDto[];
-  readonly payableMinor: number;
-  readonly refundDebtMinor: number;
-  readonly captures: DayReportCapturesDto;
+  readonly payable: readonly DayReportBalanceDto[];
+  readonly refundDebt: readonly DayReportBalanceDto[];
+  readonly captures: readonly DayReportCapturesDto[];
   readonly refunds: readonly DayReportRefundDto[];
-  readonly pendingPayments: DayReportPendingDto;
-  readonly pendingRefunds: DayReportPendingDto;
+  readonly failedRefunds: readonly DayReportRefundDto[];
+  readonly pendingPayments: readonly DayReportPendingPaymentDto[];
+  readonly pendingRefunds: readonly DayReportPendingRefundDto[];
   readonly stuckRefunds: readonly DayReportStuckRefundDto[];
   readonly unallocated: readonly DayReportUnallocatedDto[];
 }
@@ -138,13 +154,12 @@ export function formatDayReportCsv(
   branchName: string,
   locale: CsvLocale = 'tr',
 ): string {
-  const cur = report.currency;
-  const money = (minor: number, currency: string = cur): Amount => ({ minor, currency });
+  const money = (minor: number, currency: string): Amount => ({ minor, currency });
   const row = (cells: readonly Cell[]) =>
     cells.map((cell) => renderCell(cell, locale)).join(DIALECTS[locale].separator);
   const lines: string[] = [
     row(['section', 'key', 'source', 'method', 'currency', 'count', 'amount', 'note']),
-    row(['META', 'branch', '', '', cur, '', '', branchName]),
+    row(['META', 'branch', '', '', '', '', '', branchName]),
     row(['META', 'businessDay', '', '', '', '', '', report.businessDay]),
   ];
   for (const s of report.settlements) {
@@ -154,23 +169,69 @@ export function formatDayReportCsv(
         s.afterClose ? 'after_close' : 'in_visit',
         s.source,
         s.method,
-        cur,
+        s.currency,
         s.count,
-        money(s.amountMinor),
+        money(s.amountMinor, s.currency),
         '',
       ]),
     );
   }
-  const c = report.captures;
-  lines.push(
-    row(['CAPTURES', 'captured', 'PROVIDER', 'ONLINE', cur, c.count, money(c.amountMinor), '']),
-    row(['CAPTURES', 'requested', 'PROVIDER', 'ONLINE', cur, c.count, money(c.requestedMinor), '']),
-    row(['CAPTURES', 'unallocated', 'PROVIDER', 'ONLINE', cur, '', money(c.unallocatedMinor), '']),
-    row(['CAPTURES', 'after_close', 'PROVIDER', 'ONLINE', cur, '', money(c.afterCloseMinor), '']),
-    row(['CAPTURES', 'late', 'PROVIDER', 'ONLINE', cur, c.lateCount, '', '']),
-    row(['CAPTURES', 'mismatch', 'PROVIDER', 'ONLINE', cur, c.mismatchCount, '', '']),
-    row(['CAPTURES', 'other_currency', 'PROVIDER', 'ONLINE', '', c.otherCurrencyCount, '', '']),
-  );
+  for (const c of report.captures) {
+    lines.push(
+      row([
+        'CAPTURES',
+        'captured',
+        'PROVIDER',
+        'ONLINE',
+        c.currency,
+        c.count,
+        money(c.amountMinor, c.currency),
+        '',
+      ]),
+      row([
+        'CAPTURES',
+        'requested',
+        'PROVIDER',
+        'ONLINE',
+        c.currency,
+        c.requestedCount,
+        money(c.requestedMinor, c.currency),
+        '',
+      ]),
+      row([
+        'CAPTURES',
+        'unallocated',
+        'PROVIDER',
+        'ONLINE',
+        c.currency,
+        '',
+        money(c.unallocatedMinor, c.currency),
+        '',
+      ]),
+      row([
+        'CAPTURES',
+        'after_close',
+        'PROVIDER',
+        'ONLINE',
+        c.currency,
+        '',
+        money(c.afterCloseMinor, c.currency),
+        '',
+      ]),
+      row(['CAPTURES', 'late', 'PROVIDER', 'ONLINE', c.currency, c.lateCount, '', '']),
+      row(['CAPTURES', 'mismatch', 'PROVIDER', 'ONLINE', c.currency, c.mismatchCount, '', '']),
+      row([
+        'CAPTURES',
+        'other_currency',
+        'PROVIDER',
+        'ONLINE',
+        c.currency,
+        c.otherCurrencyCount,
+        '',
+        '',
+      ]),
+    );
+  }
   for (const r of report.refunds) {
     lines.push(
       row([
@@ -185,30 +246,58 @@ export function formatDayReportCsv(
       ]),
     );
   }
-  lines.push(
-    row(['BALANCE', 'payable', '', '', cur, '', money(report.payableMinor), '']),
-    row(['BALANCE', 'refund_debt', '', '', cur, '', money(report.refundDebtMinor), '']),
-    row([
-      'PENDING',
-      'payments',
-      'PROVIDER',
-      'ONLINE',
-      cur,
-      report.pendingPayments.count,
-      money(report.pendingPayments.amountMinor),
-      '',
-    ]),
-    row([
-      'PENDING',
-      'refunds',
-      'PROVIDER',
-      'ONLINE',
-      cur,
-      report.pendingRefunds.count,
-      money(report.pendingRefunds.amountMinor),
-      '',
-    ]),
-  );
+  for (const r of report.failedRefunds) {
+    lines.push(
+      row([
+        'REFUND',
+        'failed',
+        r.source,
+        r.method,
+        r.currency,
+        r.count,
+        money(r.amountMinor, r.currency),
+        '',
+      ]),
+    );
+  }
+  for (const b of report.payable) {
+    lines.push(
+      row(['BALANCE', 'payable', '', '', b.currency, '', money(b.amountMinor, b.currency), '']),
+    );
+  }
+  for (const b of report.refundDebt) {
+    lines.push(
+      row(['BALANCE', 'refund_debt', '', '', b.currency, '', money(b.amountMinor, b.currency), '']),
+    );
+  }
+  for (const p of report.pendingPayments) {
+    lines.push(
+      row([
+        'PENDING',
+        'payments',
+        'PROVIDER',
+        'ONLINE',
+        p.currency,
+        p.count,
+        money(p.amountMinor, p.currency),
+        '',
+      ]),
+    );
+  }
+  for (const p of report.pendingRefunds) {
+    lines.push(
+      row([
+        'PENDING',
+        `refunds_${p.state.toLowerCase()}`,
+        'PROVIDER',
+        'ONLINE',
+        p.currency,
+        p.count,
+        money(p.amountMinor, p.currency),
+        '',
+      ]),
+    );
+  }
   for (const s of report.stuckRefunds) {
     lines.push(
       row([

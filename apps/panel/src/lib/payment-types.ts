@@ -167,8 +167,14 @@ export interface PaymentAccountSummaryDto {
 export interface DayReportSettlementDto {
   readonly source: string;
   readonly method: string;
+  readonly currency: string;
   readonly afterClose: boolean;
   readonly count: number;
+  readonly amountMinor: number;
+}
+
+export interface DayReportBalanceDto {
+  readonly currency: string;
   readonly amountMinor: number;
 }
 
@@ -181,8 +187,10 @@ export interface DayReportRefundDto {
 }
 
 export interface DayReportCapturesDto {
+  readonly currency: string;
   readonly count: number;
   readonly amountMinor: number;
+  readonly requestedCount: number;
   readonly requestedMinor: number;
   readonly unallocatedMinor: number;
   readonly afterCloseMinor: number;
@@ -191,7 +199,15 @@ export interface DayReportCapturesDto {
   readonly otherCurrencyCount: number;
 }
 
-export interface DayReportPendingDto {
+export interface DayReportPendingPaymentDto {
+  readonly currency: string;
+  readonly count: number;
+  readonly amountMinor: number;
+}
+
+export interface DayReportPendingRefundDto {
+  readonly currency: string;
+  readonly state: RefundState;
   readonly count: number;
   readonly amountMinor: number;
 }
@@ -214,14 +230,14 @@ export interface DayReportDto {
   readonly branchId: string;
   readonly businessDay: string;
   readonly currentBusinessDay: string;
-  readonly currency: Currency;
   readonly settlements: readonly DayReportSettlementDto[];
-  readonly payableMinor: number;
-  readonly refundDebtMinor: number;
-  readonly captures: DayReportCapturesDto;
+  readonly payable: readonly DayReportBalanceDto[];
+  readonly refundDebt: readonly DayReportBalanceDto[];
+  readonly captures: readonly DayReportCapturesDto[];
   readonly refunds: readonly DayReportRefundDto[];
-  readonly pendingPayments: DayReportPendingDto;
-  readonly pendingRefunds: DayReportPendingDto;
+  readonly failedRefunds: readonly DayReportRefundDto[];
+  readonly pendingPayments: readonly DayReportPendingPaymentDto[];
+  readonly pendingRefunds: readonly DayReportPendingRefundDto[];
   readonly stuckRefunds: readonly DayReportStuckRefundDto[];
   readonly unallocated: readonly DayReportUnallocatedDto[];
 }

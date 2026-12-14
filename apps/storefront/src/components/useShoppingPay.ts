@@ -62,7 +62,13 @@ export function useShoppingPay(
     // Shown once per payment, when no sheet is open: the guest decides to continue or cancel
     // (never sent to the provider again without asking).
     if (!activePayment || panel !== null || prompted.current === activePayment.id) return;
-    if (phase !== 'resume' && phase !== 'pending' && phase !== 'refused' && phase !== 'cancelling')
+    if (
+      phase !== 'waiting' &&
+      phase !== 'resume' &&
+      phase !== 'pending' &&
+      phase !== 'refused' &&
+      phase !== 'cancelling'
+    )
       return;
     prompted.current = activePayment.id;
     const prepaid = activePayment.scope === 'ROUND' && activePayment.roundId === receiptId;
@@ -89,8 +95,9 @@ export function useShoppingPay(
     () => (receiptId ? bill?.own.find((r) => r.roundId === receiptId) : undefined),
     [receiptId, bill],
   );
-  // What is owed comes from the API; the sheet then offers what can be paid right now.
-  const canPayBill = !!bill && bill.online && bill.tablePayableMinor > 0;
+  // What is owed comes from the API; keep the bill button visible while an own payment is open.
+  const hasOpenPayment = activePayment !== null && phase !== null && phase !== 'done';
+  const canPayBill = !!bill && bill.online && (bill.tablePayableMinor > 0 || hasOpenPayment);
 
   return {
     dock: {

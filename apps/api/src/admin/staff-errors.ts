@@ -44,6 +44,7 @@ const KNOWN_CONSTRAINTS: Readonly<Record<string, ApiError>> = {
   service_points_branch_fixed: new ApiError(409, 'BRANCH_FIXED'),
   service_points_tenant_id_branch_id_area_id_fkey: new ApiError(409, 'AREA_BRANCH_MISMATCH'),
   branches_currency_open_visit: new ApiError(409, 'CURRENCY_LOCKED'),
+  branches_currency_unsettled: new ApiError(409, 'CURRENCY_UNSETTLED'),
   branches_currency_read_committed: new ApiError(409, 'TRY_AGAIN', undefined, 1),
   // hierarchy_archive_guard (0004_ordering.sql): an open visit under the row being archived.
   brands_open_visit: new ApiError(409, 'OPEN_VISITS'),

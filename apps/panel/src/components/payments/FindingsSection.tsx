@@ -34,9 +34,11 @@ export type FindingsScope =
 export function FindingsSection({
   scope,
   canResolve,
+  onResolved,
 }: {
   readonly scope: FindingsScope;
   readonly canResolve: boolean;
+  readonly onResolved?: () => Promise<void>;
 }) {
   const { i18n } = useI18n();
   const account = scope.kind === 'account';
@@ -48,7 +50,9 @@ export function FindingsSection({
   });
   const [resolving, setResolving] = useState<AdminRefundDto | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
-  const reload = useCallback(() => list.reload(), [list]);
+  const reload = useCallback(async () => {
+    await Promise.all([list.reload(), onResolved?.()]);
+  }, [list, onResolved]);
   const actions = usePaymentsActions(() => null, reload);
 
   const openResolve = async (paymentId: string, refundId: string) => {
@@ -61,7 +65,10 @@ export function FindingsSection({
       );
       const refund = data.refunds.find((r) => r.id === refundId && r.state === 'UNKNOWN');
       if (refund) setResolving(refund);
-      else actions.setNotice(i18n.t('finding.resolveGone'));
+      else {
+        actions.setNotice(i18n.t('finding.resolveGone'));
+        await reload();
+      }
     } catch (err) {
       actions.setActionError(err);
     } finally {

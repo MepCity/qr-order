@@ -100,6 +100,11 @@ export type PaymentEventState = (typeof PAYMENT_EVENT_STATES)[number];
  * decision 59). REFUND_UNRESOLVED: an UNKNOWN refund the service cannot settle by asking (no refund
  * lookup, or the lookup fails); staff resolve it (decision 60). HOOK_BACKLOG: the account's
  * unprocessed notifications reached their cap; the endpoint answers 429 until they drain.
+ * DUPLICATE_PROVIDER_REF: multiple distinct successful provider references matched one local
+ * payment or refund. PROVIDER_PENDING_STALE: a provider record stayed PENDING past the bounded
+ * reconciliation deferral window (24 h after the UTC day ended). RECONCILIATION_GAP: claim_
+ * reconciliation moved past unreconciled days beyond the catch-up window. PROVIDER_DATA_MISSING:
+ * a provider's successful record lacked amountMinor or currency during reconciliation.
  */
 export const FINDING_KINDS = Object.freeze([
   'MISSING_PROVIDER',
@@ -113,6 +118,10 @@ export const FINDING_KINDS = Object.freeze([
   'ACCOUNT_UNUSABLE',
   'REFUND_UNRESOLVED',
   'HOOK_BACKLOG',
+  'DUPLICATE_PROVIDER_REF',
+  'PROVIDER_PENDING_STALE',
+  'RECONCILIATION_GAP',
+  'PROVIDER_DATA_MISSING',
 ] as const);
 export type FindingKind = (typeof FINDING_KINDS)[number];
 

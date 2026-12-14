@@ -27,7 +27,7 @@ export function BillScopeSelector({
   onSplitToggle,
 }: {
   readonly bill: GuestBillDto;
-  readonly choice: BillPayChoice;
+  readonly choice: BillPayChoice | null;
   readonly customInput: string;
   readonly customError: MessageKey | null;
   readonly splitPeople: string;

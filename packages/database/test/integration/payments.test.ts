@@ -521,12 +521,19 @@ describe('the payments service', () => {
           { ourAmountMinor: 5000, theirAmountMinor: 5000, currency: 'TRY', theirCurrency: 'EUR' },
         ],
       ]);
-      // The day-end report counts it apart from the branch's currency.
+      // The day-end report keeps the EUR capture and its pending refund under EUR, never TRY.
       const report = await staffCall('ledger.day_report($1, $2::date)', [
         g.branch,
         (await paymentRow(w, p.id)).captured_day,
       ]);
-      expect(report.captures.otherCurrencyCount).toBeGreaterThanOrEqual(1);
+      const eurCapture = report.captures.find((c: Json) => c.currency === 'EUR');
+      expect(eurCapture).toBeDefined();
+      expect(eurCapture.otherCurrencyCount).toBeGreaterThanOrEqual(1);
+      const eurPending = report.pendingRefunds.find(
+        (r: Json) => r.currency === 'EUR' && r.state === 'REQUESTED',
+      );
+      expect(eurPending).toBeDefined();
+      expect(eurPending.amountMinor).toBeGreaterThanOrEqual(5000);
     });
 
     it('a capture names its amount and currency', async () => {
@@ -1236,11 +1243,14 @@ describe('what staff read', () => {
     const report = await staffCall('ledger.day_report($1, $2::date)', [g.branch, day]);
     expect(report).toMatchObject({ branchId: g.branch, businessDay: day });
     const online = report.settlements.find(
-      (s: Json) => s.source === 'PROVIDER' && s.method === 'ONLINE' && !s.afterClose,
+      (s: Json) =>
+        s.source === 'PROVIDER' && s.method === 'ONLINE' && s.currency === 'TRY' && !s.afterClose,
     );
     expect(online.amountMinor).toBeGreaterThanOrEqual(20000);
-    expect(report.captures.amountMinor).toBeGreaterThanOrEqual(20000);
-    expect(report.pendingPayments.count).toBeGreaterThanOrEqual(1);
+    const tryCap = report.captures.find((c: Json) => c.currency === 'TRY');
+    expect(tryCap.amountMinor).toBeGreaterThanOrEqual(20000);
+    const tryPending = report.pendingPayments.find((c: Json) => c.currency === 'TRY');
+    expect(tryPending.count).toBeGreaterThanOrEqual(1);
     // Since G3 a missing day is the branch's business day now (the screens no longer derive it).
     expect(await staffCall('ledger.day_report($1, NULL)', [g.branch])).toMatchObject({
       businessDay: expect.any(String),

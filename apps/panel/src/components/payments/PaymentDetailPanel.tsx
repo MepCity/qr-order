@@ -92,7 +92,7 @@ export function PaymentDetailPanel({
           pointLabel={pointLabel}
           maxMinor={refundableMinor}
           parts={payment.refundParts}
-          currency={payment.currency}
+          currency={payment.capturedCurrency ?? payment.currency}
           pending={busy}
           onSubmit={(amountMinor, reason) => {
             void onRequestRefund(amountMinor, reason).then((done) => {
@@ -130,14 +130,14 @@ export function PaymentDetailPanel({
           <div className={ui.muted}>{i18n.t('payments.field.captured')}</div>
           <strong data-testid="payment-detail-captured">
             {payment.capturedMinor !== null
-              ? i18n.money(payment.capturedMinor, payment.currency)
+              ? i18n.money(payment.capturedMinor, payment.capturedCurrency ?? payment.currency)
               : '—'}
           </strong>
         </div>
         <div className={styles.summaryCell}>
           <div className={ui.muted}>{i18n.t('payments.field.refunded')}</div>
           <strong data-testid="payment-detail-refunded">
-            {i18n.money(payment.refundedMinor, payment.currency)}
+            {i18n.money(payment.refundedMinor, payment.capturedCurrency ?? payment.currency)}
           </strong>
         </div>
       </div>
@@ -149,13 +149,13 @@ export function PaymentDetailPanel({
         {payment.unallocatedMinor > 0 && (
           <span className={`${ui.badge} ${ui.badgeWarn}`}>
             {i18n.t('payments.field.unallocated')}:{' '}
-            {i18n.money(payment.unallocatedMinor, payment.currency)}
+            {i18n.money(payment.unallocatedMinor, payment.capturedCurrency ?? payment.currency)}
           </span>
         )}
         {payment.refundingMinor > 0 && (
           <span className={`${ui.badge} ${ui.badgeWarn}`}>
             {i18n.t('payments.field.refunding')}:{' '}
-            {i18n.money(payment.refundingMinor, payment.currency)}
+            {i18n.money(payment.refundingMinor, payment.capturedCurrency ?? payment.currency)}
           </span>
         )}
         {payment.prepaid && <span className={ui.badge}>{i18n.t('payments.flag.prepaid')}</span>}

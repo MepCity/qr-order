@@ -132,6 +132,11 @@ export default function BillPanel({
             <PayWaitingCard billState={billState} i18n={i18n} />
             {canPay && !isWaiting && (
               <>
+                {pick.scopeCleared !== null && (
+                  <p className={ops.reasonText} role="alert" data-testid="bill-scope-cleared">
+                    {t('bill.scopeCleared')}
+                  </p>
+                )}
                 {pick.changedTo !== null && (
                   <p className={ops.reasonText} role="alert" data-testid="bill-amount-changed">
                     {t('bill.amountUpdated', { amount: money(pick.changedTo, bill.currency) })}
@@ -179,7 +184,7 @@ export default function BillPanel({
           <button
             type="button"
             className={s.primary}
-            disabled={starting}
+            disabled={starting || pick.choice === null}
             onClick={handlePay}
             data-testid="bill-pay-submit"
             data-amount-minor={pick.request?.amountMinor ?? 0}

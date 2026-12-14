@@ -1166,6 +1166,9 @@ BEGIN
   RETURN jsonb_build_object('seq', public.feed_head(branch),
     'visits', coalesce((SELECT jsonb_agg(public.operations_visit_json(v) || jsonb_build_object(
         'pointLabel', p.label,
+        'currency', coalesce((SELECT r.currency FROM public.rounds AS r
+                   WHERE (r.tenant_id, r.visit_id) = (v.tenant_id, v.id)
+                   ORDER BY r.created_at, r.id LIMIT 1), b.currency),
         'rounds', (SELECT count(*) FROM public.rounds AS r
                    WHERE (r.tenant_id, r.visit_id) = (v.tenant_id, v.id)),
         'awaitingRounds', (SELECT count(*) FROM public.rounds AS r
@@ -1184,6 +1187,7 @@ BEGIN
         ORDER BY v.opened_at, v.id)
       FROM public.visits AS v
       JOIN public.service_points AS p ON (p.tenant_id, p.id) = (v.tenant_id, v.point_id)
+      JOIN public.branches AS b ON (b.tenant_id, b.id) = (v.tenant_id, v.branch_id)
       WHERE v.tenant_id = tenant AND v.branch_id = branch AND v.closed_at IS NULL), '[]'));
 END
 $$;
@@ -1222,6 +1226,11 @@ BEGIN
   END IF;
   RETURN jsonb_build_object('seq', public.feed_head(vis.branch_id),
     'visit', public.operations_visit_json(vis),
+    'currency', coalesce((SELECT r.currency FROM public.rounds AS r
+      WHERE (r.tenant_id, r.visit_id) = (vis.tenant_id, vis.id)
+      ORDER BY r.created_at, r.id LIMIT 1),
+      (SELECT b.currency FROM public.branches AS b
+       WHERE (b.tenant_id, b.id) = (vis.tenant_id, vis.branch_id))),
     'spendMinor', public.visit_spend(vis.id),
     'dueMinor', public.visit_due(vis.id),
     'payableMinor', public.visit_payable(vis.id),

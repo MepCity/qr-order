@@ -3,6 +3,13 @@ import { closeVisit, withTenant } from '@qr/database';
 import { ORDER_LIMITS } from '@qr/domain';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
+  adminCall,
+  createOwner,
+  loginStaff,
+  useAdminApi,
+  withPaymentsRole,
+} from './admin-support.js';
+import {
   client,
   finishWork,
   fixture,
@@ -10,11 +17,10 @@ import {
   setSettings,
   tenantOf,
   tokenOf,
-  useApi,
   type Fixture,
 } from './support.js';
 
-const api = useApi();
+const { api, su } = useAdminApi();
 const { request, guest, submit, cartFor } = client(api);
 const [cafe, room, garden, other] = ['salon-12', 'oda-204', 'bahce-7', 'diger-1'].map(tokenOf) as [
   string,
@@ -363,7 +369,7 @@ describe('currency', () => {
     expect(await rounds(v)).toEqual([]);
   });
 
-  it('keeps the branch currency while a visit is open and replays a recorded order unchanged', async () => {
+  it('keeps the branch currency while a visit is open, allows switching once closed even with unpaid debt, and replays unchanged', async () => {
     const v = await fixture(api, { settings: AUTO });
     const g = await guest(v.token);
     const body = await cartFor(v.token);
@@ -377,11 +383,151 @@ describe('currency', () => {
     const { rows } = await owned(api, v.tenant, 'SELECT id FROM visits WHERE closed_at IS NULL');
     await finishWork(api, v.tenant, v.pointId);
     await withTenant(api.admin, v.tenant, () => closeVisit(api.admin, rows[0].id));
+    // Decision 66: closed visit with unpaid debt no longer blocks currency switch.
     await setCurrency(v, 'EUR');
     // The session outlives its visit: replaying the same key still returns the first receipt.
     const replay = await submit(v.token, g, body, key);
     expect(replay.status).toBe(201);
     expect(replay.data).toEqual({ ...first.data, state: 'COMPLETED' });
     expect(await rounds(v)).toEqual([{ currency: 'TRY', total: 18000 }]);
+  });
+
+  it('refuses currency change via API while visit is open or payment is in flight (409 CURRENCY_UNSETTLED), succeeds once closed even unpaid, and keeps old TRY on later settlement/refund (decision 66)', async () => {
+    await api.admin.query("SELECT ledger.set_platform_switch('payments.simulatorEnabled', true)");
+    const v = await fixture(api, { settings: AUTO, methods: ['PAY_LATER', 'ONLINE'] });
+    await setSettings(
+      api,
+      { tenantId: v.tenant, level: 'TENANT', scopeId: v.tenant },
+      { ...AUTO, payment: { methods: ['PAY_LATER', 'ONLINE'], online: true } },
+    );
+    const owner = await createOwner(api, v.tenant);
+    const cookie = (await loginStaff(api, owner)).token;
+
+    const putAcct = await adminCall(api, 'PUT', 'payment-account', {
+      cookie,
+      body: {
+        provider: 'SIMULATOR',
+        mode: 'TEST',
+        credential: { merchantId: 'sim_CurrGuard1234567', secret: 'A'.repeat(43) },
+      },
+    });
+    expect(putAcct.status).toBe(200);
+
+    const g = await guest(v.token);
+    const order = await submit(v.token, g, await cartFor(v.token, 'PAY_LATER'));
+    expect(order.status).toBe(201);
+    const roundId = order.data.id as string;
+    const visitId = (await owned(api, v.tenant, 'SELECT id FROM visits WHERE closed_at IS NULL'))
+      .rows[0].id as string;
+
+    const readBranch = () => adminCall(api, 'GET', `branches/${v.branchId}`, { cookie });
+    const patchCurrency = async (currency: string) => {
+      const b = await readBranch();
+      expect(b.status).toBe(200);
+      return adminCall(api, 'PATCH', `branches/${v.branchId}`, {
+        cookie,
+        headers: { 'If-Match': `"${b.data.version}"` },
+        body: { currency },
+      });
+    };
+
+    // Open visit blocks currency switch with 409 CURRENCY_LOCKED.
+    const whileOpen = await patchCurrency('EUR');
+    expect(whileOpen.status).toBe(409);
+    expect(whileOpen.data.message).toBe('CURRENCY_LOCKED');
+
+    // Start an online payment (CREATED) and move it past its grace bound so the visit can close
+    // while the payment is still in flight.
+    const started = await request(v.token, 'payments', 'POST', g, {
+      scope: 'TABLE',
+      amountMinor: 5000,
+    });
+    expect(started.status).toBe(201);
+    const paymentId = started.data.id as string;
+
+    await su.query('BEGIN');
+    try {
+      await su.query("SET LOCAL session_replication_role = 'replica'");
+      await su.query(
+        "UPDATE ledger.payments SET created_at = now() - interval '25 minutes', expires_at = now() - interval '10 minutes' WHERE id = $1",
+        [paymentId],
+      );
+      await su.query('COMMIT');
+    } catch (error) {
+      await su.query('ROLLBACK');
+      throw error;
+    }
+
+    await finishWork(api, v.tenant, v.pointId);
+    const visitDetail = await adminCall(api, 'GET', `visits/${visitId}`, { cookie });
+    expect(visitDetail.status).toBe(200);
+    const closed = await adminCall(api, 'POST', `visits/${visitId}/close`, {
+      cookie,
+      headers: { 'If-Match': `"${visitDetail.data.visit.version}"` },
+      body: { reason: 'unpaid walkout' },
+    });
+    expect(closed.status).toBe(200);
+
+    // Visit is now closed, but the non-terminal payment still blocks with 409 CURRENCY_UNSETTLED.
+    const whilePaymentInFlight = await patchCurrency('EUR');
+    expect(whilePaymentInFlight.status).toBe(409);
+    expect(whilePaymentInFlight.data.message).toBe('CURRENCY_UNSETTLED');
+
+    // End the payment (FAILED): no work is in flight, only unpaid debt on the closed visit.
+    await withPaymentsRole((db) =>
+      db.query("SELECT ledger.record_outcome($1, 'FAILED')", [paymentId]),
+    );
+
+    // Now currency switch to EUR succeeds even though 18000 TRY debt remains unpaid.
+    const switched = await patchCurrency('EUR');
+    expect(switched.status).toBe(200);
+    expect(switched.data.currency).toBe('EUR');
+
+    // A later manual settlement on the old closed round stays in TRY.
+    const roundRow = (
+      await owned(api, v.tenant, 'SELECT version FROM rounds WHERE id = $1', [roundId])
+    ).rows[0];
+    const settled = await adminCall(api, 'POST', `rounds/${roundId}/settlement`, {
+      cookie,
+      headers: { 'If-Match': `"${roundRow.version}"` },
+      body: { method: 'CASH', amountMinor: 18000 },
+    });
+    expect(settled.status).toBe(200);
+    expect(settled.data.currency).toBe('TRY');
+
+    const dayReport = await adminCall(api, 'GET', `branches/${v.branchId}/day-report`, { cookie });
+    expect(dayReport.status).toBe(200);
+    expect(dayReport.data.settlements).toContainEqual(
+      expect.objectContaining({
+        source: 'MANUAL',
+        method: 'CASH',
+        currency: 'TRY',
+        afterClose: true,
+        amountMinor: 18000,
+      }),
+    );
+
+    // A later manual refund on that old round also stays in TRY (never EUR).
+    await withTenant(su, v.tenant, () =>
+      su.query(
+        `INSERT INTO public.line_voids (tenant_id, round_id, line_position, amount_minor, reason)
+         VALUES ($1, $2, 0, 18000, 'late-void')`,
+        [v.tenant, roundId],
+      ),
+    );
+    const roundRowAfterSettle = (
+      await owned(api, v.tenant, 'SELECT version FROM rounds WHERE id = $1', [roundId])
+    ).rows[0];
+    const refunded = await adminCall(api, 'POST', `rounds/${roundId}/manual-refund`, {
+      cookie,
+      headers: {
+        'If-Match': `"${roundRowAfterSettle.version}"`,
+        'Idempotency-Key': randomUUID(),
+      },
+      body: { method: 'CASH', amountMinor: 18000, reason: 'late-refund' },
+    });
+    expect(refunded.status).toBe(201);
+    expect(refunded.data.currency).toBe('TRY');
+    expect(refunded.data.amountMinor).toBe(18000);
   });
 });

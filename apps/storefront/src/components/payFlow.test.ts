@@ -6,6 +6,7 @@ import {
   checkCustomAmount,
   minorToPayInput,
   payRequestFor,
+  reconcileBillChoice,
   roundPayRequest,
   splitShareMinor,
 } from './payAmounts';
@@ -14,7 +15,14 @@ import { enPay } from '../i18n/en-pay';
 import { trPay } from '../i18n/tr-pay';
 import { waitingBodyKey } from './payPhaseText';
 import { parsePaymentRedirect, paymentPhase, providerUrlAllowed } from './payNavigation';
-import { samePayIntent, type StoredPayAttempt } from './payStorage';
+import { dropUnsavedAttemptWithoutOpenPayment, findOpenBillPayment } from './payStart';
+import {
+  clearPayAttempt,
+  readPayAttempt,
+  samePayIntent,
+  savePayAttempt,
+  type StoredPayAttempt,
+} from './payStorage';
 
 function round(over: Partial<GuestBillRoundDto> = {}): GuestBillRoundDto {
   return {
@@ -249,5 +257,137 @@ describe('stored attempt', () => {
     expect(samePayIntent(stored, intent)).toBe(true);
     expect(samePayIntent(stored, { ...intent, exact: false })).toBe(false);
     expect(samePayIntent(stored, { ...intent, amountMinor: 23000 })).toBe(false);
+  });
+
+  it('drops an unsaved attempt (no paymentId) when bill shows no open payment, and keeps it otherwise (O-3)', () => {
+    const store = new Map<string, string>();
+    const fakeSession = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+      get length() {
+        return store.size;
+      },
+      key: (i: number) => [...store.keys()][i] ?? null,
+      clear: () => store.clear(),
+    };
+    const prev = globalThis.sessionStorage;
+    Object.defineProperty(globalThis, 'sessionStorage', {
+      value: fakeSession,
+      configurable: true,
+    });
+    try {
+      const slot = 'slot-o3';
+      const unsaved: StoredPayAttempt = {
+        key: '00000000-0000-4000-8000-000000000000',
+        scope: 'TABLE',
+        roundId: null,
+        amountMinor: 24000,
+        exact: true,
+        paymentId: null,
+        createdAt: 0,
+      };
+      // Bill not loaded yet -> nothing dropped.
+      savePayAttempt(slot, unsaved);
+      expect(dropUnsavedAttemptWithoutOpenPayment(slot, null)).toBe(false);
+      expect(readPayAttempt(slot)).not.toBeNull();
+
+      // Bill has an open payment -> nothing dropped.
+      const openPayment = {
+        id: 'p-open',
+        version: 1,
+        state: 'CREATED' as const,
+        scope: 'TABLE' as const,
+        roundId: null,
+        amountMinor: 24000,
+        currency: 'TRY' as const,
+        createdAt: '2026-12-14T10:00:00Z',
+        expiresAt: '2026-12-14T10:15:00Z',
+        returnCode: 'r'.repeat(43),
+        redirect: null,
+        cancelRequested: false,
+        refundedMinor: 0,
+      };
+      expect(dropUnsavedAttemptWithoutOpenPayment(slot, bill({ payments: [openPayment] }))).toBe(
+        false,
+      );
+      expect(readPayAttempt(slot)).not.toBeNull();
+
+      // Bill has NO open payment -> unsaved attempt is dropped.
+      expect(dropUnsavedAttemptWithoutOpenPayment(slot, bill({ payments: [] }))).toBe(true);
+      expect(readPayAttempt(slot)).toBeNull();
+
+      // Saved attempt WITH a paymentId is kept for normal status polling.
+      savePayAttempt(slot, { ...unsaved, paymentId: 'pay-1' });
+      expect(dropUnsavedAttemptWithoutOpenPayment(slot, bill({ payments: [] }))).toBe(false);
+      expect(readPayAttempt(slot)?.paymentId).toBe('pay-1');
+      clearPayAttempt(slot);
+    } finally {
+      Object.defineProperty(globalThis, 'sessionStorage', {
+        value: prev,
+        configurable: true,
+      });
+    }
+  });
+
+  it('adopts own open CREATED/PENDING payment from bill independent of local storage (F-4)', () => {
+    const base = {
+      version: 1,
+      scope: 'TABLE' as const,
+      roundId: null,
+      amountMinor: 18000,
+      currency: 'TRY' as const,
+      createdAt: '2026-12-14T10:00:00Z',
+      expiresAt: '2026-12-14T10:15:00Z',
+      returnCode: 'r'.repeat(43),
+      redirect: null,
+      cancelRequested: false,
+      refundedMinor: 0,
+    };
+    expect(
+      findOpenBillPayment(
+        bill({
+          payments: [
+            { ...base, id: 'p-ended', state: 'EXPIRED' },
+            { ...base, id: 'p-open', state: 'PENDING' },
+          ],
+        }),
+      )?.id,
+    ).toBe('p-open');
+    expect(
+      findOpenBillPayment(bill({ payments: [{ ...base, id: 'p-cap', state: 'CAPTURED' }] })),
+    ).toBeNull();
+  });
+});
+
+describe('bill scope choice never widens silently (F-5)', () => {
+  it('defaults to own only when own is payable, never auto-selects table', () => {
+    expect(reconcileBillChoice(null, bill(), false)).toEqual({
+      choice: 'own',
+      clearedFrom: null,
+    });
+    expect(
+      reconcileBillChoice(null, bill({ ownAvailableMinor: 0, tableAvailableMinor: 6000 }), false),
+    ).toEqual({
+      choice: null,
+      clearedFrom: null,
+    });
+  });
+
+  it('clears choice instead of widening to whole table when only mine becomes unavailable', () => {
+    const afterPaid = bill({
+      ownAvailableMinor: 0,
+      tableAvailableMinor: 6000,
+      customMaxMinor: 6000,
+    });
+    expect(reconcileBillChoice('own', afterPaid, true)).toEqual({
+      choice: null,
+      clearedFrom: 'own',
+    });
+    expect(payRequestFor(null, afterPaid, null)).toBeNull();
   });
 });

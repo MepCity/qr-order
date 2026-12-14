@@ -186,7 +186,18 @@ describe('payments API — staff routes', () => {
       },
     );
     expect(jsonRep.status).toBe(200);
-    expect(jsonRep.data.currency).toBe('TRY');
+    expect(jsonRep.data.currency).toBeUndefined();
+    expect(jsonRep.data.captures).toEqual([
+      expect.objectContaining({ currency: 'TRY', count: 2, amountMinor: 36000 }),
+    ]);
+    expect(jsonRep.data.pendingRefunds).toEqual([
+      expect.objectContaining({
+        currency: 'TRY',
+        state: 'REQUESTED',
+        count: 1,
+        amountMinor: 10000,
+      }),
+    ]);
 
     const csvAccept = await adminCall(
       api,
@@ -197,6 +208,7 @@ describe('payments API — staff routes', () => {
     expect(csvAccept.status).toBe(200);
     expect(csvAccept.headers.get('content-type')).toBe('text/csv; charset=utf-8');
     expect(csvAccept.text.startsWith('\uFEFF')).toBe(true);
+    expect(csvAccept.text).toContain('PENDING;refunds_requested;PROVIDER;ONLINE;TRY;1;100,00;');
 
     const csvDot = await adminCall(
       api,
@@ -206,6 +218,34 @@ describe('payments API — staff routes', () => {
     );
     expect(csvDot.status).toBe(200);
     expect(csvDot.text).toBe(csvAccept.text);
+
+    // F-1 API check: closing the visit while refund is still REQUESTED refuses branch currency
+    // switch with 409 CURRENCY_UNSETTLED.
+    const visitRows = await owned(
+      api,
+      tA.fx.tenant,
+      'SELECT id, version FROM visits WHERE branch_id = $1 AND closed_at IS NULL',
+      [tA.fx.branchId],
+    );
+    for (const vRow of visitRows.rows) {
+      const closed = await adminCall(api, 'POST', `visits/${vRow.id}/close`, {
+        cookie: tA.ownerCookie,
+        headers: { 'If-Match': `"${vRow.version}"` },
+        body: { reason: 'currency check', force: true },
+      });
+      expect(closed.status).toBe(200);
+    }
+    const branchBefore = await adminCall(api, 'GET', `branches/${tA.fx.branchId}`, {
+      cookie: tA.ownerCookie,
+    });
+    expect(branchBefore.status).toBe(200);
+    const refusedSwitch = await adminCall(api, 'PATCH', `branches/${tA.fx.branchId}`, {
+      cookie: tA.ownerCookie,
+      headers: { 'If-Match': `"${branchBefore.data.version}"` },
+      body: { currency: 'EUR' },
+    });
+    expect(refusedSwitch.status).toBe(409);
+    expect(refusedSwitch.data).toEqual({ statusCode: 409, message: 'CURRENCY_UNSETTLED' });
 
     // Reconciliation findings: record two findings for Tenant A, verify cursor pagination & isolation.
     const accountA = await adminCall(api, 'GET', 'payment-account', { cookie: tA.ownerCookie });

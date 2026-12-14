@@ -10,6 +10,10 @@ export const trPaymentsG3 = {
   'finding.kind.ACCOUNT_UNUSABLE': 'Ödeme hesabı kullanılamıyor',
   'finding.kind.REFUND_UNRESOLVED': 'Sonucu bilinmeyen iade',
   'finding.kind.HOOK_BACKLOG': 'İşlenmemiş bildirim birikti',
+  'finding.kind.DUPLICATE_PROVIDER_REF': 'Aynı işleme birden fazla sağlayıcı referansı',
+  'finding.kind.PROVIDER_PENDING_STALE': 'Sağlayıcıda uzun süredir bekleyen işlem',
+  'finding.kind.RECONCILIATION_GAP': 'Mutabakat yapılamayan gün boşluğu',
+  'finding.kind.PROVIDER_DATA_MISSING': 'Sağlayıcı kaydında eksik tutar veya para birimi',
   'finding.resolveGone': 'Bu iade artık çözüm beklemiyor.',
 
   'finding.closed': 'Kapandı',

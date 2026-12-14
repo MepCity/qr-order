@@ -1,5 +1,5 @@
 import { ApiError, newRequestKey } from './cart';
-import type { StartPaymentRequest } from './guestPayApi';
+import type { GuestBillDto, GuestPaymentDto, StartPaymentRequest } from './guestPayApi';
 import type { PayRequestBody } from './payAmounts';
 import { clearPayAttempt, readPayAttempt, samePayIntent, savePayAttempt } from './payStorage';
 
@@ -61,4 +61,34 @@ export function beginPayAttempt(slot: string, args: StartPayArgs) {
 export function forgetRefusedAttempt(slot: string, error: unknown): void {
   if (!(error instanceof ApiError)) return;
   if (CLEAR_KEY_CODES.has(error.message) || error.status === 401) clearPayAttempt(slot);
+}
+
+/**
+ * Returns the guest's own open (CREATED or PENDING) payment from the bill answer, newest first.
+ * Lets a reloaded or fresh tab adopt an active payment independent of local/session storage.
+ */
+export function findOpenBillPayment(bill: GuestBillDto | null): GuestPaymentDto | null {
+  if (!bill) return null;
+  for (let i = bill.payments.length - 1; i >= 0; i--) {
+    const payment = bill.payments[i];
+    if (payment && (payment.state === 'CREATED' || payment.state === 'PENDING')) {
+      return payment;
+    }
+  }
+  return null;
+}
+
+/**
+ * Drops a stored attempt without a paymentId once the bill confirms this guest has no open
+ * payment (e.g. a start request that never reached the server). Never sends a new payment request.
+ */
+export function dropUnsavedAttemptWithoutOpenPayment(
+  slot: string,
+  bill: GuestBillDto | null,
+): boolean {
+  if (!bill || findOpenBillPayment(bill) !== null) return false;
+  const stored = readPayAttempt(slot);
+  if (stored === null || stored.paymentId !== null) return false;
+  clearPayAttempt(slot);
+  return true;
 }

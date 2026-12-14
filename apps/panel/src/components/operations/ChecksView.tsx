@@ -138,8 +138,8 @@ export function ChecksView() {
                     <span className={ui.badge}>{v.mode}</span>
                   </div>
                   <div className={ui.muted}>
-                    {i18n.t('ops.checks.spend')}: {i18n.money(v.spendMinor, currency)} ·{' '}
-                    {i18n.t('ops.checks.due')}: {i18n.money(v.dueMinor, currency)}
+                    {i18n.t('ops.checks.spend')}: {i18n.money(v.spendMinor, v.currency ?? currency)}{' '}
+                    · {i18n.t('ops.checks.due')}: {i18n.money(v.dueMinor, v.currency ?? currency)}
                   </div>
                   <div className={ui.muted}>
                     {i18n.t('ops.checks.busyCounts', {
@@ -159,7 +159,7 @@ export function ChecksView() {
               <VisitDetailPanel
                 key={detail.visit.id}
                 detail={detail}
-                currency={currency}
+                currency={detail.currency ?? detail.rounds[0]?.currency ?? currency}
                 pointLabel={
                   selectedRow
                     ? localize(selectedRow.pointLabel, i18n.ui, defaultLocale)

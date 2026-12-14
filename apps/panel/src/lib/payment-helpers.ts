@@ -47,6 +47,10 @@ export const FINDING_KIND_LABELS: Readonly<Record<FindingKind, MessageKey>> = {
   ACCOUNT_UNUSABLE: 'finding.kind.ACCOUNT_UNUSABLE',
   REFUND_UNRESOLVED: 'finding.kind.REFUND_UNRESOLVED',
   HOOK_BACKLOG: 'finding.kind.HOOK_BACKLOG',
+  DUPLICATE_PROVIDER_REF: 'finding.kind.DUPLICATE_PROVIDER_REF',
+  PROVIDER_PENDING_STALE: 'finding.kind.PROVIDER_PENDING_STALE',
+  RECONCILIATION_GAP: 'finding.kind.RECONCILIATION_GAP',
+  PROVIDER_DATA_MISSING: 'finding.kind.PROVIDER_DATA_MISSING',
 };
 
 /** Maps a reconciliation finding kind to its catalog label key. */

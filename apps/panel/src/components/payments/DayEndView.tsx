@@ -34,29 +34,43 @@ export function DayEndView() {
 
   useEffect(() => setDay(null), [sel.branchId]);
 
+  const fetchReport = useCallback(
+    async (branchId: string, targetDay: string | null, preserve: boolean) => {
+      const gate = gateRef.current;
+      gate.reset();
+      const ticket = gate.start();
+      if (!preserve) {
+        setLoading(true);
+        setReport(null);
+      }
+      setError(undefined);
+      const qs = targetDay ? `?${new URLSearchParams({ day: targetDay }).toString()}` : '';
+      const res = await gate.run(ticket, (signal) =>
+        apiRequest<DayReportDto>(`/branches/${encodeURIComponent(branchId)}/day-report${qs}`, {
+          signal,
+        }),
+      );
+      if (res.status === 'stale') return;
+      if (res.status === 'ok') setReport(res.value.data);
+      else setError(res.error);
+      if (!preserve) setLoading(false);
+    },
+    [],
+  );
+
   const loadReport = useCallback(async () => {
-    const gate = gateRef.current;
-    gate.reset();
     if (!canRead || !sel.branchId) {
+      gateRef.current.reset();
       setReport(null);
       return;
     }
-    const ticket = gate.start();
-    setLoading(true);
-    setReport(null);
-    setError(undefined);
-    const qs = day ? `?${new URLSearchParams({ day }).toString()}` : '';
-    const res = await gate.run(ticket, (signal) =>
-      apiRequest<DayReportDto>(
-        `/branches/${encodeURIComponent(sel.branchId ?? '')}/day-report${qs}`,
-        { signal },
-      ),
-    );
-    if (res.status === 'stale') return;
-    if (res.status === 'ok') setReport(res.value.data);
-    else setError(res.error);
-    setLoading(false);
-  }, [canRead, sel.branchId, day]);
+    await fetchReport(sel.branchId, day, false);
+  }, [canRead, sel.branchId, day, fetchReport]);
+
+  const refreshShownReport = useCallback(async () => {
+    if (!canRead || !report) return;
+    await fetchReport(report.branchId, report.businessDay, true);
+  }, [canRead, report, fetchReport]);
 
   useEffect(() => {
     void loadReport();
@@ -161,11 +175,16 @@ export function DayEndView() {
           key={`${report.branchId}:${report.businessDay}`}
           scope={{ kind: 'branch', branchId: report.branchId, day: report.businessDay }}
           canResolve={canResolve}
+          onResolved={refreshShownReport}
         />
       )}
 
       {/* The account's own findings (no branch): the same for every branch and day (Y-1). */}
-      <FindingsSection scope={ACCOUNT_SCOPE} canResolve={canResolve} />
+      <FindingsSection
+        scope={ACCOUNT_SCOPE}
+        canResolve={canResolve}
+        onResolved={refreshShownReport}
+      />
     </div>
   );
 }

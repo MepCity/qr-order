@@ -1,4 +1,3 @@
-import type { Currency } from '@qr/domain';
 import { notFound } from '../errors.js';
 import {
   dayReportFileName,
@@ -92,8 +91,6 @@ export interface ReconciliationFindingDto {
   readonly refundState: string | null;
 }
 
-type RawDayReport = Omit<DayReportDto, 'currency'>;
-
 export interface DayReportResult {
   readonly report: DayReportDto;
   readonly branchName: string;
@@ -153,18 +150,16 @@ export class AdminPaymentsService {
       requirePermission(context, 'payments.read');
       const branchId = parseUuid(rawBranchId, 'id');
       const { day, locale } = parseAdmin(dayReportQuery, rawQuery);
-      const { rows } = await db.query<{ currency: Currency; name: string }>(
-        'SELECT currency, name FROM branches WHERE id = $1',
-        [branchId],
-      );
+      const { rows } = await db.query<{ name: string }>('SELECT name FROM branches WHERE id = $1', [
+        branchId,
+      ]);
       const branch = rows[0];
       if (!branch) throw notFound('NOT_FOUND');
-      const raw = await callOp<RawDayReport>(
+      const report = await callOp<DayReportDto>(
         db,
         'SELECT ledger.day_report($1::uuid, $2::date) AS r',
         [branchId, day ?? null],
       );
-      const report: DayReportDto = { ...raw, currency: branch.currency };
       return {
         report,
         branchName: branch.name,

@@ -144,8 +144,11 @@ export function PaymentsView() {
                     </span>
                   </div>
                   <div className={ui.muted}>
-                    {i18n.money(p.capturedMinor ?? p.amountMinor, p.currency)} ·{' '}
-                    {i18n.t(`payments.scope.${p.scope}`)} · {i18n.dateTime(p.createdAt)}
+                    {i18n.money(
+                      p.capturedMinor ?? p.amountMinor,
+                      p.capturedMinor !== null ? (p.capturedCurrency ?? p.currency) : p.currency,
+                    )}{' '}
+                    · {i18n.t(`payments.scope.${p.scope}`)} · {i18n.dateTime(p.createdAt)}
                   </div>
                 </button>
               ))

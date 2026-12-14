@@ -376,10 +376,15 @@ export async function violations(w: World): Promise<string[]> {
         AND (p.captured_minor <> p.amount_minor OR p.captured_currency <> p.currency)
         AND NOT EXISTS (SELECT 1 FROM ledger.reconciliation_findings f
           WHERE f.payment_id = p.id AND f.kind IN ('AMOUNT_MISMATCH', 'CURRENCY_MISMATCH'))`,
-    // Refunds go back in the currency the provider captured.
+    // Refunds go back in the currency the provider captured; manual refunds keep their round's
+    // historical currency.
     refundCurrency: `SELECT f.id FROM ledger.refunds f
       JOIN ledger.payments p ON (p.tenant_id, p.id) = (f.tenant_id, f.payment_id)
       WHERE f.source = 'PROVIDER' AND f.currency <> p.captured_currency`,
+    manualRefundCurrency: `SELECT f.id FROM ledger.refunds f
+      JOIN ledger.refund_allocations a ON (a.tenant_id, a.refund_id) = (f.tenant_id, f.id)
+      JOIN rounds r ON (r.tenant_id, r.id) = (a.tenant_id, a.round_id)
+      WHERE f.source = 'MANUAL' AND f.currency <> r.currency`,
     // Only a captured payment has shares.
     sharesOfUncaptured: `SELECT p.id FROM ledger.payments p
       WHERE p.state <> 'CAPTURED' AND EXISTS (SELECT 1 FROM round_settlements s
@@ -456,14 +461,28 @@ export async function violations(w: World): Promise<string[]> {
     UNION SELECT DISTINCT r.tenant_id, r.branch_id, r.business_day::text FROM rounds r`;
   const report = `WITH o AS (SELECT ledger_day_orders($1, $2, $3::date) AS o)
     SELECT
-      (SELECT coalesce(sum((x ->> 'amountMinor')::bigint), 0)
-       FROM jsonb_array_elements(o -> 'settlements') x WHERE x ->> 'source' = 'PROVIDER')
-        = (SELECT coalesce(sum(p.captured_minor - p.unallocated_minor), 0) FROM ledger.payments p
-           WHERE (p.tenant_id, p.branch_id, p.captured_day) = ($1, $2, $3::date))
-      AND (o ->> 'payableMinor')::bigint = (SELECT coalesce(sum(round_payable(r.id)), 0)
-           FROM rounds r WHERE (r.tenant_id, r.branch_id, r.business_day) = ($1, $2, $3::date))
-      AND (o ->> 'refundDebtMinor')::bigint = (SELECT coalesce(sum(greatest(-round_due(r.id), 0)), 0)
-           FROM rounds r WHERE (r.tenant_id, r.branch_id, r.business_day) = ($1, $2, $3::date))
+      coalesce((SELECT jsonb_object_agg(x.currency, x.total) FROM (
+        SELECT e ->> 'currency' AS currency, sum((e ->> 'amountMinor')::bigint) AS total
+        FROM jsonb_array_elements(o -> 'settlements') AS e WHERE e ->> 'source' = 'PROVIDER'
+        GROUP BY e ->> 'currency') AS x), '{}'::jsonb)
+        = coalesce((SELECT jsonb_object_agg(x.currency, x.total) FROM (
+          SELECT p.currency, sum(p.captured_minor - p.unallocated_minor)::bigint AS total
+          FROM ledger.payments p
+          WHERE (p.tenant_id, p.branch_id, p.captured_day) = ($1, $2, $3::date)
+            AND p.captured_minor > p.unallocated_minor
+          GROUP BY p.currency) AS x), '{}'::jsonb)
+      AND coalesce((SELECT jsonb_object_agg(e ->> 'currency', (e ->> 'amountMinor')::bigint)
+        FROM jsonb_array_elements(o -> 'payable') AS e), '{}'::jsonb)
+        = coalesce((SELECT jsonb_object_agg(x.currency, x.total) FROM (
+          SELECT r.currency, sum(round_payable(r.id))::bigint AS total
+          FROM rounds r WHERE (r.tenant_id, r.branch_id, r.business_day) = ($1, $2, $3::date)
+          GROUP BY r.currency HAVING sum(round_payable(r.id)) > 0) AS x), '{}'::jsonb)
+      AND coalesce((SELECT jsonb_object_agg(e ->> 'currency', (e ->> 'amountMinor')::bigint)
+        FROM jsonb_array_elements(o -> 'refundDebt') AS e), '{}'::jsonb)
+        = coalesce((SELECT jsonb_object_agg(x.currency, x.total) FROM (
+          SELECT r.currency, sum(greatest(-round_due(r.id), 0))::bigint AS total
+          FROM rounds r WHERE (r.tenant_id, r.branch_id, r.business_day) = ($1, $2, $3::date)
+          GROUP BY r.currency HAVING sum(greatest(-round_due(r.id), 0)) > 0) AS x), '{}'::jsonb)
       AS ok FROM o`;
   const found: string[] = [];
   await w.su.query('BEGIN ISOLATION LEVEL REPEATABLE READ');

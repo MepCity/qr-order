@@ -78,6 +78,7 @@ const HOOKS = ['ledger.hook_account(uuid)', 'ledger.hook_record(uuid,bytea,bytea
  * (qr_platform's, inherited).
  */
 const OWNER = [
+  'ledger.branch_has_unsettled(uuid,uuid)',
   'ledger.guest_payments_token(uuid,uuid)',
   'ledger.round_held(uuid,uuid)',
   'ledger.round_refunded(uuid,uuid)',

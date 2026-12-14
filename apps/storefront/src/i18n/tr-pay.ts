@@ -21,6 +21,8 @@ export const trPay = {
   'bill.allHeld':
     'Kalan tutarın tamamı için süren bir ödeme var. Sonuçlanınca yeniden deneyebilirsiniz.',
   'bill.amountUpdated': 'Ödenecek tutar değişti: artık {amount}. Kontrol edip yeniden onaylayın.',
+  'bill.scopeCleared':
+    'Seçtiğiniz kapsam artık ödenebilir değil. Devam etmek için ne kadar ödeyeceğinizi yeniden seçin.',
   'bill.customInvalid': 'Tutarı rakamla yazın (ör. 120 ya da 120,50).',
   'bill.onlineDisabled': 'Bu masada çevrimiçi ödeme şu an kapalı.',
   'bill.scopeLegend': 'Ne kadar ödeyeceksiniz?',

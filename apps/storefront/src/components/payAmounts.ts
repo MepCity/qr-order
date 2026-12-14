@@ -105,16 +105,43 @@ export function choiceAvailable(choice: BillPayChoice, bill: GuestBillDto): bool
   return bill.customMaxMinor > 0;
 }
 
+export interface ChoiceTransition {
+  readonly choice: BillPayChoice | null;
+  readonly clearedFrom: BillPayChoice | null;
+}
+
+/**
+ * Reconciles the guest's pay choice against a fresh bill without ever widening scope silently:
+ * - On the initial bill, defaults to 'own' only when the guest has own payable items; otherwise
+ *   leaves choice unset (null) so paying for others is always an explicit choice.
+ * - On later refreshes, if the chosen scope is no longer available (e.g. 'own' was paid by another
+ *   transaction), clears the choice to null and reports `clearedFrom` so the UI explains it.
+ */
+export function reconcileBillChoice(
+  current: BillPayChoice | null,
+  bill: GuestBillDto | null,
+  hadInitialBill: boolean,
+): ChoiceTransition {
+  if (!bill) return { choice: current, clearedFrom: null };
+  if (!hadInitialBill) {
+    return { choice: bill.ownAvailableMinor > 0 ? 'own' : null, clearedFrom: null };
+  }
+  if (current !== null && !choiceAvailable(current, bill)) {
+    return { choice: null, clearedFrom: current };
+  }
+  return { choice: current, clearedFrom: null };
+}
+
 /**
  * The request for a choice: the amount on the button and the amount sent are this one value.
- * Null when the choice cannot be paid now (or a custom amount is not valid).
+ * Null when no choice is selected, the choice cannot be paid now, or a custom amount is invalid.
  */
 export function payRequestFor(
-  choice: BillPayChoice,
+  choice: BillPayChoice | null,
   bill: GuestBillDto,
   customMinor: number | null,
 ): PayRequestBody | null {
-  if (!choiceAvailable(choice, bill)) return null;
+  if (choice === null || !choiceAvailable(choice, bill)) return null;
   if (choice === 'own') return { scope: 'OWN', amountMinor: bill.ownAvailableMinor, exact: true };
   if (choice === 'table') {
     return { scope: 'TABLE', amountMinor: bill.tableAvailableMinor, exact: true };

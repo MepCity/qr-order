@@ -19,6 +19,8 @@ export const enPay: Readonly<Record<keyof typeof trPay, Message>> = {
   'bill.allHeld':
     'A payment is in progress for everything still due. You can try again once it ends.',
   'bill.amountUpdated': 'The amount to pay changed: now {amount}. Check it and confirm again.',
+  'bill.scopeCleared':
+    'Your previous selection is no longer payable. Choose what you would like to pay to continue.',
   'bill.customInvalid': 'Enter the amount in figures (e.g. 120 or 120.50).',
   'bill.onlineDisabled': 'Online payment is currently unavailable at this table.',
   'bill.scopeLegend': 'How much would you like to pay?',

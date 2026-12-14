@@ -37,6 +37,7 @@ export interface OpenVisitsDto {
 export interface VisitDetailDto {
   readonly seq: number;
   readonly visit: VisitDto;
+  readonly currency: string;
   readonly spendMinor: number;
   readonly dueMinor: number;
   readonly payableMinor: number;

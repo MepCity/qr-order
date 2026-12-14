@@ -270,10 +270,11 @@ $$;
 -- (and with `lock` the rounds) when it is about to hold money.
 CREATE FUNCTION ledger.scope_rounds(tenant uuid, visit uuid, guest uuid, pay_scope text,
   round uuid, lock boolean)
-RETURNS TABLE (round_id uuid, state text, payable_minor bigint, available_minor bigint)
+RETURNS TABLE (round_id uuid, state text, currency text, payable_minor bigint,
+  available_minor bigint)
 LANGUAGE sql VOLATILE SET search_path = pg_catalog, pg_temp
 AS $$
-  SELECT x.id, x.state, x.payable_minor, x.payable_minor - ledger.round_held(tenant, x.id)
+  SELECT x.id, x.state, x.currency, x.payable_minor, x.payable_minor - ledger.round_held(tenant, x.id)
   FROM public.ledger_rounds(tenant, visit, lock) AS x
   WHERE CASE pay_scope
           WHEN 'ROUND' THEN x.id = round AND x.guest_id = guest
@@ -312,6 +313,7 @@ DECLARE
   total bigint := 0;
   prepaid boolean := false;
   scoped boolean := false;
+  pay_currency text;
   wanted bigint;
   remaining bigint;
   share bigint;
@@ -389,6 +391,7 @@ BEGIN
   LOOP
     total := total + part.available_minor;
     prepaid := prepaid OR part.state = 'AWAITING_PAYMENT';
+    pay_currency := coalesce(pay_currency, part.currency);
   END LOOP;
   IF total <= 0 THEN
     PERFORM ledger.fail('payments_nothing_due', 'nothing left to pay in this scope');
@@ -406,9 +409,9 @@ BEGIN
     scope_round_id, prepaid, amount_minor, currency, request_key, fingerprint, order_code,
     return_code, buyer_sealed, buyer_key_version, business_day, expires_at)
   VALUES (me.tenant_id, vis.branch_id, me.visit_id, me.guest_id, acct.id, pay_scope, round,
-    prepaid, wanted, vis.currency, request_key, fp, ledger.random_order_code(),
-    ledger.random_token(), buyer, buyer_key_version, ledger.business_day(now(), vis.time_zone),
-    now() + make_interval(mins => cfg.timeout_minutes))
+    prepaid, wanted, coalesce(pay_currency, vis.currency), request_key, fp,
+    ledger.random_order_code(), ledger.random_token(), buyer, buyer_key_version,
+    ledger.business_day(now(), vis.time_zone), now() + make_interval(mins => cfg.timeout_minutes))
   RETURNING * INTO pay;
   remaining := wanted;
   FOR part IN
@@ -982,7 +985,7 @@ BEGIN
   INSERT INTO ledger.refunds (tenant_id, branch_id, visit_id, source, method, amount_minor,
     currency, state, reason_code, reason, reference, requested_by, business_day, completed_at,
     completed_day)
-  VALUES (tenant, vis.branch_id, visit, 'MANUAL', pay_method, amount, vis.currency, 'SUCCEEDED',
+  VALUES (tenant, vis.branch_id, visit, 'MANUAL', pay_method, amount, touched.currency, 'SUCCEEDED',
     'STAFF', why, ref, actor, ledger.business_day(now(), vis.time_zone), now(),
     ledger.business_day(now(), vis.time_zone))
   RETURNING * INTO refund;
@@ -990,7 +993,7 @@ BEGIN
   VALUES (tenant, refund.id, visit, round, amount);
   PERFORM public.ledger_outbox(tenant, 'REFUND_SUCCEEDED', jsonb_build_object('refundId',
     refund.id, 'paymentId', NULL, 'visitId', visit, 'branchId', vis.branch_id, 'source', 'MANUAL',
-    'method', pay_method, 'amountMinor', amount, 'currency', vis.currency, 'actor', actor,
+    'method', pay_method, 'amountMinor', amount, 'currency', touched.currency, 'actor', actor,
     'allocations', jsonb_build_array(jsonb_build_object('roundId', round, 'amountMinor', amount))),
     'REFUND_SUCCEEDED:' || refund.id);
   RETURN ledger.refund_json(refund);
@@ -998,11 +1001,12 @@ END
 $$;
 
 -- The day-end report of a branch and business day (payments.read; docs/tahsilat.md "Gün sonu"):
--- collections by source, method and lateness (manual ones by their day, provider shares by the
--- capture instant's day), captures of the day (what the provider captured, in the branch's
--- currency; captures in another currency are counted apart, decision 55), refunds completed
--- that day by source, method and currency, what the day's rounds may still be paid and their
--- refund debt, and now: payments and refunds under way, unallocated money not yet refunded and
+-- every money total is grouped by its own stored currency (never stamped with the branch's
+-- current currency and never summing two currencies together): collections by source, method,
+-- currency and lateness; captures of the day by captured currency; succeeded and failed refunds
+-- completed that day by source, method and currency; what the day's rounds may still be paid and
+-- their refund debt by currency; and now: payments under way by currency, refunds under way by
+-- currency and state (REQUESTED/SENDING/UNKNOWN), unallocated money not yet refunded and
 -- automatic refunds that failed their last attempt (stuckRefunds). `day` NULL: the branch's
 -- business day now; `currentBusinessDay` says which day that is. NULL for a branch of another
 -- tenant.
@@ -1027,41 +1031,58 @@ BEGIN
   RETURN jsonb_build_object('branchId', branch, 'businessDay', day,
     'currentBusinessDay', here.business_day,
     'settlements', orders -> 'settlements',
-    'payableMinor', orders -> 'payableMinor',
-    'refundDebtMinor', orders -> 'refundDebtMinor',
-    'captures', (SELECT jsonb_build_object(
-        'count', count(*) FILTER (WHERE p.captured_currency = p.currency),
-        'amountMinor', coalesce(sum(p.captured_minor)
-          FILTER (WHERE p.captured_currency = p.currency), 0),
-        'requestedMinor', coalesce(sum(p.amount_minor)
-          FILTER (WHERE p.captured_currency = p.currency), 0),
-        'unallocatedMinor', coalesce(sum(p.unallocated_minor)
-          FILTER (WHERE p.captured_currency = p.currency), 0),
-        'afterCloseMinor', coalesce(sum(p.captured_minor)
-          FILTER (WHERE p.after_close AND p.captured_currency = p.currency), 0),
-        'lateCount', count(*) FILTER (WHERE p.late),
-        'mismatchCount', count(*) FILTER (WHERE p.captured_minor <> p.amount_minor
-          OR p.captured_currency <> p.currency),
-        'otherCurrencyCount', count(*) FILTER (WHERE p.captured_currency <> p.currency))
-      FROM ledger.payments AS p
-      WHERE (p.tenant_id, p.branch_id, p.captured_day) = (tenant, branch, day)),
+    'payable', orders -> 'payable',
+    'refundDebt', orders -> 'refundDebt',
+    'captures', coalesce((SELECT jsonb_agg(jsonb_build_object('currency', x.currency,
+        'count', x.n, 'amountMinor', x.captured_total, 'requestedCount', x.requested_n,
+        'requestedMinor', x.requested_total, 'unallocatedMinor', x.unallocated_total,
+        'afterCloseMinor', x.after_close_total, 'lateCount', x.late_n, 'mismatchCount', x.mismatch_n,
+        'otherCurrencyCount', x.other_currency_n) ORDER BY x.currency)
+      FROM (SELECT p.captured_currency AS currency, count(*) AS n,
+                   sum(p.captured_minor)::bigint AS captured_total,
+                   count(*) FILTER (WHERE p.captured_currency = p.currency) AS requested_n,
+                   coalesce(sum(p.amount_minor)
+                     FILTER (WHERE p.captured_currency = p.currency), 0)::bigint AS requested_total,
+                   sum(p.unallocated_minor)::bigint AS unallocated_total,
+                   coalesce(sum(p.captured_minor)
+                     FILTER (WHERE p.after_close), 0)::bigint AS after_close_total,
+                   count(*) FILTER (WHERE p.late) AS late_n,
+                   count(*) FILTER (WHERE p.captured_minor <> p.amount_minor
+                     OR p.captured_currency <> p.currency) AS mismatch_n,
+                   count(*) FILTER (WHERE p.captured_currency <> p.currency) AS other_currency_n
+            FROM ledger.payments AS p
+            WHERE (p.tenant_id, p.branch_id, p.captured_day) = (tenant, branch, day)
+            GROUP BY p.captured_currency) AS x), '[]'),
     'refunds', coalesce((SELECT jsonb_agg(jsonb_build_object('source', x.source,
         'method', x.method, 'currency', x.currency, 'count', x.n, 'amountMinor', x.total)
         ORDER BY x.source, x.method, x.currency)
-      FROM (SELECT f.source, f.method, f.currency, count(*) AS n, sum(f.amount_minor) AS total
+      FROM (SELECT f.source, f.method, f.currency, count(*) AS n, sum(f.amount_minor)::bigint AS total
             FROM ledger.refunds AS f
             WHERE (f.tenant_id, f.branch_id, f.completed_day) = (tenant, branch, day)
               AND f.state = 'SUCCEEDED'
             GROUP BY f.source, f.method, f.currency) AS x), '[]'),
-    'pendingPayments', (SELECT jsonb_build_object('count', count(*),
-        'amountMinor', coalesce(sum(p.amount_minor), 0))
-      FROM ledger.payments AS p
-      WHERE (p.tenant_id, p.branch_id) = (tenant, branch) AND p.state IN ('CREATED', 'PENDING')),
-    'pendingRefunds', (SELECT jsonb_build_object('count', count(*),
-        'amountMinor', coalesce(sum(f.amount_minor), 0))
-      FROM ledger.refunds AS f
-      WHERE (f.tenant_id, f.branch_id) = (tenant, branch)
-        AND f.state IN ('REQUESTED', 'SENDING', 'UNKNOWN')),
+    'failedRefunds', coalesce((SELECT jsonb_agg(jsonb_build_object('source', x.source,
+        'method', x.method, 'currency', x.currency, 'count', x.n, 'amountMinor', x.total)
+        ORDER BY x.source, x.method, x.currency)
+      FROM (SELECT f.source, f.method, f.currency, count(*) AS n, sum(f.amount_minor)::bigint AS total
+            FROM ledger.refunds AS f
+            WHERE (f.tenant_id, f.branch_id, f.completed_day) = (tenant, branch, day)
+              AND f.state = 'FAILED'
+            GROUP BY f.source, f.method, f.currency) AS x), '[]'),
+    'pendingPayments', coalesce((SELECT jsonb_agg(jsonb_build_object('currency', x.currency,
+        'count', x.n, 'amountMinor', x.total) ORDER BY x.currency)
+      FROM (SELECT p.currency, count(*) AS n, sum(p.amount_minor)::bigint AS total
+            FROM ledger.payments AS p
+            WHERE (p.tenant_id, p.branch_id) = (tenant, branch)
+              AND p.state IN ('CREATED', 'PENDING')
+            GROUP BY p.currency) AS x), '[]'),
+    'pendingRefunds', coalesce((SELECT jsonb_agg(jsonb_build_object('currency', x.currency,
+        'state', x.state, 'count', x.n, 'amountMinor', x.total) ORDER BY x.currency, x.state)
+      FROM (SELECT f.currency, f.state, count(*) AS n, sum(f.amount_minor)::bigint AS total
+            FROM ledger.refunds AS f
+            WHERE (f.tenant_id, f.branch_id) = (tenant, branch)
+              AND f.state IN ('REQUESTED', 'SENDING', 'UNKNOWN')
+            GROUP BY f.currency, f.state) AS x), '[]'),
     'stuckRefunds', coalesce((SELECT jsonb_agg(jsonb_build_object('refundId', f.id,
         'paymentId', f.payment_id, 'amountMinor', f.amount_minor, 'currency', f.currency,
         'completedAt', f.completed_at) ORDER BY f.completed_at, f.id)
@@ -2176,10 +2197,12 @@ $$;
 -- Claims accounts to reconcile, one UTC day each (docs/tahsilat.md "Mutabakat"): an account that
 -- still has its credential and whose provider and mode are enabled, the day after the last one it
 -- reconciled (reconciliation_state; a new account starts with yesterday, one far behind with
--- PAYMENT_LIMITS.reconcileCatchUpDays ago), once that day ended more than 90 minutes ago (late
--- captures and the window's margin). SKIP LOCKED, leased for `lease_seconds`, with a fresh
--- claim_token; a lease that runs out hands the account on (that is the back-off of a failed
--- run). Its own schedule and lane in the service: never in the way of events and payments.
+-- PAYMENT_LIMITS.reconcileCatchUpDays ago — recording an idempotent account-level
+-- RECONCILIATION_GAP finding whenever unreconciled days are skipped), once that day ended more
+-- than 90 minutes ago (late captures and the window's margin). SKIP LOCKED, leased for
+-- `lease_seconds`, with a fresh claim_token; a lease that runs out hands the account on (that is
+-- the back-off of a failed run). Its own schedule and lane in the service: never in the way of
+-- events and payments.
 CREATE FUNCTION ledger.claim_reconciliation(batch integer, lease_seconds integer DEFAULT 300)
 RETURNS TABLE (account_id uuid, tenant_id uuid, provider text, account_mode text,
   credential bytea, key_version integer, credential_version integer, day date, claim_token uuid,
@@ -2191,6 +2214,8 @@ DECLARE
   st ledger.reconciliation_state%ROWTYPE;
   acct ledger.payment_accounts%ROWTYPE;
   next_day date;
+  gap_from date;
+  gap_to date;
 BEGIN
   PERFORM ledger.session_check('qr_payments');
   PERFORM ledger.write_check();
@@ -2213,6 +2238,24 @@ BEGIN
     FOR UPDATE OF r SKIP LOCKED
   LOOP
     next_day := greatest(coalesce(st.reconciled_through + 1, today - 1), today - 7);
+    IF st.reconciled_through IS NOT NULL AND st.reconciled_through + 1 < next_day THEN
+      gap_from := st.reconciled_through + 1;
+      gap_to := next_day - 1;
+      PERFORM ledger.record_finding(
+        st.account_id,
+        'RECONCILIATION_GAP',
+        'RECONCILIATION_GAP:' || st.account_id::text || ':' || gap_from::text || '..' || gap_to::text,
+        NULL,
+        NULL,
+        NULL,
+        gap_from,
+        jsonb_build_object(
+          'at', gap_from::text || '..' || gap_to::text,
+          'count', (gap_to - gap_from) + 1,
+          'reason', 'CATCH_UP_WINDOW'
+        )
+      );
+    END IF;
     UPDATE ledger.reconciliation_state AS r
     SET claimed_until = now() + make_interval(secs => lease_seconds),
         claim_token = gen_random_uuid(), updated_at = now()
@@ -2269,8 +2312,10 @@ BEGIN
       'invalid_parameter_value');
   END IF;
   RETURN QUERY
-    SELECT 'PAYMENT'::text, p.id, p.tenant_id, p.state, p.amount_minor, p.currency, p.order_code,
-           p.provider_ref, coalesce(p.captured_at, p.created_at)
+    SELECT 'PAYMENT'::text, p.id, p.tenant_id, p.state,
+           coalesce(p.captured_minor, p.amount_minor),
+           coalesce(p.captured_currency, p.currency),
+           p.order_code, p.provider_ref, coalesce(p.captured_at, p.created_at)
     FROM ledger.payments AS p
     WHERE p.account_id = account
       AND ((p.created_at >= from_at AND p.created_at < to_at)
@@ -2461,9 +2506,10 @@ GRANT USAGE ON SCHEMA ledger TO qr_owner, qr_directory, qr_runtime, qr_staff, qr
 GRANT USAGE ON SCHEMA identity TO qr_ledger;
 GRANT EXECUTE ON FUNCTION identity.staff_context(), identity.staff_tenant(),
   identity.permits(text, text) TO qr_ledger;
--- Public code: the debt definitions, the bill and the guest's ETag (qr_owner's definer
--- functions), visit_busy (qr_directory).
-GRANT EXECUTE ON FUNCTION ledger.round_refunded(uuid, uuid), ledger.round_held(uuid, uuid),
+-- Public code: the debt definitions, the bill, the currency guard and the guest's ETag (qr_owner's
+-- definer functions), visit_busy (qr_directory).
+GRANT EXECUTE ON FUNCTION ledger.branch_has_unsettled(uuid, uuid),
+  ledger.round_refunded(uuid, uuid), ledger.round_held(uuid, uuid),
   ledger.guest_payments_token(uuid, uuid), ledger.visit_paying(uuid, uuid) TO qr_owner;
 GRANT EXECUTE ON FUNCTION ledger.visit_paying(uuid, uuid) TO qr_directory;
 -- qr_runtime: the guest API.

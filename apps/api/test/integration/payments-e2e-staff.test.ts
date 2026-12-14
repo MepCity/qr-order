@@ -182,9 +182,18 @@ describe('payments end-to-end: refunds, day reports and switches through HTTP + 
       v.cookie,
     );
     expect(repPrev.status).toBe(200);
-    expect(repPrev.data.captures).toMatchObject({ count: 1, amountMinor: 10000 });
+    expect(repPrev.data.captures).toEqual([
+      expect.objectContaining({ currency: 'TRY', count: 1, amountMinor: 10000 }),
+    ]);
     expect(repPrev.data.settlements).toEqual([
-      { source: 'PROVIDER', method: 'ONLINE', afterClose: false, count: 1, amountMinor: 10000 },
+      {
+        source: 'PROVIDER',
+        method: 'ONLINE',
+        currency: 'TRY',
+        afterClose: false,
+        count: 1,
+        amountMinor: 10000,
+      },
     ]);
 
     const repCurr = await adminReq(
@@ -193,9 +202,18 @@ describe('payments end-to-end: refunds, day reports and switches through HTTP + 
       v.cookie,
     );
     expect(repCurr.status).toBe(200);
-    expect(repCurr.data.captures).toMatchObject({ count: 1, amountMinor: 15000 });
+    expect(repCurr.data.captures).toEqual([
+      expect.objectContaining({ currency: 'TRY', count: 1, amountMinor: 15000 }),
+    ]);
     expect(repCurr.data.settlements).toEqual([
-      { source: 'PROVIDER', method: 'ONLINE', afterClose: false, count: 1, amountMinor: 15000 },
+      {
+        source: 'PROVIDER',
+        method: 'ONLINE',
+        currency: 'TRY',
+        afterClose: false,
+        count: 1,
+        amountMinor: 15000,
+      },
     ]);
 
     const csvRes = await adminReq(

@@ -1,10 +1,10 @@
 'use client';
 
-import { OPERATION_LIMITS, type Currency } from '@qr/domain';
+import { currencyMinorDigits, OPERATION_LIMITS } from '@qr/domain';
 import { useRef, useState, type FormEvent } from 'react';
 import { useI18n } from '../../i18n/context';
 import { useDialogFocus } from '../../lib/dialog-focus';
-import { majorToMinor, minorToMajorInput } from '../../lib/money';
+import { formatMinorAsMajor, isSupportedCurrency, parseMajorAmount } from '../../lib/money';
 import type { RefundPartDto } from '../../lib/payment-types';
 import { FieldError } from '../Feedback';
 import styles from '../operations/Operations.module.css';
@@ -27,13 +27,14 @@ export function RefundDialog({
   readonly pointLabel: string;
   readonly maxMinor: number;
   readonly parts: readonly RefundPartDto[];
-  readonly currency: Currency;
+  readonly currency: string;
   readonly pending: boolean;
   readonly onSubmit: (amountMinor: number, reason: string) => void;
   readonly onCancel: () => void;
 }) {
   const { i18n } = useI18n();
-  const [amountInput, setAmountInput] = useState(() => minorToMajorInput(maxMinor, currency));
+  const digits = isSupportedCurrency(currency) ? currencyMinorDigits(currency) : 2;
+  const [amountInput, setAmountInput] = useState(() => formatMinorAsMajor(maxMinor, digits));
   const [reason, setReason] = useState('');
   const [amountError, setAmountError] = useState<string | undefined>(undefined);
   const [reasonError, setReasonError] = useState<string | undefined>(undefined);
@@ -49,7 +50,7 @@ export function RefundDialog({
   const handleNext = (e: FormEvent) => {
     e.preventDefault();
     if (pending) return;
-    const parsed = majorToMinor(amountInput, currency);
+    const parsed = parseMajorAmount(amountInput, digits);
     if (!parsed.ok || parsed.minor <= 0 || parsed.minor > maxMinor) {
       setAmountError(i18n.t('payments.invalidAmount'));
       return;

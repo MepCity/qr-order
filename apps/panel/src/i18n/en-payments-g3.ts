@@ -12,6 +12,10 @@ export const enPaymentsG3: Readonly<Record<keyof typeof trPaymentsG3, string>> =
   'finding.kind.ACCOUNT_UNUSABLE': 'Payment account unusable',
   'finding.kind.REFUND_UNRESOLVED': 'Refund with unknown outcome',
   'finding.kind.HOOK_BACKLOG': 'Notification backlog',
+  'finding.kind.DUPLICATE_PROVIDER_REF': 'Multiple provider references for one transaction',
+  'finding.kind.PROVIDER_PENDING_STALE': 'Stale pending transaction at provider',
+  'finding.kind.RECONCILIATION_GAP': 'Unreconciled day gap',
+  'finding.kind.PROVIDER_DATA_MISSING': 'Missing amount or currency in provider record',
   'finding.resolveGone': 'This refund no longer needs resolving.',
 
   'finding.closed': 'Closed',

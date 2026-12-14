@@ -80,6 +80,13 @@ test.describe('Online payments — findings of the payments service on the day-e
     await expect(row).toHaveAttribute('data-finding-kind', 'REFUND_UNRESOLVED');
     await expect(row).toHaveAttribute('data-finding-closed', 'false');
     await expect(row).toContainText('Sonucu bilinmeyen iade');
+    // F-6: before resolving, the day-end summary shows the UNKNOWN refund under pendingRefunds.
+    await expect(
+      ownerPage
+        .getByTestId('day-end-pending-refunds')
+        .locator('[data-currency="TRY"][data-refund-state="UNKNOWN"]'),
+    ).toBeVisible();
+    await expect(ownerPage.getByTestId('day-end-refunds')).toHaveCount(0);
 
     await ownerPage.getByTestId(`finding-resolve-btn-${finding.id}`).click();
     await expect(ownerPage.getByTestId('resolve-refund-dialog')).toBeVisible();
@@ -92,6 +99,15 @@ test.describe('Online payments — findings of the payments service on the day-e
     await expect(row).toHaveAttribute('data-finding-closed', 'true', { timeout: 15_000 });
     await expect(ownerPage.getByTestId(`finding-closed-${finding.id}`)).toBeVisible();
     await expect(ownerPage.getByTestId(`finding-resolve-btn-${finding.id}`)).toHaveCount(0);
+    // F-6: without reloading the page, the day-end summary refreshes in place for the same day.
+    await expect(ownerPage.getByTestId('day-end-pending-refunds')).toHaveText('0', {
+      timeout: 15_000,
+    });
+    await expect(
+      ownerPage.locator(
+        '[data-refund-row="PROVIDER:ONLINE"][data-currency="TRY"] [data-col="count"]',
+      ),
+    ).toHaveText('1', { timeout: 15_000 });
 
     // The refund is settled by staff, with the reason; the finding reads closed in the API too.
     const after = await panelApi<{

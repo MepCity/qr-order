@@ -209,7 +209,7 @@ Veritabanı kuralları ve işlev sözleşmesi: `packages/database/migrations/001
 | `qr_hooks`     | `hook_account`, `hook_record`                                                                                                                                                                                                                                                          |
 | `qr_worker`    | `purge_payment_data` (ayrıca E'deki `visit_busy`)                                                                                                                                                                                                                                      |
 | `qr_platform`  | `set_platform_switch` (`qr_owner` kalıtımla)                                                                                                                                                                                                                                           |
-| `qr_owner`     | `round_refunded`, `round_held`, `guest_payments_token`, `visit_paying` (borç tanımları, hesap, ETag)                                                                                                                                                                                   |
+| `qr_owner`     | `branch_has_unsettled`, `round_refunded`, `round_held`, `guest_payments_token`, `visit_paying` (süren iş varken para birimi koruması — karar 66, borç tanımları, hesap, ETag)                                                                                                          |
 | `qr_directory` | `visit_paying` (`visit_busy` içinden); `public.ledger_waiting_rounds` köprüsünün sahibi (kiracılar arası bekleyen ön ödemeli turlar, yalnız `qr_ledger` çağırır)                                                                                                                       |
 
 ### Ödeme hizmeti için kurallar (G2)
@@ -279,14 +279,15 @@ Bütün tutarlar kuruştur (`bigint`, `…Minor`). JSON alan adları camelCase't
   - Ödeme başına aynı anda tek açık iade olabilir.
   - Ödemenin hesabı kapatılmışsa, kimlik bilgisi silinmişse ya da sağlayıcısı veya kipi platformda kapalıysa `refunds_account_unavailable` verir; para kasadan `record_manual_refund` ile verilir.
   - İade, tahsilin para biriminde (`captured_currency`) açılır.
-- `record_manual_refund(round, expected_version, method, amount, reason, reference = NULL) → iade JSON` (`payments.refund`). Kaynak `MANUAL`'dır, kayıt doğrudan `SUCCEEDED` doğar. Tutar en çok `−round_due` olabilir.
-- `day_report(branch, day = NULL) → JSON` (`payments.read`). `day` NULL: şubenin şimdiki iş günü (G3; önceden `payments_page`). Alanlar (G3: `currentBusinessDay` eklendi):
-  - `settlements[]`: `{source, method, afterClose, count, amountMinor}`;
-  - `payableMinor`, `refundDebtMinor`;
-  - `captures`: `{count, amountMinor, requestedMinor, unallocatedMinor, afterCloseMinor, lateCount, mismatchCount, otherCurrencyCount}`. Tutarlar sağlayıcının tahsil ettiğidir ve yalnız şubenin para biriminde tahsil edilenleri toplar; başka para birimindekiler `otherCurrencyCount` ile sayılır (tamamı iade edilir);
-  - `refunds[]`: `{source, method, currency, count, amountMinor}`;
-  - `pendingPayments`, `pendingRefunds`;
-  - `stuckRefunds[]`: beş denemede de başarısız olan otomatik iadeler;
+- `record_manual_refund(round, expected_version, method, amount, reason, reference = NULL) → iade JSON` (`payments.refund`). Kaynak `MANUAL`'dır, kayıt doğrudan `SUCCEEDED` doğar. Tutar en çok `−round_due` olabilir; para birimi her zaman turun tarihsel `rounds.currency` değerinden alınır (karar 62).
+- `day_report(branch, day = NULL) → JSON` (`payments.read`). `day` NULL: şubenin şimdiki iş günü (G3). Bütün parasal toplamlar kendi kayıtlı para birimlerine göre gruplanır (karar 64):
+  - `settlements[]`: `{source, method, currency, afterClose, count, amountMinor}`;
+  - `payable[]`, `refundDebt[]`: `{currency, amountMinor}` (yalnız tutarı sıfırdan büyük birimler);
+  - `captures[]`: `{currency, count, amountMinor, requestedCount, requestedMinor, unallocatedMinor, afterCloseMinor, lateCount, mismatchCount, otherCurrencyCount}` (tahsil edilen para birimine, `captured_currency`, göre gruplu; `requestedCount` ve `requestedMinor` yalnız aynı para biriminde istenip tahsil edilen ödemeleri kapsar);
+  - `refunds[]` (`SUCCEEDED`) ve `failedRefunds[]` (`FAILED`): `{source, method, currency, count, amountMinor}`;
+  - `pendingPayments[]`: `{currency, count, amountMinor}`;
+  - `pendingRefunds[]`: `{currency, state, count, amountMinor}` (`REQUESTED`, `SENDING`, `UNKNOWN` ayrı satırlarda);
+  - `stuckRefunds[]`: beş denemede de başarısız olan otomatik iadeler (`{refundId, paymentId, amountMinor, currency, completedAt}`);
   - `unallocated[]`: `{paymentId, amountMinor, currency}`.
   - Elle tahsil kendi iş gününe, sağlayıcı payı tahsil anının iş gününe yazılır (05:00 kuralı).
 - `list_payment_accounts()`, `set_payment_account(provider, mode, credential bytea, key_version, fingerprint, credential_version int, buyer_fields text[] = '{}')`, `disable_payment_account(account, expected_version)` (`payments.configure`).
@@ -327,7 +328,7 @@ Bütün tutarlar kuruştur (`bigint`, `…Minor`). JSON alan adları camelCase't
 - `claim_events(batch, lease)` (her satır `action` `CHECK`, kapalı hesap için `BLOCKED`; adil sıra, `claim_token`, `lease_ms`, `credential_version`) ve `mark_event(event, 'PROCESSED'|'INVALID', invalid_reason, reference, amount, currency, status, at, claim = NULL)`: olay bir kez işlenir; `INVALID` olayın mühürlü gövdesi hemen silinir, özeti kalır.
 - `expire_prepaid_rounds(batch 1–100)`: bekleme sınırı içinde ödemesi kalmamış ön ödemeli turları `PAYMENT_TIMEOUT` ile reddeder (karar 56). Ziyareti `SKIP LOCKED` ile alır, her denetimi kilit altında yineler; tekrar çağrılması zararsızdır.
 - `find_payment(account, reference_or_order_code)`.
-- Mutabakat: `claim_reconciliation(batch, lease = 300)` sırası gelen hesapları birer UTC günüyle kiralar: gün `max(son mutabık gün + 1 ya da dün, bugün − 7)`'dir ve gün bitiminden 1,5 saat sonra sırası gelir; `mark_reconciled(account, claim, day)` günü saklar (`reconciliation_state`; `RECONCILED`, `STALE`). `reconcile_window(account, from, to)` bizim tarafımızı verir (pencere en çok 3 gün).
+- Mutabakat: `claim_reconciliation(batch, lease = 300)` sırası gelen hesapları birer UTC günüyle kiralar: gün `max(son mutabık gün + 1 ya da dün, bugün − 7)`'dir ve gün bitiminden 1,5 saat sonra sırası gelir; imleç `bugün − 7` sınırı nedeniyle mutabakatı yapılmamış günleri atlarsa atlanan tarih aralığı için tekil, hesap düzeyinde `RECONCILIATION_GAP` bulgusu yazılır. `mark_reconciled(account, claim, day)` günü saklar (`reconciliation_state`; `RECONCILED`, `STALE`). `reconcile_window(account, from, to)` bizim tarafımızı verir (pencere en çok 3 gün); tahsil edilmiş ödemelerde `captured_minor` ve `captured_currency` döndürür (karar 63). Aynı yerel kimliğe iki farklı başarılı sağlayıcı referansı gelirse `DUPLICATE_PROVIDER_REF`, yerel `provider_ref` dolu olup sağlayıcıdaki başarılı kaydın referansı farklıysa `REFERENCE_CONFLICT`, sağlayıcının başarılı kaydında `amountMinor` veya `currency` eksikse `PROVIDER_DATA_MISSING` bulgusu yazılır. Sağlayıcıdaki geçici `PENDING` durumları günün bitiminden en çok 24 saat sonrasına kadar (`RECONCILE_PENDING_DEFER_MAX_MS`) günü erteler; 24 saat aşıldığında hâlâ `PENDING` olan her kayıt için tekil `PROVIDER_PENDING_STALE` bulgusu yazılır ve sonraki günlerin ilerlemesi için gün mutabık işaretlenir.
 - `record_finding(account, kind, dedupe, payment, refund, reference, day, details jsonb) → boolean`:
   - `details` yalnız `FINDING_DETAIL_KEYS` anahtarlarını taşıyabilir; değerler sayı ya da en çok 64 karakterlik metindir.
   - Aynı `dedupe` anahtarı ikinci bulgu yazmaz.
@@ -349,9 +350,10 @@ Bütün tutarlar kuruştur (`bigint`, `…Minor`). JSON alan adları camelCase't
 - `guest_withdraw_round` aynı durumda `rounds_payment_in_progress` verir (misafir API'si 409 `PAYMENT_IN_PROGRESS`).
 - `visit_busy` artık açık ödemeyi de sayar; sayım bekleme sınırında (bitiş + 5 dk) biter.
 - `close_visit(force = true)` bekleme sınırı içinde ödemesi olan ziyareti kapatmaz.
+- Şube para birimi değişikliği (`branches_currency_guard`, `branches_currency_unsettled_guard`; karar 66): yalnız açık ziyaret (`branches_currency_open_visit`) veya süren ödeme/iade/etkin ayırma (`ledger.branch_has_unsettled` → `branches_currency_unsettled`) varken engellenir; kapalı ziyaretlerdeki ödenmemiş borç, iade borcu ve bitmiş ödemelerdeki dağıtılmamış tutar değişikliği engellemez. Tetikleyici savunma katmanı olarak şube satırında `FOR UPDATE` kilidi alır.
 - Tahsil satırlarının, ayırmaların ve iade dağıtımlarının turu, satırın ziyaretine aittir: bileşik yabancı anahtarlar `(tenant_id, visit_id, round_id) → rounds` ve `(tenant_id, visit_id, payment_id) → payments`.
 - `visit_detail` yanıtına şu alanlar eklenir:
-  - ziyaret düzeyinde `payableMinor`;
+  - ziyaret düzeyinde tarihsel `currency` (ilk turunun para birimi, tur yoksa şube birimi; karar 62) ve `payableMinor`;
   - her turda `payableMinor`, `heldMinor` ve `settlements[]`;
   - turun `endReasonCode` alanı.
   - G3: ziyaret ve tur düzeyinde `refundDebtMinor` (`max(−round_due, 0)` toplamı; gün sonu raporuyla aynı tanım).

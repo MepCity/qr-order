@@ -177,15 +177,15 @@ test.describe('Online payments — account and day-end CSV (i, j)', () => {
       await expect(ownerPage.getByTestId('day-end-page')).toBeVisible({ timeout: 15_000 });
       await ownerPage.getByTestId('day-end-branch-select').selectOption(pt.branchId);
       await expect(ownerPage.getByTestId('day-end-summary')).toBeVisible({ timeout: 15_000 });
-      const money = async (testId: string) =>
-        minorFromTurkish(await ownerPage.getByTestId(testId).innerText());
-      expect(await money('day-end-captures-amount')).toBe(online.totalMinor);
-      await expect(ownerPage.getByTestId('day-end-captures-count')).toHaveText('1');
-      expect(await money('day-end-open-payable')).toBe(0);
-      expect(await money('day-end-refund-debt')).toBe(0);
       const cell = (row: string, col: string) => ownerPage.locator(`${row} [data-col="${col}"]`);
+      await expect(cell('[data-capture-currency="TRY"]', 'count')).toHaveText('1');
+      expect(
+        minorFromTurkish(await cell('[data-capture-currency="TRY"]', 'amount').innerText()),
+      ).toBe(online.totalMinor);
+      await expect(ownerPage.getByTestId('day-end-open-payable')).toHaveText('0');
+      await expect(ownerPage.getByTestId('day-end-refund-debt')).toHaveText('0');
       const settlementRow = (key: string) =>
-        `[data-settlement-row="${key}"][data-after-close="false"]`;
+        `[data-settlement-row="${key}"][data-currency="TRY"][data-after-close="false"]`;
       await expect(cell(settlementRow('PROVIDER:ONLINE'), 'count')).toHaveText('1');
       expect(
         minorFromTurkish(await cell(settlementRow('PROVIDER:ONLINE'), 'amount').innerText()),
@@ -194,9 +194,13 @@ test.describe('Online payments — account and day-end CSV (i, j)', () => {
       expect(minorFromTurkish(await cell(settlementRow('MANUAL:CASH'), 'amount').innerText())).toBe(
         cash.totalMinor,
       );
-      await expect(cell('[data-refund-row="MANUAL:CASH"]', 'count')).toHaveText('1');
+      await expect(
+        cell('[data-refund-row="MANUAL:CASH"][data-currency="TRY"]', 'count'),
+      ).toHaveText('1');
       expect(
-        minorFromTurkish(await cell('[data-refund-row="MANUAL:CASH"]', 'amount').innerText()),
+        minorFromTurkish(
+          await cell('[data-refund-row="MANUAL:CASH"][data-currency="TRY"]', 'amount').innerText(),
+        ),
       ).toBe(voided);
 
       // The button saves the day shown on screen; the file is checked before it is saved.
@@ -216,11 +220,10 @@ test.describe('Online payments — account and day-end CSV (i, j)', () => {
         `SETTLEMENT;in_visit;PROVIDER;ONLINE;TRY;1;${csvTry(online.totalMinor)};`,
         `CAPTURES;captured;PROVIDER;ONLINE;TRY;1;${csvTry(online.totalMinor)};`,
         `REFUND;completed;MANUAL;CASH;TRY;1;${csvTry(voided)};`,
-        'BALANCE;payable;;;TRY;;0,00;',
-        'BALANCE;refund_debt;;;TRY;;0,00;',
       ]) {
         expect(rows, expected).toContain(expected);
       }
+      expect(rows.filter((r) => r.startsWith('BALANCE;'))).toEqual([]);
 
       // An error answer is shown as an error, never saved as a file.
       await ownerPage.route(
