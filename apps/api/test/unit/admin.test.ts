@@ -7,6 +7,12 @@ import { describe, expect, it } from 'vitest';
 import { AdminAuthController } from '../../src/admin/admin-auth.controller.js';
 import { SAFE_METHODS, adminBoundary } from '../../src/admin/admin-http.js';
 import type { AdminLimits } from '../../src/admin/admin-limits.js';
+import { AreasController } from '../../src/admin/areas.controller.js';
+import { BranchesController } from '../../src/admin/branches.controller.js';
+import { BrandsController } from '../../src/admin/brands.controller.js';
+import { PointsController } from '../../src/admin/points.controller.js';
+import { QrLinksController } from '../../src/admin/qr-links.controller.js';
+import { SettingsController } from '../../src/admin/settings.controller.js';
 import { expectOneRow, requirePermission, staffError } from '../../src/admin/staff-errors.js';
 import { clearedCookie, readCookie, sessionCookie } from '../../src/admin/cookie.js';
 import { Derivations } from '../../src/admin/derivations.js';
@@ -110,9 +116,12 @@ describe('admin boundary', () => {
 
   it('guards every served route under the prefix, and only those', () => {
     const admin = SERVED_ROUTES.filter((r) => r.route.startsWith(ADMIN_PREFIX));
-    expect(admin.length).toBe(8);
+    expect(admin.length).toBe(37);
     for (const { verb, route } of SERVED_ROUTES) {
-      const url = route.replace(':token', 'a'.repeat(43)).replace(':id', randomUUID());
+      const url = route
+        .replace(':token', 'a'.repeat(43))
+        .replace(':scope', 'tenant')
+        .replace(':id', randomUUID());
       const inside = route.startsWith(ADMIN_PREFIX);
       // Every admin route has a rate-limit family; no other route has one.
       expect({ route, admin: matchRoute(verb, url).admin !== undefined }).toEqual({
@@ -137,8 +146,18 @@ describe('admin boundary', () => {
   });
 
   it('places every controller route of the admin API under the prefix', () => {
-    const base = Reflect.getMetadata(PATH_METADATA, AdminAuthController) as string;
-    expect('/' + base + '/').toMatch(new RegExp('^' + ADMIN_PREFIX));
+    for (const controller of [
+      AdminAuthController,
+      BrandsController,
+      BranchesController,
+      AreasController,
+      PointsController,
+      QrLinksController,
+      SettingsController,
+    ]) {
+      const base = Reflect.getMetadata(PATH_METADATA, controller) as string;
+      expect('/' + base + '/').toMatch(new RegExp('^' + ADMIN_PREFIX));
+    }
   });
 });
 
@@ -175,6 +194,14 @@ describe('staff permission and error mapping', () => {
     [{ code: '42501' }, '403 PERMISSION_DENIED'],
     [{ code: '42501', constraint: 'memberships_not_self' }, '403 PERMISSION_DENIED'],
     [{ code: '23514', constraint: 'memberships_last_owner' }, '409 LAST_OWNER'],
+    [{ code: '23514', constraint: 'areas_branch_fixed' }, '409 BRANCH_FIXED'],
+    [{ code: '23514', constraint: 'service_points_branch_fixed' }, '409 BRANCH_FIXED'],
+    [
+      { code: '23503', constraint: 'service_points_tenant_id_branch_id_area_id_fkey' },
+      '409 AREA_BRANCH_MISMATCH',
+    ],
+    [{ code: '23514', constraint: 'branches_currency_open_visit' }, '409 CURRENCY_LOCKED'],
+    [{ code: '23514', constraint: 'branches_currency_read_committed' }, '409 TRY_AGAIN'],
     [{ code: '23505', constraint: 'brands_pkey' }, '409 CONFLICT'],
     [{ code: '23503' }, '409 CONFLICT'],
     [{ code: '22P02' }, '400 INVALID_REQUEST'],

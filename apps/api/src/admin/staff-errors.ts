@@ -17,6 +17,11 @@ const KNOWN_CONSTRAINTS: Readonly<Record<string, ApiError>> = {
   memberships_last_owner: new ApiError(409, 'LAST_OWNER'),
   memberships_not_self: new ApiError(403, 'PERMISSION_DENIED'),
   memberships_owner_by_owner: new ApiError(403, 'PERMISSION_DENIED'),
+  areas_branch_fixed: new ApiError(409, 'BRANCH_FIXED'),
+  service_points_branch_fixed: new ApiError(409, 'BRANCH_FIXED'),
+  service_points_tenant_id_branch_id_area_id_fkey: new ApiError(409, 'AREA_BRANCH_MISMATCH'),
+  branches_currency_open_visit: new ApiError(409, 'CURRENCY_LOCKED'),
+  branches_currency_read_committed: new ApiError(409, 'TRY_AGAIN', undefined, 1),
 };
 
 interface DatabaseError {
@@ -42,7 +47,7 @@ const isDatabaseError = (error: unknown): error is DatabaseError =>
 export function staffError(error: unknown): unknown {
   if (!isDatabaseError(error)) return error;
   const known = error.constraint === undefined ? undefined : KNOWN_CONSTRAINTS[error.constraint];
-  if (known) return new ApiError(known.status, known.code);
+  if (known) return new ApiError(known.status, known.code, known.details, known.retryAfterSeconds);
   if (error.code === '42501') return forbidden('PERMISSION_DENIED');
   if (error.code.startsWith('23')) return new ApiError(409, 'CONFLICT');
   if (error.code.startsWith('22')) return new ApiError(400, 'INVALID_REQUEST');

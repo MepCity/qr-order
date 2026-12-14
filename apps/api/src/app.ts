@@ -6,7 +6,19 @@ import { adminBoundary } from './admin/admin-http.js';
 import { AdminAuth } from './admin/admin-auth.js';
 import { AdminAuthController, STAFF_COOKIE } from './admin/admin-auth.controller.js';
 import { AdminLimits, memoryAdminLimiters, type AdminLimiters } from './admin/admin-limits.js';
+import { AreasController } from './admin/areas.controller.js';
+import { AreasService } from './admin/areas.service.js';
+import { BranchesController } from './admin/branches.controller.js';
+import { BranchesService } from './admin/branches.service.js';
+import { BrandsController } from './admin/brands.controller.js';
+import { BrandsService } from './admin/brands.service.js';
 import { Derivations, type DeriveKey } from './admin/derivations.js';
+import { PointsController } from './admin/points.controller.js';
+import { PointsService } from './admin/points.service.js';
+import { QrLinksController } from './admin/qr-links.controller.js';
+import { QrLinksService } from './admin/qr-links.service.js';
+import { SettingsController } from './admin/settings.controller.js';
+import { SettingsService } from './admin/settings.service.js';
 import { StaffDatabase } from './admin/staff-database.js';
 import type { AppConfig } from './config.js';
 import { Database } from './database.js';
@@ -58,13 +70,35 @@ export async function createApp(config: AppConfig, options: AppOptions = {}) {
     new Derivations(config.staff.derivations, options.deriveKey),
     log,
   );
+  const brands = new BrandsService(staff);
+  const branches = new BranchesService(staff);
+  const areas = new AreasService(staff);
+  const points = new PointsService(staff);
+  const qrLinks = new QrLinksService(staff);
+  const settings = new SettingsService(staff);
   @Module({
-    controllers: [GuestController, HealthController, AdminAuthController],
+    controllers: [
+      GuestController,
+      HealthController,
+      AdminAuthController,
+      BrandsController,
+      BranchesController,
+      AreasController,
+      PointsController,
+      QrLinksController,
+      SettingsController,
+    ],
     providers: [
       { provide: Database, useFactory: () => database },
       { provide: StaffDatabase, useFactory: () => staff },
       { provide: RateLimits, useValue: limits },
       { provide: AdminAuth, useValue: auth },
+      { provide: BrandsService, useValue: brands },
+      { provide: BranchesService, useValue: branches },
+      { provide: AreasService, useValue: areas },
+      { provide: PointsService, useValue: points },
+      { provide: QrLinksService, useValue: qrLinks },
+      { provide: SettingsService, useValue: settings },
       { provide: STAFF_COOKIE, useValue: config.staff.cookie },
     ],
   })

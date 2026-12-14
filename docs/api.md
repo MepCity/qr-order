@@ -198,33 +198,38 @@ Her satırda adet 1–20, turda 1–40 satır, not başına en çok 300 Unicode 
 
 Her hata aynı gövdeyle döner: `{ "statusCode": 409, "message": "PRICE_CHANGED", "details": { … } }`. `message` sabit bir koddur, metin değildir. `details` yalnız ürün hatalarında (`items`) ve kapalı siparişte (`reason`) bulunur. `IN_PROGRESS` ve `RATE_LIMITED` ayrıca `Retry-After` başlığı taşır. Beklenmeyen hatalar ayrıntı vermez.
 
-| HTTP | `message`                                       | İşlem                                                                                                |
-| ---- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| 400  | `INVALID_REQUEST`, `INVALID_JSON`               | Alan, tip, istek anahtarı, adet, satır sayısı veya `locale` biçimini düzeltin.                       |
-| 401  | `SESSION_REQUIRED`, `SESSION_INVALID`           | Oturum yok, süre dolmuş, ziyaret kapanmış veya konum değişmiş. Eski siparişi otomatik tekrarlamayın. |
-| 401  | `LOGIN_FAILED`                                  | Yönetim: e-posta veya parola hatalı ya da hesap kapalı (ayırt edilmez).                              |
-| 403  | `ORIGIN_REFUSED`, `PASSWORD_INCORRECT`          | Yönetim: istek panel kaynağından değil; parola değişiminde mevcut parola yanlış.                     |
-| 403  | `TENANT_REQUIRED`, `PERMISSION_DENIED`          | Yönetim: önce işletme seçin; rolün bu işleme izni yok (veritabanı da reddeder).                      |
-| 409  | `LAST_OWNER`, `CONFLICT`                        | Yönetim: işletmenin son sahibi düşürülemez; çakışan kayıt (benzersizlik, yabancı anahtar, kural).    |
-| 409  | `TRY_AGAIN`                                     | Yönetim: eşzamanlı işlemle çakıştı. `Retry-After` sonrası aynı isteği yeniden deneyin.               |
-| 412  | `VERSION_MISMATCH`                              | Yönetim: kayıt siz okuduktan sonra değişti. Yeniden okuyup tekrar deneyin.                           |
-| 404  | `UNKNOWN_POINT`, `ORDER_NOT_FOUND`, `NOT_FOUND` | Anahtar, oturuma ait sipariş veya yol bulunamadı.                                                    |
-| 409  | `PRICE_CHANGED`, `ITEM_UNAVAILABLE`             | `details.items` içindeki ürünleri gösterin, menüyü yenileyin ve tekrar onay isteyin.                 |
-| 409  | `POLICY_CHANGED`, `METHOD_UNAVAILABLE`          | Menüyü yenileyin, ödeme yöntemini yeniden seçtirin.                                                  |
-| 409  | `CURRENCY_CHANGED`                              | Şubenin para birimi değişti. Menüyü yenileyin, sepeti koruyup yeniden onay isteyin.                  |
-| 409  | `ORDERING_CLOSED`                               | Sipariş kapalı; neden `details.reason` içinde (menü yanıtıyla aynı kodlar).                          |
-| 409  | `POINT_CLOSED`                                  | `STAFF`/`STAY` noktasında açık ziyaret yok. Personele başvurun.                                      |
-| 409  | `REQUEST_KEY_REUSED`                            | Anahtar bu ziyarette başka içerikle kullanılmış (ör. taslak başka sekmede gönderildi). Yeni anahtar. |
-| 409  | `IN_PROGRESS`                                   | Aynı anahtarla ilk istek sürüyor. `Retry-After` sonrası aynı anahtar ve gövdeyle yeniden deneyin.    |
-| 413  | `PAYLOAD_TOO_LARGE`                             | Gövde `ORDER_BODY_LIMIT_BYTES` (447 KiB) sınırını aşıyor. Gövde okunmadı; bkz. aşağı.                |
-| 415  | `UNSUPPORTED_MEDIA_TYPE`                        | Gövde UTF-8 kodlu JSON olmalı.                                                                       |
-| 422  | `INVALID_SELECTION`                             | `details.items` içindeki satırların seçimlerini düzelttirin (menüyü yenileyin).                      |
-| 422  | `TOTAL_LIMIT`                                   | Tur toplamı üst sınırı aşıyor. Sepeti bölün.                                                         |
-| 422  | `SPEND_LIMIT`                                   | Ziyaretin toplam harcama limiti aşılıyor (`settings.ordering.spendLimitMinor`).                      |
-| 422  | `NOTES_DISABLED`                                | Bu noktada not kabul edilmiyor (`settings.ordering.notes=false`). Notları kaldırın.                  |
-| 422  | `WEAK_PASSWORD`                                 | Yönetim: yeni parola kurala uymuyor; neden `details.reason` içinde.                                  |
-| 429  | `RATE_LIMITED`                                  | Hız sınırı aşıldı. `Retry-After` saniye bekleyin; otomatik tekrar sınırlı tutulmalı.                 |
-| 500  | `INTERNAL`                                      | Durum belirsizse aynı istek anahtarıyla yeniden deneyin.                                             |
+| HTTP | `message`                                       | İşlem                                                                                                        |
+| ---- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| 400  | `INVALID_REQUEST`, `INVALID_JSON`               | Alan, tip, istek anahtarı, adet, satır sayısı veya `locale` biçimini düzeltin.                               |
+| 401  | `SESSION_REQUIRED`, `SESSION_INVALID`           | Oturum yok, süre dolmuş, ziyaret kapanmış veya konum değişmiş. Eski siparişi otomatik tekrarlamayın.         |
+| 401  | `LOGIN_FAILED`                                  | Yönetim: e-posta veya parola hatalı ya da hesap kapalı (ayırt edilmez).                                      |
+| 403  | `ORIGIN_REFUSED`, `PASSWORD_INCORRECT`          | Yönetim: istek panel kaynağından değil; parola değişiminde mevcut parola yanlış.                             |
+| 403  | `TENANT_REQUIRED`, `PERMISSION_DENIED`          | Yönetim: önce işletme seçin; rolün bu işleme izni yok (veritabanı da reddeder).                              |
+| 409  | `LAST_OWNER`, `CONFLICT`                        | Yönetim: işletmenin son sahibi düşürülemez; çakışan kayıt (benzersizlik, yabancı anahtar, kural).            |
+| 409  | `BRAND_FIXED`, `BRANCH_FIXED`                   | Yönetim: şubenin markası; alan veya servis noktasının şubesi değiştirilemez.                                 |
+| 409  | `AREA_BRANCH_MISMATCH`                          | Yönetim: servis noktasının alanı kendi şubesinde olmalıdır.                                                  |
+| 409  | `CURRENCY_LOCKED`                               | Yönetim: şubede açık ziyaret varken para birimi değiştirilemez.                                              |
+| 409  | `TRY_AGAIN`                                     | Yönetim: eşzamanlı işlemle çakıştı. `Retry-After` sonrası aynı isteği yeniden deneyin.                       |
+| 412  | `VERSION_MISMATCH`                              | Yönetim: kayıt siz okuduktan sonra değişti. Yeniden okuyup tekrar deneyin.                                   |
+| 428  | `PRECONDITION_REQUIRED`                         | Yönetim: güncelleme, arşivleme, iptal ve ayar yazımında `If-Match` başlığı zorunludur.                       |
+| 404  | `UNKNOWN_POINT`, `ORDER_NOT_FOUND`, `NOT_FOUND` | Anahtar, oturuma ait sipariş veya yol bulunamadı.                                                            |
+| 409  | `PRICE_CHANGED`, `ITEM_UNAVAILABLE`             | `details.items` içindeki ürünleri gösterin, menüyü yenileyin ve tekrar onay isteyin.                         |
+| 409  | `POLICY_CHANGED`, `METHOD_UNAVAILABLE`          | Menüyü yenileyin, ödeme yöntemini yeniden seçtirin.                                                          |
+| 409  | `CURRENCY_CHANGED`                              | Şubenin para birimi değişti. Menüyü yenileyin, sepeti koruyup yeniden onay isteyin.                          |
+| 409  | `ORDERING_CLOSED`                               | Sipariş kapalı; neden `details.reason` içinde (menü yanıtıyla aynı kodlar).                                  |
+| 409  | `POINT_CLOSED`                                  | `STAFF`/`STAY` noktasında açık ziyaret yok. Personele başvurun.                                              |
+| 409  | `REQUEST_KEY_REUSED`                            | Anahtar bu ziyarette başka içerikle kullanılmış (ör. taslak başka sekmede gönderildi). Yeni anahtar.         |
+| 409  | `IN_PROGRESS`                                   | Aynı anahtarla ilk istek sürüyor. `Retry-After` sonrası aynı anahtar ve gövdeyle yeniden deneyin.            |
+| 413  | `PAYLOAD_TOO_LARGE`                             | Gövde `ORDER_BODY_LIMIT_BYTES` (447 KiB) sınırını aşıyor. Gövde okunmadı; bkz. aşağı.                        |
+| 415  | `UNSUPPORTED_MEDIA_TYPE`                        | Gövde UTF-8 kodlu JSON olmalı.                                                                               |
+| 422  | `INVALID_SELECTION`                             | `details.items` içindeki satırların seçimlerini düzelttirin (menüyü yenileyin).                              |
+| 422  | `TOTAL_LIMIT`                                   | Tur toplamı üst sınırı aşıyor. Sepeti bölün.                                                                 |
+| 422  | `SPEND_LIMIT`                                   | Ziyaretin toplam harcama limiti aşılıyor (`settings.ordering.spendLimitMinor`).                              |
+| 422  | `NOTES_DISABLED`                                | Bu noktada not kabul edilmiyor (`settings.ordering.notes=false`). Notları kaldırın.                          |
+| 422  | `WEAK_PASSWORD`                                 | Yönetim: yeni parola kurala uymuyor; neden `details.reason` içinde.                                          |
+| 422  | `SETTINGS_POLICY_VIOLATION`                     | Yönetim: ayar belgesi üst düzeyi genişletiyor veya desteklenmeyen ödeme yöntemi içeriyor (`details.issues`). |
+| 429  | `RATE_LIMITED`                                  | Hız sınırı aşıldı. `Retry-After` saniye bekleyin; otomatik tekrar sınırlı tutulmalı.                         |
+| 500  | `INTERNAL`                                      | Durum belirsizse aynı istek anahtarıyla yeniden deneyin.                                                     |
 
 Gövde sınırı şema sınırlarından türetilir (`@qr/domain`, `order-body.ts`): her sınırı dolduran en büyük geçerli gövdenin en pahalı yazımı (`worstCaseJson`: dört boşluk girinti, ASCII dışı her karakter `\uXXXX` kaçışıyla), KiB’e yukarı yuvarlanmış. Notların en pahalısı kontrol karakterleri ve NFC’de birleşmeyen geniş karakterlerden oluşur; birim testi başka hiçbir notun daha pahalı olmadığını denetler. Not uzunluğu normalleştirmeden önce de sınırlıdır (`NOTE_RAW_MAX_LENGTH`, 1200 UTF-16 birimi, 400 `INVALID_REQUEST`): NFC birleştirme, `\r\n` ve kırpma notu kısaltabildiği için sınır, gönderilen metne konur. Geçerli hiçbir sipariş 413 almaz. Vitrin vekili de aynı sınırı uygular: `/api/v1/` isteğinin gövdesi sınırı aşarsa (bildirilen `Content-Length` veya parça parça gönderilmişse sayılan bayt) aynı 413 yanıtını kendisi verir; Next’in vekil için tuttuğu gövde (`proxyClientMaxBodySize`, sınırın iki katı) bu yüzden hiçbir zaman kesilmiş hâliyle API’ye ulaşmaz. 413 alan gövde okunmamıştır: ilk deneme için kesin rettir (istemci düzenlemeye döner, sepet korunur); daha önce yanıtı alınamamış bir denemenin tekrarı 413 alırsa ilk denemenin kaydedilip kaydedilmediği bilinmez, istemci bekleyen denemeyi korur. Vitrin göndermeden önce gövdenin gerçek UTF-8 boyutunu denetler.
 
@@ -329,3 +334,43 @@ return this.staff.withStaff(token, requestId, async (db, context) => {
 - İşletme `context.tenantId`’dir (giriş işleminde sabitlenir, işlem boyunca değişmez); istekten işletme alınmaz.
 - Veritabanı hataları `withStaff` içinde tek bir eşlemeden geçer (`admin/staff-errors.ts`): `42501` → 403 `PERMISSION_DENIED`; bilinen kısıt adları kendi kodlarına (ör. `memberships_last_owner` → 409 `LAST_OWNER`); öteki `23xxx` → 409 `CONFLICT`; `22xxx` → 400 `INVALID_REQUEST`; `40001`, `40P01`, `55P03` → 409 `TRY_AGAIN` (`Retry-After: 1`); gerisi 500. Yeni bir kısıt adı kullanıcıya özel bir yanıt gerektiriyorsa oraya eklenir.
 - Yol `/v1/admin/` altında ve `http.ts` izin listesinde olmalıdır; önek sınırı (no-store, kaynak denetimi, hız sınırı) kendiliğinden uygulanır.
+
+## Yönetim API’si: yapı, QR bağlantıları ve ayarlar (K2)
+
+Tüm uçlar `/v1/admin/` altındadır; seçili işletme oturumdan alınır, istekten kabul edilmez. Okuma uçları `catalog.read`, yapı ve QR yazmaları `structure.write`, ayar yazmaları `settings.write` izni ister. Doğrulama hataları `400 INVALID_REQUEST` gövdesinde `details.fields` (`[{ field, reason }]`) döndürür.
+
+### Yapı (`brands`, `branches`, `areas`, `points`)
+
+| Yöntem | Yol                               | Davranış                                                                                     |
+| ------ | --------------------------------- | -------------------------------------------------------------------------------------------- |
+| GET    | `/v1/admin/{kaynak}`              | Sayfalı liste: `{ items, nextCursor }`. Sıra `created_at ASC, id ASC`.                       |
+| GET    | `/v1/admin/{kaynak}/{id}`         | Tek kayıt ve `ETag: "<version>"`. Başka işletmenin veya bilinmeyen kimlik 404.               |
+| POST   | `/v1/admin/{kaynak}`              | Yeni kayıt (201) ve `ETag`. İsteğe bağlı `Idempotency-Key` (UUID) destekler.                 |
+| PATCH  | `/v1/admin/{kaynak}/{id}`         | Kısmi güncelleme (200) ve yeni `ETag`. `If-Match: "<version>"` zorunlu.                      |
+| POST   | `/v1/admin/{kaynak}/{id}/archive` | Arşivler (`archivedAt` dolar, 200) ve yeni `ETag`. `If-Match` zorunlu; zaten arşivliyse 409. |
+| POST   | `/v1/admin/{kaynak}/{id}/restore` | Arşivden çıkarır (200) ve yeni `ETag`. `If-Match` zorunlu; arşivli değilse 409.              |
+
+- **Filtre ve sayfalama:** `archived=exclude|include|only` (varsayılan `exclude`), `limit` (1–100, varsayılan 50), `cursor` (opak imleç). Ek filtreler: `branches` için `brandId`, `areas` için `branchId`, `points` için `branchId` ve `areaId`.
+- **Yineleme (`Idempotency-Key`):** UUID biçimindedir (büyük-küçük harf fark etmez). Aynı anahtar ve aynı içerikle tekrar ilk kaydı döndürür; farklı içerikte veya kayıt sonradan değiştirildiyse 409 `REQUEST_KEY_REUSED`, eşzamanlı istekte 409 `IN_PROGRESS` (`Retry-After: 1`).
+- **Eşzamanlılık (`If-Match`):** `If-Match: "<version>"` eksikse 428 `PRECONDITION_REQUIRED`, biçimsizse 400 `INVALID_REQUEST`, sürüm eskiyse 412 `VERSION_MISMATCH`.
+- **İş kuralları:** şube başka markaya taşınamaz (`409 BRAND_FIXED`); alan ve nokta başka şubeye taşınamaz (`409 BRANCH_FIXED`); noktanın alanı kendi şubesinde olmalıdır (`409 AREA_BRANCH_MISMATCH`); şubede açık ziyaret varken para birimi değişmez (`409 CURRENCY_LOCKED`); şube saat dilimi geçerli bir IANA bölgesi, `defaultLocale` `locales` içinde olmalıdır.
+
+### QR bağlantıları
+
+| Yöntem | Yol                              | Davranış                                                                                                          |
+| ------ | -------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| GET    | `/v1/admin/points/{id}/qr-links` | Noktanın bağlantıları: `{ items: [{ id, pointId, state, createdAt, revokedAt, version }] }`.                      |
+| POST   | `/v1/admin/points/{id}/qr-links` | Yeni 128 bitlik anahtar üretir (201, `ETag`, `Cache-Control: no-store`). Ham `token` yalnız burada bir kez döner. |
+| POST   | `/v1/admin/qr-links/{id}/revoke` | Bağlantıyı iptal eder (200, `ETag`). `If-Match` zorunlu; zaten iptalse 409.                                       |
+
+Anahtarın kendisi ve SHA-256 özeti listeleme yanıtında veya denetim kaydında yer almaz. İptal edilen bağlantı misafir API’sinde 404 `UNKNOWN_POINT` alır.
+
+### Ayarlar
+
+| Yöntem | Yol                               | Davranış                                                                                                                      |
+| ------ | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/v1/admin/settings/{scope}/{id}` | Düzeydeki belge (`document`, yoksa `{}`), sürümü (`version`, yoksa `0`), çözülmüş `effective` ve `effectiveVersion` + `ETag`. |
+| PUT    | `/v1/admin/settings/{scope}/{id}` | Düzeydeki belgeyi değiştirir (200, `ETag`). `If-Match: "<version>"` zorunlu (ilk yazımda `"0"`).                              |
+
+- Geçerli `{scope}` değerleri veritabanı şemasıyla uyumlu olarak `tenant`, `branch`, `area`, `point` düzeyleridir (`brand` düzeyi şemada yoktur).
+- Belge `@qr/domain` ayar şemasıyla doğrulanır: biçim/alan hataları 400 `INVALID_REQUEST` (`details.fields`), üst düzeyi genişletme veya desteklenmeyen ödeme yöntemi 422 `SETTINGS_POLICY_VIOLATION` (`details.issues`). Her yazım veritabanı tetikleyicisiyle `settings_history` ve `identity.audit_log` kayıtlarına işlenir.

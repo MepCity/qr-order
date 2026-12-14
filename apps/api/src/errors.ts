@@ -1,4 +1,4 @@
-import type { PasswordProblem, SelectionIssueReason } from '@qr/domain';
+import type { PasswordProblem, SelectionIssueReason, SettingsWriteIssue } from '@qr/domain';
 
 export type ErrorCode =
   | 'INVALID_REQUEST'
@@ -32,6 +32,12 @@ export type ErrorCode =
   | 'TENANT_REQUIRED'
   | 'LAST_OWNER'
   | 'CONFLICT'
+  | 'BRANCH_FIXED'
+  | 'BRAND_FIXED'
+  | 'AREA_BRANCH_MISMATCH'
+  | 'CURRENCY_LOCKED'
+  | 'SETTINGS_POLICY_VIOLATION'
+  | 'PRECONDITION_REQUIRED'
   | 'VERSION_MISMATCH'
   | 'TRY_AGAIN'
   | 'REQUEST_FAILED'
@@ -69,11 +75,18 @@ export type ClosedReason =
   | 'NO_MENU'
   | 'POINT_CLOSED';
 
+export interface FieldIssue {
+  readonly field: string;
+  readonly reason: string;
+}
+
 export type ErrorDetails =
   | { readonly items: readonly ItemIssue[] }
   | { readonly items: readonly SelectionItemIssue[] }
   | { readonly reason: ClosedReason }
-  | { readonly reason: PasswordProblem };
+  | { readonly reason: PasswordProblem }
+  | { readonly fields: readonly FieldIssue[] }
+  | { readonly issues: readonly SettingsWriteIssue[] };
 
 export interface ErrorBody {
   readonly statusCode: number;

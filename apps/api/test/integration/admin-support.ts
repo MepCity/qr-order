@@ -1,0 +1,207 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { createFirstOwner, deriveStaffKey, newStaffSalt, type StaffKdf } from '@qr/database';
+import { Client } from 'pg';
+import { afterAll, beforeAll } from 'vitest';
+import { memoryAdminLimiters } from '../../src/admin/admin-limits.js';
+import { loadConfig } from '../../src/config.js';
+import { useApi, type Api } from './support.js';
+
+const CHEAP_KDF: StaffKdf = { logN: 10, r: 8, p: 1 };
+export const PANEL_ORIGIN = 'https://panel.example';
+
+const adminConfig = loadConfig({
+  ...process.env,
+  QR_RATE_LIMIT_FACTOR: '1000',
+  QR_PANEL_ORIGIN: PANEL_ORIGIN,
+  QR_STAFF_COOKIE_INSECURE: undefined,
+});
+
+export interface StaffAccount {
+  readonly id: string;
+  readonly email: string;
+  readonly password: string;
+}
+
+export interface AdminCallOptions {
+  readonly cookie?: string | undefined;
+  readonly body?: unknown;
+  readonly headers?: Readonly<Record<string, string>> | undefined;
+}
+
+/** Starts an API configured for admin tests plus a superuser connection for test setup/assertions. */
+export function useAdminApi() {
+  const api = useApi({
+    config: adminConfig,
+    adminLimiters: memoryAdminLimiters({
+      ...adminConfig.staff.limits,
+      adminPerClient: { capacity: 10_000, perMinute: 10_000 },
+      loginPerClient: { capacity: 10_000, perMinute: 10_000 },
+      loginPerAccountClient: { capacity: 10_000, perMinute: 10_000 },
+      loginPerAccount: { capacity: 10_000, perMinute: 10_000 },
+    }),
+  });
+  const su = new Client({ connectionString: process.env.QR_TEST_SUPERUSER ?? '' });
+  beforeAll(async () => {
+    await su.connect();
+  });
+  afterAll(async () => {
+    await su.end();
+  });
+  return { api, su };
+}
+
+export async function createOwner(api: Api, tenantId: string): Promise<StaffAccount> {
+  const email = `owner-${randomUUID().slice(0, 8)}@example.com`;
+  const password = 'owner-pass-' + randomUUID().slice(0, 8);
+  const id = await createFirstOwner(api.admin, {
+    tenantId,
+    email,
+    displayName: 'Owner',
+    password,
+  });
+  return { id, email, password };
+}
+
+export async function createMember(
+  su: Client,
+  tenantId: string,
+  role: 'OWNER' | 'MANAGER' | 'STAFF',
+): Promise<StaffAccount> {
+  const email = `${role.toLowerCase()}-${randomUUID().slice(0, 8)}@example.com`;
+  const password = 'member-pass-' + randomUUID().slice(0, 8);
+  const salt = newStaffSalt();
+  const key = await deriveStaffKey(password, salt, CHEAP_KDF);
+  const verifier = createHash('sha256').update(key).digest();
+  const { rows } = await su.query<{ id: string }>(
+    `INSERT INTO identity.staff_users
+       (email, display_name, password_salt, password_verifier, kdf_log_n, kdf_r, kdf_p)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+    [email, role, salt, verifier, CHEAP_KDF.logN, CHEAP_KDF.r, CHEAP_KDF.p],
+  );
+  const account = { id: rows[0]!.id, email, password };
+  await addMembership(su, tenantId, account.id, role);
+  return account;
+}
+
+export async function addMembership(
+  su: Client,
+  tenantId: string,
+  userId: string,
+  role: 'OWNER' | 'MANAGER' | 'STAFF',
+) {
+  await su.query(
+    'INSERT INTO identity.memberships (tenant_id, user_id, role) VALUES ($1, $2, $3)',
+    [tenantId, userId, role],
+  );
+}
+
+/** Sends an HTTP request to `/v1/admin/${path}` with panel origin/header by default. */
+export async function adminCall(
+  api: Api,
+  method: string,
+  path: string,
+  options: AdminCallOptions = {},
+) {
+  const headers: Record<string, string> = {
+    Origin: PANEL_ORIGIN,
+    'X-QR-Panel': '1',
+    ...(options.body === undefined ? {} : { 'Content-Type': 'application/json' }),
+    ...(options.cookie ? { Cookie: '__Host-qr-staff=' + options.cookie } : {}),
+    ...options.headers,
+  };
+  const r = await fetch(api.origin + '/v1/admin/' + path.replace(/^\/+/, ''), {
+    method,
+    headers,
+    ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+  });
+  const text = await r.text();
+  return {
+    status: r.status,
+    headers: r.headers,
+    text,
+    data: text ? JSON.parse(text) : undefined,
+  };
+}
+
+export async function loginStaff(
+  api: Api,
+  account: Pick<StaffAccount, 'email' | 'password'>,
+): Promise<{ token: string; status: number; data: unknown }> {
+  const r = await adminCall(api, 'POST', 'auth/login', {
+    body: { email: account.email, password: account.password },
+  });
+  const cookie = r.headers.get('set-cookie') ?? '';
+  const token = /^__Host-qr-staff=([^;]*)/.exec(cookie)?.[1] ?? '';
+  return { token, status: r.status, data: r.data };
+}
+
+export interface AuditRow {
+  id: string;
+  actor_id: string | null;
+  session_id: string | null;
+  action: string;
+  entity: string;
+  entity_id: string;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+  correlation_id: string | null;
+}
+
+export async function auditRows(
+  su: Client,
+  tenantId: string,
+  entity: string,
+  entityId: string,
+): Promise<AuditRow[]> {
+  const { rows } = await su.query<AuditRow>(
+    `SELECT id, actor_id, session_id, action, entity, entity_id, before, after, correlation_id
+     FROM identity.audit_log
+     WHERE tenant_id = $1 AND entity = $2 AND entity_id = $3
+     ORDER BY id ASC`,
+    [tenantId, entity, entityId],
+  );
+  return rows;
+}
+
+export async function settingsHistoryRows(
+  su: Client,
+  tenantId: string,
+  scopeType: string,
+  scopeId: string,
+) {
+  const { rows } = await su.query<{
+    version: number;
+    old_document: unknown;
+    new_document: unknown;
+    actor_id: string | null;
+  }>(
+    `SELECT version, old_document, new_document, actor_id
+     FROM settings_history
+     WHERE tenant_id = $1 AND scope_type = $2 AND scope_id = $3
+     ORDER BY version ASC`,
+    [tenantId, scopeType, scopeId],
+  );
+  return rows;
+}
+
+/** Deterministic snapshot of every K2-managed row of `tenantId` for byte-for-byte equality checks. */
+export async function snapshotTenantK2(su: Client, tenantId: string): Promise<string> {
+  const tables = [
+    ['brands', 'id'],
+    ['branches', 'id'],
+    ['areas', 'id'],
+    ['service_points', 'id'],
+    ['qr_links', 'id'],
+    ['settings', 'scope_type, scope_id'],
+    ['settings_history', 'id'],
+  ] as const;
+  const out: Record<string, unknown[]> = {};
+  for (const [table, orderBy] of tables) {
+    const { rows } = await su.query(
+      `SELECT * FROM ${table} WHERE tenant_id = $1 ORDER BY ${orderBy}`,
+      [tenantId],
+    );
+    out[table] = rows;
+  }
+  return JSON.stringify(out);
+}
