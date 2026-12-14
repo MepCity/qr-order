@@ -117,3 +117,51 @@ Parola: API anahtarı türetir (scrypt, maliyeti veritabanındaki `identity.kdf_
 - **Tek tip yanıt:** sahte tuz ve maliyeti veritabanı belirler (`login_challenge(email)` başka parametre almaz); bilinmeyen ve kapalı adres, yeni bir hesapla aynı politika maliyetini görür. Politika yükseltildiğinde henüz yeniden türetilmemiş eski hesaplar eski maliyeti döndürür: o hesabın var olduğu bu yanıttan anlaşılabilir. Hesap ilk başarılı girişte yeni maliyete geçer; yükseltmeden sonra bu açıklık o hesaplar giriş yapana kadar sürer.
 
 Bedel: her yönetim sorgusu bağlamı bir kez (alt sorgu, `InitPlan`) yeniden doğrular; bu, oturum ve üyelik dizinlerinde birkaç arama demektir ve plan testle denetlenir.
+
+Çalınmış bir `qr_staff` bağlantısının davet ve sıfırlama karşısındaki gücü (karar 22, 24): oturumsuz olarak herhangi bir adres için sıfırlama postası istetebilir; posta gerçek sahibine gider ve hesap başına saatte 3 ile sınırlıdır. Canlı bir sahip oturumunun anahtarı da elindeyse o işletmeye davet oluşturabilir; davet postası davet edilen adrese gider ve işletme başına saatte 50, açık 100 davetle sınırlıdır. Hiçbir durumda anahtar seçemez, anahtar göremez, posta kutusunu (`identity.mail_outbox`) okuyamaz ve yazamaz; dolayısıyla kendi adına parola sıfırlayamaz, kalıcı sahip hesabı açamaz. Anahtar isteyen işlevler (`invitation_challenge`, `accept_invitation`, `join_invitation`, `password_reset_challenge`, `confirm_password_reset`) anahtarı yalnız özetiyle arar; elinde postadaki anahtar olmayan biri tahmin etmek zorundadır (256 bit). Var olan bir hesaba davet, anahtarla tek başına değil, yalnız o hesabın oturumuyla kabul edilir.
+
+## 16 · Bağlı menü arşivlenemez
+
+Arşivli menüye bağlı düğüm misafire boş menü gösterirdi. Karar: bir düğüme bağlı menü arşivlenmez (409 `MENU_BOUND`); önce bağ kaldırılır veya başka menüye taşınır. Arşivli menüye ve arşivli düğüme bağ kurulamaz.
+
+## 17 · Arşivlenen üst kayıt altındakileri arşivlemez
+
+Arşivleme geri alınabilir olmalı ve alt kayıtların kendi durumunu bozmamalı. Karar: menü, bölüm, ürün ve seçenek grubu arşivlenince altındakiler olduğu gibi kalır; misafir menüsü zaten arşivli üstün altını göstermez. Buna karşılık bir kayıt arşivli üst altında oluşturulamaz, geri alınamaz ve oraya taşınamaz (409 `PARENT_ARCHIVED`). Denetim veritabanı tetikleyicisindedir; üst satır paylaşımlı kilitlenir, böylece eşzamanlı arşivleme ile ekleme ikisi birden geçemez.
+
+## 18 · Seçenek sınırları ve set menü kendini içeremez
+
+`OPTION_LIMITS` (ürün başına 10 grup, grup başına 30 etkin seçenek, ürün başına toplam en çok 20 seçim) yalnız API’de olsaydı eşzamanlı iki yazma aşabilirdi. Karar: sınırlar `0003_menu.sql` tetikleyicilerindedir ve bir şema testi `@qr/domain` değerleriyle karşılaştırır. Kilit sırası menü → bölüm → ürün ve grup → üründür; API de bu sırayı izler. Bir grubun seçeneği, grubun bağlı olduğu ürünü bileşen olarak gösteremez (409 `OPTION_SELF_REFERENCE`). Denetim yalnız doğrudan ilişkiye bakar (derinlik 1): A’nın seçeneği B, B’nin seçeneği A olabilir; bileşen ürünün kendi grupları misafire sorulmadığı için (seçenek yalnız ürün kartına işaret eder) bu döngü iç içe sipariş üretmez.
+
+## 19 · Hazır olma bilgisi işletme düzeyindedir
+
+Ürünün `orderable` ve `unsatisfiedGroupIds`, grubun `satisfiable` alanları ürün kartı ve seçenek tanımlarından hesaplanır (`@qr/domain` `unsatisfiedGroups`); menüye özgü ezmeler ve menü kalemleri katılmaz. Bir menüde ezmeyle kapanan seçenek bu alanlarda görünmez; menüye özgü hazır olma ayrı bir uç ister.
+
+## 20 · Ürün adı araması dizinsizdir
+
+`products` satır güvenliği altındadır; PostgreSQL sızdırmaz (`LEAKPROOF`) olmayan işleçleri (`@@`, `LIKE`, `@>`) güvenlik koşulundan önce dizin koşulu olarak kullanmaz. Tam metin veya trigram dizini bu yüzden hiç seçilmez. Karar: arama dizinsiz alt dize eşleşmesidir (`strpos(lower(…))`), işletmenin birincil anahtar aralığıyla sınırlı taranır; test planda `products_pkey` görür. Ek bileşen (eklenti) kurulmaz. Büyük kataloglarda ayrı bir arama sütunu ve sızdırmaz işleç gerekebilir.
+
+## 21 · Personel kuralları kimlik işlevlerindedir
+
+Üye listesi, rol değişimi, üyelik geri alma, davet ve sıfırlama `identity` işlevleridir (`SECURITY DEFINER`, `qr_identity`’ye ait); her biri `staff.manage` iznini kendisi yeniden sorar ve işletme kilidini alır. API ince kalır. Üyelikler `version` taşır; rol değişimi ve geri alma `If-Match` ister, eski sürüm 412 alır.
+
+## 22 · Davet ve sıfırlama anahtarları
+
+Anahtarı veritabanı üretir (`identity.new_token`: üç `gen_random_uuid` değerinin SHA-256’sı, base64url, 43 karakter; `gen_random_uuid` sunucunun güçlü rastgele kaynağını kullanır, eklenti gerekmez). Daveti veya sıfırlamayı açan işlev yalnız özeti saklar, ham anahtarı aynı işlemde `identity.mail_outbox` satırına yazar ve çağırana hiçbir şey döndürmez; `create_invitation(adres, rol)` ve `request_password_reset(adres)` anahtar almaz. Kullanım satır kilidi altında işaretlenir; eşzamanlı iki kullanımdan biri geçer. Davet 72 saat, sıfırlama 1 saat geçerlidir; yenisi açık olanı geri alır. Parola değişince (sıfırlama dahil) açık sıfırlamalar kapanır; davet edenin sahipliği bitince (rol düşürme, üyelik geri alma, hesabın kapatılması) açtığı davetler geri alınır ve sahiplik geri gelse de dirilmez. Bağlantı anahtarı URL parçasında taşır (sunucuya, `Referer`’a, erişim günlüğüne gitmez). Sıfırlama isteği her adrese aynı yanıtı verir. Sıfırlama onayı, istek ve parola değişimiyle aynı sırada kilitler: önce hesap, sonra sıfırlama satırı (kilitlenme olmaz, test).
+
+Var olan hesaba gelen davet yalnız o hesabın oturumuyla kabul edilir (`POST /v1/admin/invitations/join`; oturumun adresi davetinkiyle aynı olmalı). Oturumsuz kabul yalnız yeni hesap açar; adresin hesabı varsa 409 `SIGN_IN_REQUIRED` döner ve bunu yalnız anahtarın sahibi öğrenir. İnceleme yalnız rolü, bitiş zamanını ve oturum gerekip gerekmediğini gösterir; sayfa açılınca kabul edilmez. İşletme başına saatte 50 davet ve en çok 100 açık davet veritabanında sınırlanır (409 `INVITATION_LIMIT`).
+
+## 23 · Hesabı kapatmak platformun işidir
+
+Hesap birden çok işletmede kullanılabilir. Bir işletmenin sahibi hesabı kapatabilseydi başka işletmelerdeki işi de durdururdu. Karar: işletme sahibi yalnız kendi işletmesindeki üyeliği geri alır; hesabı kapatmak platform aracıdır (`identity.disable_staff_user`).
+
+## 24 · Personel postasını ayrı bir rol teslim eder
+
+Anahtarın API sürecine hiç girmemesi için postayı veritabanı kuyruğa koyar, teslimi ayrı bir giriş rolü yapar: `qr_mailer`. Bu rol yalnız üç işlev çalıştırabilir: `claim_mail` (vadesi gelen satırları `SKIP LOCKED` ile alır, deneme sayısını artırır, sonraki denemeyi 2^n dakika ileri atar, en çok 8 deneme; geri alınmış, kullanılmış veya süresi geçmiş davetin/sıfırlamanın postası verilmez), `mail_sent` (anahtarı satırdan siler) ve `purge_mail` (işe yaramayan anahtarları siler, bir gün sonra satırları kaldırır). Hiçbir tabloyu okuyamaz; parametreleri sunucu günlüğüne yazılmaz. Teslim worker’ın `mail` komutudur (`apps/worker/src/mail.ts`, tek seferlik, zamanlayıcı çağırır). API yerine worker seçildi: API süreci ele geçirilse de elinde yalnız `qr_staff` vardır ve hiçbir anahtar göremez; worker’ın temizlik rolü (`qr_worker`) ile posta rolü ayrı bağlantılardır. Bedel: posta en geç bir zamanlama aralığı gecikir. `QR_MAIL_MODE=log` bağlantıyı günlüğe yazar ve yalnız yerel kipte ve geri dönüş adresindeki bir panelle çalışır; `disabled` (varsayılan) iken worker çalışmayı reddeder, API de davet ve sıfırlama açmaz (503 `MAIL_DISABLED`). Gerçek posta bağdaştırıcısı `Mailer` arayüzüne takılır.
+
+## 25 · Yönetimde istek anahtarı kayıtla çalışır
+
+Önceki biçimde kayıt kimliği anahtardan türetiliyordu; çağıranın seçtiği bir kısa adla yeni bir anahtar, var olan bir satırı 201 ile geri döndürebiliyordu. Karar: bütün yönetim oluşturma uçları tek mekanizmayı kullanır (`admin_requests`, işletme kapsamlı, satır güvenlikli). Anahtarlı istek işletme ve anahtar üzerinde beklemeyen bir işlem kilidi alır (meşgulse 409 `IN_PROGRESS`), kaydı arar: aynı kaynak ve aynı özet (yol parametreleri ve ayrıştırılmış gövdenin kanonik JSON’unun SHA-256’sı) kaydedilen satırı güncel haliyle döndürür; başka her şey 409 `REQUEST_KEY_REUSED`. Yeni satırın kimliği rastgeledir veya çağıranın kısa adıdır; kısa ad doluysa anahtardan bağımsız olarak 409 `CONFLICT`. `qr_staff` kaydı yalnız okur ve ekler (oluşturma yetkisi olan rollerle), değiştiremez ve silemez. Kayıtlar 24 saat sonra worker’ın temizlik işinde silinir.
+
+## 26 · Yönetim yazmaları misafir siparişini bekletmez
+
+Misafir siparişi başvurduğu satırları (seçenek, ürün, menü, ziyaret) yabancı anahtar denetimiyle `FOR KEY SHARE` tutar. Karar: anahtar olmayan sütunları değiştiren yönetim kilitleri `FOR NO KEY UPDATE`’tir; yeniden sıralama da öyle (konum anahtar değildir). `FOR UPDATE` yalnız silinebilecek satırlarda kalır (`product_option_groups`; ona hiçbir yabancı anahtar başvurmaz). Test: bir bağlantı seçenek ve bölümleri `FOR KEY SHARE` tutarken API yeniden sıralaması beklemeden 200 döner. Kilit uyumu simetrik olduğundan açık bir yeniden sıralama da siparişi bekletmez.

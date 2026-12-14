@@ -39,7 +39,6 @@ const toDto = (row: MenuRow): MenuDto => ({
 
 const creating: MenuCreateSpec<MenuRow, z.output<typeof createMenuBody>> = {
   body: createMenuBody,
-  sameAs: (row, input) => row.name === input.name,
   insert: async (db, tenantId, id, input) => {
     const { rows } = await db.query<MenuRow>(
       `INSERT INTO menus (tenant_id, id, name) VALUES ($1, $2, $3) RETURNING ${COLS}`,

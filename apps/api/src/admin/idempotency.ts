@@ -1,13 +1,14 @@
 import { createHash } from 'node:crypto';
+import { canonicalJson } from '@qr/domain';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
-import { ApiError } from '../errors.js';
+import { ApiError, conflict } from '../errors.js';
 
 const uuidKey = z.uuid().transform((value) => value.toLowerCase());
 
 /**
  * Parses an optional `Idempotency-Key` header. Normalized to lowercase UUID so uppercase and
- * lowercase spellings map to the same lock and deterministic resource id.
+ * lowercase spellings are the same key.
  */
 export function parseIdempotencyKey(header: string | undefined): string | undefined {
   if (header === undefined) return undefined;
@@ -20,36 +21,58 @@ export function parseIdempotencyKey(header: string | undefined): string | undefi
   return result.data;
 }
 
-/**
- * Deterministic RFC 4122 UUID derived from (tenant, resource, idempotency key). Scoped to the
- * tenant and resource so identical keys across tenants or resource types never collide.
- */
-export function idempotentResourceId(tenantId: string, resource: string, key: string): string {
-  const digest = createHash('sha256')
-    .update(`qr:admin:idempotency:v1:${tenantId}:${resource}:${key}`, 'utf8')
-    .digest();
-  // Set version 5 and RFC 4122 variant bits so PostgreSQL and standard UUID validators accept it.
-  digest[6] = ((digest[6] ?? 0) & 0x0f) | 0x50;
-  digest[8] = ((digest[8] ?? 0) & 0x3f) | 0x80;
-  const hex = digest.subarray(0, 16).toString('hex');
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+/** The outcome of a key: nothing to replay (create, then `record`), or the row to answer with. */
+export interface CreateRequest {
+  /** The resource id an earlier request with this key and this digest created. */
+  readonly replay: string | undefined;
+  /** Records the new row under the key, in the create's transaction. */
+  record(resourceId: string): Promise<void>;
 }
 
+const NO_KEY: CreateRequest = { replay: undefined, record: () => Promise.resolve() };
+
 /**
- * Non-blocking transaction-scoped advisory lock for an idempotent create. A concurrent duplicate
- * receives 409 IN_PROGRESS immediately instead of queuing behind an in-flight write.
+ * One mechanism for every admin create (0008_admin_requests.sql). Without a key: nothing. With
+ * one: a non-blocking transaction lock on (tenant, key), so a concurrent duplicate gets 409
+ * IN_PROGRESS at once; then the recorded request, if any. The same resource and digest (route
+ * parameters and parsed body) replays the recorded row; anything else is 409 REQUEST_KEY_REUSED.
+ * A key is remembered for 24 hours. The created row's id never depends on the key: a key is not
+ * a way to name, or to reach, a row (a caller-chosen id that exists is a plain 409 CONFLICT).
  */
-export async function acquireCreateLock(
+export async function beginCreate(
   db: PoolClient,
   tenantId: string,
   resource: string,
-  key: string,
-): Promise<void> {
-  const { rows } = await db.query<{ acquired: boolean }>(
+  key: string | undefined,
+  request: { readonly params: object; readonly body: unknown },
+): Promise<CreateRequest> {
+  if (key === undefined) return NO_KEY;
+  const { rows: locked } = await db.query<{ acquired: boolean }>(
     'SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS acquired',
-    [`admin-create:${tenantId}:${resource}:${key}`],
+    [`admin-create:${tenantId}:${key}`],
   );
-  if (!rows[0]?.acquired) {
-    throw new ApiError(409, 'IN_PROGRESS', undefined, 1);
+  if (!locked[0]?.acquired) throw new ApiError(409, 'IN_PROGRESS', undefined, 1);
+  const digest = createHash('sha256')
+    .update(canonicalJson({ resource, params: request.params, body: request.body ?? null }))
+    .digest();
+  const { rows } = await db.query<{ resource: string; digest: Buffer; resource_id: string }>(
+    'SELECT resource, digest, resource_id FROM admin_requests WHERE tenant_id = $1 AND key = $2',
+    [tenantId, key],
+  );
+  const recorded = rows[0];
+  if (recorded) {
+    if (recorded.resource !== resource || !recorded.digest.equals(digest))
+      throw conflict('REQUEST_KEY_REUSED');
+    return { replay: recorded.resource_id, record: () => Promise.resolve() };
   }
+  return {
+    replay: undefined,
+    record: async (resourceId) => {
+      await db.query(
+        `INSERT INTO admin_requests (tenant_id, key, resource, digest, resource_id)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [tenantId, key, resource, digest, resourceId],
+      );
+    },
+  };
 }

@@ -1,4 +1,5 @@
-import { canonicalJson, OPTION_ID_PATTERN, type LocalizedText } from '@qr/domain';
+import { OPTION_ID_PATTERN, type LocalizedText } from '@qr/domain';
+import type { PoolClient } from 'pg';
 import type { z } from 'zod';
 import { ApiError, notFound } from '../errors.js';
 import {
@@ -7,7 +8,13 @@ import {
   type MenuCreateSpec,
   type MenuTopRow,
 } from './menu-resource.js';
-import { createOptionGroupBody, parseSlug, updateOptionGroupBody } from './menu-validation.js';
+import { groupReadiness, type GroupReadiness } from './menu-readiness.js';
+import {
+  createOptionGroupBody,
+  paginatedListQuery,
+  parseSlug,
+  updateOptionGroupBody,
+} from './menu-validation.js';
 import type { Page } from './pagination.js';
 import { parseIfMatch } from './preconditions.js';
 import type { StaffDatabase } from './staff-database.js';
@@ -24,6 +31,23 @@ export interface OptionGroupDto {
   readonly updatedAt: string;
   readonly archivedAt: string | null;
 }
+
+/** A group as GET returns it: with how many of its choices a guest could select now. */
+export type OptionGroupReadDto = OptionGroupDto & GroupReadiness;
+
+const withReadiness = async (
+  db: PoolClient,
+  items: readonly OptionGroupDto[],
+): Promise<OptionGroupReadDto[]> => {
+  const readiness = await groupReadiness(
+    db,
+    items.map((item) => item.id),
+  );
+  return items.map((item) => ({
+    ...item,
+    ...(readiness.get(item.id) ?? { sellableChoices: 0, satisfiable: item.min === 0 }),
+  }));
+};
 
 interface OptionGroupRow extends MenuTopRow {
   id: string;
@@ -50,10 +74,6 @@ type Updatable = 'name' | 'min_select' | 'max_select';
 const creating: MenuCreateSpec<OptionGroupRow, z.output<typeof createOptionGroupBody>> = {
   body: createOptionGroupBody,
   idOf: (input) => input.id,
-  sameAs: (row, input) =>
-    canonicalJson(row.name) === canonicalJson(input.name) &&
-    row.min_select === input.min &&
-    row.max_select === input.max,
   insert: async (db, tenantId, id, input) => {
     const { rows } = await db.query<OptionGroupRow>(
       `INSERT INTO option_groups (tenant_id, id, name, min_select, max_select)
@@ -83,12 +103,21 @@ export class OptionGroupsService {
     token: string | undefined,
     rawQuery: unknown,
     correlation?: string,
-  ): Promise<Page<OptionGroupDto>> {
-    return this.resource.list(token, rawQuery, correlation);
+  ): Promise<Page<OptionGroupReadDto>> {
+    return this.resource.read(token, correlation, async (db) => {
+      const page = await this.resource.listPage(db, parseAdmin(paginatedListQuery, rawQuery));
+      return { ...page, items: await withReadiness(db, page.items) };
+    });
   }
 
-  get(token: string | undefined, rawId: string, correlation?: string): Promise<OptionGroupDto> {
-    return this.resource.get(token, rawId, correlation);
+  get(token: string | undefined, rawId: string, correlation?: string): Promise<OptionGroupReadDto> {
+    return this.resource.read(token, correlation, async (db) => {
+      const row = await this.resource.findById(db, this.resource.parseId(rawId));
+      if (!row) throw notFound('NOT_FOUND');
+      const [group] = await withReadiness(db, [toDto(row)]);
+      if (!group) throw new Error('group readiness returned no row');
+      return group;
+    });
   }
 
   create(

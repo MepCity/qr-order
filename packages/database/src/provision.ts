@@ -13,6 +13,7 @@ export interface RolePasswords {
   readonly runtime: string;
   readonly worker: string;
   readonly staff: string;
+  readonly mailer: string;
 }
 
 /** NOLOGIN roles that own SECURITY DEFINER functions (and, for qr_identity, the identity tables). */
@@ -51,6 +52,9 @@ async function ensureRole(client: ClientBase, name: string, attributes: string, 
  * - qr_staff: the admin API. Login, no BYPASSRLS; sees rows only through a live staff session.
  *   The server never logs its bind parameters (session tokens and derived keys travel there),
  *   whatever the logging configuration of the cluster or the database says.
+ * - qr_mailer: staff mail delivery (apps/worker, mail command). Login, no BYPASSRLS; may only
+ *   claim, mark and purge rows of identity.mail_outbox through three identity functions. It is the
+ *   only login role that ever reads an invitation or reset token. Parameters never logged either.
  * - qr_directory: NOLOGIN owner of the guest API's definer functions in schema public.
  * - qr_identity: NOLOGIN owner of schema identity and of everything in it (tables, functions,
  *   trigger functions). qr_owner holds either only while the migration window is open (below).
@@ -59,19 +63,27 @@ async function ensureRole(client: ClientBase, name: string, attributes: string, 
  *   may not SET ROLE to it.
  */
 export async function provisionRoles(client: ClientBase, passwords: RolePasswords): Promise<void> {
-  for (const secret of [passwords.owner, passwords.runtime, passwords.worker, passwords.staff])
+  for (const secret of [
+    passwords.owner,
+    passwords.runtime,
+    passwords.worker,
+    passwords.staff,
+    passwords.mailer,
+  ])
     if (!SECRET.test(secret)) throw new Error('Role passwords must be 32–128 letters or digits');
   const locked = 'NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS';
   await ensureRole(client, 'qr_owner', 'LOGIN ' + locked, passwords.owner);
   await ensureRole(client, 'qr_runtime', 'LOGIN ' + locked, passwords.runtime);
   await ensureRole(client, 'qr_worker', 'LOGIN ' + locked, passwords.worker);
   await ensureRole(client, 'qr_staff', 'LOGIN ' + locked, passwords.staff);
+  await ensureRole(client, 'qr_mailer', 'LOGIN ' + locked, passwords.mailer);
   for (const name of [...DEFINER_ROLES, 'qr_platform'])
     await ensureRole(client, name, 'NOLOGIN ' + locked);
   await client.query('GRANT qr_platform TO qr_owner WITH INHERIT TRUE, SET FALSE');
   // Role-level settings override the server and database configuration for these sessions.
   for (const setting of ['log_parameter_max_length', 'log_parameter_max_length_on_error'])
-    await exec(client, 'ALTER ROLE qr_staff SET %I = 0', setting);
+    for (const role of ['qr_staff', 'qr_mailer'])
+      await exec(client, 'ALTER ROLE %I SET %I = 0', role, setting);
   await openMigrationWindow(client);
 }
 
@@ -146,7 +158,11 @@ export async function closeMigrationWindow(client: ClientBase): Promise<void> {
 export async function provisionDatabase(client: ClientBase, database: string): Promise<void> {
   await exec(client, 'ALTER DATABASE %I OWNER TO qr_owner', database);
   await exec(client, 'REVOKE ALL ON DATABASE %I FROM PUBLIC', database);
-  await exec(client, 'GRANT CONNECT ON DATABASE %I TO qr_runtime, qr_worker, qr_staff', database);
+  await exec(
+    client,
+    'GRANT CONNECT ON DATABASE %I TO qr_runtime, qr_worker, qr_staff, qr_mailer',
+    database,
+  );
   await client.query('REVOKE CREATE ON SCHEMA public FROM PUBLIC');
   await installAuditGuard(client);
 }

@@ -145,6 +145,25 @@ export async function failure(run: Promise<unknown>) {
   }
 }
 
+/**
+ * The token of the latest due mail to `address`, read the way the worker reads it: claimed as
+ * qr_mailer (identity.claim_mail) and reported sent, which erases it from the outbox. Null when
+ * nothing is due for the address.
+ */
+export async function readMail(
+  mailer: pg.Client,
+  address: string,
+  kind?: 'INVITATION' | 'PASSWORD_RESET',
+): Promise<string | null> {
+  const { rows } = await mailer.query<{ id: string; kind: string; token: string }>(
+    'SELECT id::text AS id, kind, token FROM identity.claim_mail(10, $1)',
+    [address.trim().toLowerCase()],
+  );
+  for (const row of rows) await mailer.query('SELECT identity.mail_sent($1::bigint)', [row.id]);
+  const wanted = rows.filter((row) => kind === undefined || row.kind === kind);
+  return wanted.at(-1)?.token ?? null;
+}
+
 /** One brand, branch, area and two points, a product with an option group, one menu. */
 export const smallTenant = (name: string): TenantDefinition => ({
   name,

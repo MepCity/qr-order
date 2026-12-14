@@ -17,6 +17,16 @@ const KNOWN_CONSTRAINTS: Readonly<Record<string, ApiError>> = {
   memberships_last_owner: new ApiError(409, 'LAST_OWNER'),
   memberships_not_self: new ApiError(403, 'PERMISSION_DENIED'),
   memberships_owner_by_owner: new ApiError(403, 'PERMISSION_DENIED'),
+  memberships_version: new ApiError(412, 'VERSION_MISMATCH'),
+  memberships_owner_read_committed: new ApiError(409, 'TRY_AGAIN', undefined, 1),
+  // Invitations and accounts (0007_staff_admin.sql).
+  invitations_member: new ApiError(409, 'ALREADY_MEMBER'),
+  memberships_active: new ApiError(409, 'ALREADY_MEMBER'),
+  invitations_open: new ApiError(409, 'TRY_AGAIN', undefined, 1),
+  invitations_sign_in_required: new ApiError(409, 'SIGN_IN_REQUIRED'),
+  invitations_password_required: new ApiError(422, 'PASSWORD_REQUIRED'),
+  invitations_limit: new ApiError(409, 'INVITATION_LIMIT'),
+  staff_users_email_exists: new ApiError(409, 'ACCOUNT_EXISTS'),
   branches_brand_fixed: new ApiError(409, 'BRAND_FIXED'),
   areas_branch_fixed: new ApiError(409, 'BRANCH_FIXED'),
   service_points_branch_fixed: new ApiError(409, 'BRANCH_FIXED'),
@@ -39,6 +49,28 @@ const KNOWN_CONSTRAINTS: Readonly<Record<string, ApiError>> = {
   // menu constraints (0003_menu.sql).
   option_groups_select_range: new ApiError(409, 'OPTION_RANGE_INVALID'),
   menu_choice_overrides_some: new ApiError(400, 'INVALID_REQUEST'),
+  // Menu guards (0003_menu.sql): becoming live under an archived parent.
+  menu_sections_live_parent: new ApiError(409, 'PARENT_ARCHIVED'),
+  menu_items_live_parent: new ApiError(409, 'PARENT_ARCHIVED'),
+  option_choices_live_parent: new ApiError(409, 'PARENT_ARCHIVED'),
+  option_choices_live_product: new ApiError(409, 'PARENT_ARCHIVED'),
+  product_option_groups_live_parent: new ApiError(409, 'PARENT_ARCHIVED'),
+  menu_choice_overrides_live_parent: new ApiError(409, 'PARENT_ARCHIVED'),
+  menu_bindings_live_menu: new ApiError(409, 'PARENT_ARCHIVED'),
+  menu_bindings_live_node: new ApiError(409, 'PARENT_ARCHIVED'),
+  // OPTION_LIMITS: groups per product, live choices per group, selections per line.
+  product_option_groups_limit: new ApiError(409, 'OPTION_LIMIT'),
+  option_choices_limit: new ApiError(409, 'OPTION_LIMIT'),
+  product_option_groups_selections: new ApiError(409, 'OPTION_LIMIT'),
+  option_groups_selections: new ApiError(409, 'OPTION_LIMIT'),
+  // A set menu containing itself.
+  option_choices_self_reference: new ApiError(409, 'OPTION_SELF_REFERENCE'),
+  product_option_groups_self_reference: new ApiError(409, 'OPTION_SELF_REFERENCE'),
+  menus_bound: new ApiError(409, 'MENU_BOUND'),
+  menus_read_committed: new ApiError(409, 'TRY_AGAIN', undefined, 1),
+  option_choices_read_committed: new ApiError(409, 'TRY_AGAIN', undefined, 1),
+  option_groups_read_committed: new ApiError(409, 'TRY_AGAIN', undefined, 1),
+  product_option_groups_read_committed: new ApiError(409, 'TRY_AGAIN', undefined, 1),
 };
 
 interface DatabaseError {
@@ -58,7 +90,9 @@ const isDatabaseError = (error: unknown): error is DatabaseError =>
  * - 42501 insufficient_privilege, which row policies and missing grants raise: 403;
  * - other integrity violations (class 23: unique, check, foreign key, exclusion): 409 CONFLICT;
  * - data exceptions (class 22: bad value, out of range): 400 INVALID_REQUEST;
- * - serialization failure, deadlock, lock not available: 409 TRY_AGAIN with Retry-After 1.
+ * - serialization failure, deadlock, lock not available: 409 TRY_AGAIN with Retry-After 1;
+ * - statement timeout (57014, a statement that waited or ran past the pool's limit): 503
+ *   TRY_AGAIN with Retry-After 1; the transaction rolled back, so repeating it is safe.
  * Anything else stays as it is and becomes 500 INTERNAL.
  */
 export function staffError(error: unknown): unknown {
@@ -70,6 +104,7 @@ export function staffError(error: unknown): unknown {
   if (error.code.startsWith('22')) return new ApiError(400, 'INVALID_REQUEST');
   if (['40001', '40P01', '55P03'].includes(error.code))
     return new ApiError(409, 'TRY_AGAIN', undefined, 1);
+  if (error.code === '57014') return new ApiError(503, 'TRY_AGAIN', undefined, 1);
   return error;
 }
 

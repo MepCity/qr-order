@@ -19,19 +19,19 @@ export interface CliOptions {
   readonly err?: (line: string) => void;
 }
 
-const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
+export const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
 
 /**
  * pg error messages name the user, host or database at most, never the password; the connection
  * string itself is never logged. Only the message and the SQLSTATE or system code are kept.
  */
-function describe(error: unknown): { message: string; code?: string } {
+export function describe(error: unknown): { message: string; code?: string } {
   if (!(error instanceof Error)) return { message: 'unknown error' };
   const code = (error as { code?: unknown }).code;
   return { message: error.message, ...(typeof code === 'string' ? { code } : {}) };
 }
 
-function positiveInteger(
+export function positiveInteger(
   env: CliOptions['env'],
   name: string,
   fallback: number,

@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import type { z } from 'zod';
-import { conflict, notFound } from '../errors.js';
+import { notFound } from '../errors.js';
 import { columnsOf, toggleArchived, type ArchivableTable } from './archive.js';
-import { acquireCreateLock, idempotentResourceId, parseIdempotencyKey } from './idempotency.js';
+import { beginCreate, parseIdempotencyKey } from './idempotency.js';
 import {
   archivedPredicate,
   buildPage,
@@ -52,11 +52,9 @@ export interface StructureDescriptor<Row extends StructureRow, Dto, Q extends Li
   readonly toDto: (row: Row) => Dto;
 }
 
-/** How a create checks a replay and writes a new row; everything else is common. */
+/** How a create writes a new row; everything else is common. */
 export interface CreateSpec<Row, Input> {
   readonly body: z.ZodType<Input>;
-  /** Whether the stored row is what this body would have created (idempotent replay). */
-  readonly sameAs: (row: Row, input: Input) => boolean;
   /** Checks parents and inserts the row under `id`, returning it. */
   readonly insert: (db: PoolClient, tenantId: string, id: string, input: Input) => Promise<Row>;
 }
@@ -122,9 +120,8 @@ export class StructureResource<
   }
 
   /**
-   * Creates a row. With an Idempotency-Key the id is derived from tenant, resource and key; a
-   * replay returns the stored row while it is still exactly what this body creates (unchanged
-   * since: version 1, not archived), else 409 REQUEST_KEY_REUSED (docs/api.md).
+   * Creates a row under a new random id. An Idempotency-Key replays the row an earlier identical
+   * request created, and refuses a different request (idempotency.ts, docs/api.md).
    */
   create<Input>(
     token: string | undefined,
@@ -136,24 +133,19 @@ export class StructureResource<
     return this.write(token, correlation, async (db, tenantId) => {
       const input = parseAdmin(spec.body, rawBody);
       const key = parseIdempotencyKey(rawKey);
-      let id: string;
-      if (key) {
-        await acquireCreateLock(db, tenantId, this.d.resource, key);
-        id = idempotentResourceId(tenantId, this.d.resource, key);
-        const existing = await this.findById(db, id);
-        if (existing) {
-          if (
-            existing.version === 1 &&
-            existing.archived_at === null &&
-            spec.sameAs(existing, input)
-          )
-            return this.d.toDto(existing);
-          throw conflict('REQUEST_KEY_REUSED');
-        }
-      } else {
-        id = randomUUID();
+      const request = await beginCreate(db, tenantId, this.d.resource, key, {
+        params: {},
+        body: input,
+      });
+      if (request.replay !== undefined) {
+        const replayed = await this.findById(db, request.replay);
+        if (!replayed) throw notFound('NOT_FOUND');
+        return this.d.toDto(replayed);
       }
-      return this.d.toDto(await spec.insert(db, tenantId, id, input));
+      const id = randomUUID();
+      const created = await spec.insert(db, tenantId, id, input);
+      await request.record(id);
+      return this.d.toDto(created);
     });
   }
 

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { canonicalJson, SECTION_ID_PATTERN, type LocalizedText } from '@qr/domain';
-import { conflict, notFound } from '../errors.js';
-import { acquireCreateLock, idempotentResourceId, parseIdempotencyKey } from './idempotency.js';
+import { SECTION_ID_PATTERN, type LocalizedText } from '@qr/domain';
+import { notFound } from '../errors.js';
+import { beginCreate, parseIdempotencyKey } from './idempotency.js';
 import { MenuChildResource } from './menu-child-resource.js';
 import { menuChildColumns, nextChildPosition } from './menu-child.js';
 import {
@@ -110,29 +110,21 @@ export class MenuSectionsService {
       const menuId = parseUuid(rawMenuId, 'menuId');
       const input = parseAdmin(createSectionBody, rawBody);
       const key = parseIdempotencyKey(rawKey);
-      const scope = `menu-sections:${menuId}`;
-      let id: string;
-      if (key) {
-        await acquireCreateLock(db, tenantId, scope, key);
-        id = input.id ?? idempotentResourceId(tenantId, scope, key);
-        const existing = (
+      const request = await beginCreate(db, tenantId, 'menu-sections', key, {
+        params: { menuId },
+        body: input,
+      });
+      if (request.replay !== undefined) {
+        const replayed = (
           await db.query<MenuSectionRow>(
             `SELECT ${COLS} FROM menu_sections WHERE menu_id = $1 AND id = $2`,
-            [menuId, id],
+            [menuId, request.replay],
           )
         ).rows[0];
-        if (existing) {
-          const same =
-            existing.version === 1 &&
-            existing.archived_at === null &&
-            canonicalJson(existing.name) === canonicalJson(input.name) &&
-            (input.position === undefined || existing.position === input.position);
-          if (same) return toDto(existing);
-          throw conflict('REQUEST_KEY_REUSED');
-        }
-      } else {
-        id = input.id ?? randomUUID();
+        if (!replayed) throw notFound('NOT_FOUND');
+        return toDto(replayed);
       }
+      const id = input.id ?? randomUUID();
       if (
         (await db.query('SELECT 1 FROM menus WHERE id = $1 FOR NO KEY UPDATE', [menuId]))
           .rowCount !== 1
@@ -147,6 +139,7 @@ export class MenuSectionsService {
       );
       const created = rows[0];
       if (!created) throw new Error('menu section insert returned no row');
+      await request.record(id);
       return toDto(created);
     });
   }

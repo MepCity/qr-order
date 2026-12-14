@@ -167,7 +167,8 @@ describe('checkTenantDefinition', () => {
       max: 1,
       choices: [
         { id: 'tam', name: { tr: 'Tam', en: 'Whole' } },
-        { id: 'yulaf', name: { tr: 'Yulaf', en: 'Oat' }, priceDeltaMinor: 2500, productId: 'tea' },
+        // A component product other than the one offering the group (no self-reference).
+        { id: 'yulaf', name: { tr: 'Yulaf', en: 'Oat' }, priceDeltaMinor: 2500, productId: 'tost' },
       ],
     };
     const withOptions = (
@@ -220,6 +221,10 @@ describe('checkTenantDefinition', () => {
       [
         withOptions([{ ...milk, choices: [{ ...milk.choices[1]!, productId: 'ghost' }] }]),
         'unknown product ghost',
+      ],
+      [
+        withOptions([{ ...milk, choices: [{ ...milk.choices[1]!, productId: 'tea' }] }]),
+        'option group sut has a choice containing the product itself',
       ],
       [withOptions([milk], ['sut', 'sut']), 'option group listed twice'],
       [withOptions([milk], ['ghost']), 'unknown option group ghost'],

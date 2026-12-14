@@ -40,3 +40,22 @@ export const OPTION_LIMITS = Object.freeze({
   maxChoicesPerGroup: 30,
   maxSelectionsPerLine: 20,
 } as const);
+
+/**
+ * Limits of the menu a business manages (docs/menu-secenekleri.md). The admin API validates against
+ * these values; the CHECK constraints in packages/database/migrations/0003_menu.sql mirror them
+ * (a schema test compares the two). Lengths are counted like STRUCTURE_LIMITS: UTF-16 code units
+ * of the trimmed value in the API, code points in the database.
+ */
+export const MENU_LIMITS = Object.freeze({
+  /** A menu name, and each language of a product, section, group or choice name. */
+  maxNameLength: 200,
+  /** The same values as sent, before trimming. */
+  maxNameRawLength: 250,
+  /** Each language of a product description. */
+  maxDescriptionLength: 1000,
+  /** The same value as sent, before trimming. */
+  maxDescriptionRawLength: 1200,
+  /** Languages of one localised text. */
+  maxLocales: 20,
+} as const);

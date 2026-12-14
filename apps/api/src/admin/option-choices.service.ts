@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { canonicalJson, OPTION_ID_PATTERN, type LocalizedText } from '@qr/domain';
-import { conflict, notFound } from '../errors.js';
-import { acquireCreateLock, idempotentResourceId, parseIdempotencyKey } from './idempotency.js';
+import { OPTION_ID_PATTERN, type LocalizedText } from '@qr/domain';
+import { notFound } from '../errors.js';
+import { beginCreate, parseIdempotencyKey } from './idempotency.js';
 import { MenuChildResource } from './menu-child-resource.js';
 import { menuChildColumns, nextChildPosition } from './menu-child.js';
+import { lockOptionGroup } from './option-locks.js';
 import {
   archivedQuery,
   createOptionChoiceBody,
@@ -74,6 +75,7 @@ export class OptionChoicesService {
       parseId: (raw) => parseSlug(raw, OPTION_ID_PATTERN, 'choiceId'),
       updatable: UPDATABLE,
       toDto,
+      lockParentForRestore: lockOptionGroup,
     });
   }
 
@@ -120,38 +122,22 @@ export class OptionChoicesService {
       const groupId = parseSlug(rawGroupId, OPTION_ID_PATTERN, 'groupId');
       const input = parseAdmin(createOptionChoiceBody, rawBody);
       const key = parseIdempotencyKey(rawKey);
-      const scope = `option-choices:${groupId}`;
-      let id: string;
-      if (key) {
-        await acquireCreateLock(db, tenantId, scope, key);
-        id = input.id ?? idempotentResourceId(tenantId, scope, key);
-        const existing = (
+      const request = await beginCreate(db, tenantId, 'option-choices', key, {
+        params: { groupId },
+        body: input,
+      });
+      if (request.replay !== undefined) {
+        const replayed = (
           await db.query<OptionChoiceRow>(
             `SELECT ${COLS} FROM option_choices WHERE group_id = $1 AND id = $2`,
-            [groupId, id],
+            [groupId, request.replay],
           )
         ).rows[0];
-        if (existing) {
-          const same =
-            existing.version === 1 &&
-            existing.archived_at === null &&
-            canonicalJson(existing.name) === canonicalJson(input.name) &&
-            (input.position === undefined || existing.position === input.position) &&
-            existing.price_delta_minor === input.priceDeltaMinor &&
-            existing.product_id === input.productId &&
-            existing.available === input.available;
-          if (same) return toDto(existing);
-          throw conflict('REQUEST_KEY_REUSED');
-        }
-      } else {
-        id = input.id ?? randomUUID();
+        if (!replayed) throw notFound('NOT_FOUND');
+        return toDto(replayed);
       }
-      if (
-        (await db.query('SELECT 1 FROM option_groups WHERE id = $1 FOR NO KEY UPDATE', [groupId]))
-          .rowCount !== 1
-      ) {
-        throw notFound('NOT_FOUND');
-      }
+      const id = input.id ?? randomUUID();
+      await lockOptionGroup(db, groupId);
       if (
         input.productId !== null &&
         (await db.query('SELECT 1 FROM products WHERE id = $1 FOR SHARE', [input.productId]))
@@ -177,6 +163,7 @@ export class OptionChoicesService {
       );
       const created = rows[0];
       if (!created) throw new Error('option choice insert returned no row');
+      await request.record(id);
       return toDto(created);
     });
   }
@@ -194,6 +181,7 @@ export class OptionChoicesService {
       const choiceId = parseSlug(rawChoiceId, OPTION_ID_PATTERN, 'choiceId');
       const expectedVersion = parseIfMatch(ifMatch);
       const input = parseAdmin(updateOptionChoiceBody, rawBody);
+      if (input.productId !== undefined) await lockOptionGroup(db, groupId);
       if (
         input.productId !== undefined &&
         input.productId !== null &&

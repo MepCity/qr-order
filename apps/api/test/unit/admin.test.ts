@@ -20,6 +20,7 @@ import { PointsController } from '../../src/admin/points.controller.js';
 import { ProductsController } from '../../src/admin/products.controller.js';
 import { QrLinksController } from '../../src/admin/qr-links.controller.js';
 import { SettingsController } from '../../src/admin/settings.controller.js';
+import { StaffController, StaffRecoveryController } from '../../src/admin/staff.controller.js';
 import { expectOneRow, requirePermission, staffError } from '../../src/admin/staff-errors.js';
 import { clearedCookie, readCookie, sessionCookie } from '../../src/admin/cookie.js';
 import { Derivations } from '../../src/admin/derivations.js';
@@ -60,6 +61,16 @@ describe('admin routes', () => {
     ['POST', '/v1/admin/auth/password', 'login'],
     ['GET', '/v1/admin/auth/me', 'admin'],
     ['DELETE', '/v1/admin/auth/sessions/0b7c4a43-5f0e-4f6c-9a43-2b4c0a3b1c11', 'admin'],
+    // Without a session: the login family, so before any key derivation.
+    ['POST', '/v1/admin/auth/invitations/inspect', 'login'],
+    ['POST', '/v1/admin/auth/invitations/accept', 'login'],
+    ['POST', '/v1/admin/auth/password-reset/request', 'login'],
+    ['POST', '/v1/admin/auth/password-reset/confirm', 'login'],
+    ['GET', '/v1/admin/staff', 'admin'],
+    ['PATCH', '/v1/admin/staff/0b7c4a43-5f0e-4f6c-9a43-2b4c0a3b1c11', 'admin'],
+    ['POST', '/v1/admin/invitations', 'admin'],
+    // Joining with a signed-in account: a session route like any other.
+    ['POST', '/v1/admin/invitations/join', 'admin'],
   ])('%s %s is an admin route limited as %s', (method, path, admin) => {
     expect(matchRoute(method, path)).toMatchObject({ admin });
     expect(matchRoute(method, path)).not.toHaveProperty('token');
@@ -123,7 +134,8 @@ describe('admin boundary', () => {
 
   it('guards every served route under the prefix, and only those', () => {
     const admin = SERVED_ROUTES.filter((r) => r.route.startsWith(ADMIN_PREFIX));
-    expect(admin.length).toBe(86);
+    // 86 of K1–K3, 12 of K4 (staff, invitations, joining, invitation and reset steps).
+    expect(admin.length).toBe(98);
     for (const { verb, route } of SERVED_ROUTES) {
       const url = route
         .replace(':token', 'a'.repeat(43))
@@ -160,6 +172,8 @@ describe('admin boundary', () => {
   it('places every controller route of the admin API under the prefix', () => {
     for (const controller of [
       AdminAuthController,
+      StaffController,
+      StaffRecoveryController,
       BrandsController,
       BranchesController,
       AreasController,
@@ -223,12 +237,21 @@ describe('staff permission and error mapping', () => {
     [{ code: '23514', constraint: 'branches_currency_read_committed' }, '409 TRY_AGAIN'],
     [{ code: '23514', constraint: 'option_groups_select_range' }, '409 OPTION_RANGE_INVALID'],
     [{ code: '23514', constraint: 'menu_choice_overrides_some' }, '400 INVALID_REQUEST'],
+    [{ code: '23514', constraint: 'memberships_version' }, '412 VERSION_MISMATCH'],
+    [{ code: '23505', constraint: 'invitations_member' }, '409 ALREADY_MEMBER'],
+    [{ code: '23505', constraint: 'memberships_active' }, '409 ALREADY_MEMBER'],
+    [{ code: '23505', constraint: 'invitations_sign_in_required' }, '409 SIGN_IN_REQUIRED'],
+    [{ code: '54000', constraint: 'invitations_limit' }, '409 INVITATION_LIMIT'],
+    [{ code: '23505', constraint: 'staff_users_email_exists' }, '409 ACCOUNT_EXISTS'],
+    [{ code: '23502', constraint: 'invitations_password_required' }, '422 PASSWORD_REQUIRED'],
     [{ code: '23505', constraint: 'brands_pkey' }, '409 CONFLICT'],
     [{ code: '23503' }, '409 CONFLICT'],
     [{ code: '22P02' }, '400 INVALID_REQUEST'],
     [{ code: '40001' }, '409 TRY_AGAIN'],
     [{ code: '40P01' }, '409 TRY_AGAIN'],
     [{ code: '55P03' }, '409 TRY_AGAIN'],
+    // statement_timeout: the transaction rolled back; try again shortly.
+    [{ code: '57014' }, '503 TRY_AGAIN'],
   ])('maps SQLSTATE %o to %s', (error, expected) => {
     const mapped = staffError(Object.assign(new Error('db'), error));
     expect(mapped instanceof ApiError ? `${mapped.status} ${mapped.code}` : mapped).toBe(expected);

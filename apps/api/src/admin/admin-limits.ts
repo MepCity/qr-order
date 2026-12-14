@@ -75,6 +75,15 @@ export class AdminLimits {
       await this.sleep(Math.min(wide.retryAfterSeconds * 1000, LOGIN_SLOWDOWN_MAX_MS));
   }
 
+  /**
+   * Password reset requests: per typed address and client, refused when empty, whether the address
+   * has an account or not. The database also issues at most three resets per account and hour.
+   */
+  recovery(email: string, client: string): void {
+    const account = sha256Hex('reset:' + email.trim().toLowerCase());
+    enforce(this.limiters.loginPerAccountClient, account + ':' + client);
+  }
+
   /** Password changes: per user and client, refused when empty. */
   user(userId: string, client: string): void {
     enforce(this.limiters.loginPerAccountClient, sha256Hex('user:' + userId) + ':' + client);

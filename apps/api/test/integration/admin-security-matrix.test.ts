@@ -588,8 +588,9 @@ describe('K2 + K3 security matrices', () => {
         !r.route.startsWith('/v1/admin/auth/') &&
         !SAFE_METHODS.has(r.verb),
     );
-    // 19 K2 write routes + 32 K3 write routes = 51 write routes.
-    expect(writes.length).toBe(51);
+    // 19 K2 write routes + 32 K3 write routes + 5 K4 write routes (staff, invitations and
+    // joining; the unauthenticated K4 steps live under /v1/admin/auth/, admin-staff.test.ts) = 56.
+    expect(writes.length).toBe(56);
 
     for (const { verb, route } of writes) {
       const path = route

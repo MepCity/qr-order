@@ -35,6 +35,13 @@ import { QrLinksService } from './admin/qr-links.service.js';
 import { SettingsController } from './admin/settings.controller.js';
 import { SettingsService } from './admin/settings.service.js';
 import { StaffDatabase } from './admin/staff-database.js';
+import { StaffRecovery } from './admin/staff-recovery.js';
+import {
+  ADMIN_LIMITS,
+  StaffController,
+  StaffRecoveryController,
+} from './admin/staff.controller.js';
+import { StaffService } from './admin/staff.service.js';
 import type { AppConfig } from './config.js';
 import { Database } from './database.js';
 import { GuestController } from './guest.controller.js';
@@ -79,12 +86,10 @@ export async function createApp(config: AppConfig, options: AppOptions = {}) {
     config.proxy,
     options.adminSleep,
   );
-  const auth = new AdminAuth(
-    staff,
-    adminLimits,
-    new Derivations(config.staff.derivations, options.deriveKey),
-    log,
-  );
+  const derivations = new Derivations(config.staff.derivations, options.deriveKey);
+  const auth = new AdminAuth(staff, adminLimits, derivations, log);
+  const staffService = new StaffService(staff, config.staff.mail);
+  const recovery = new StaffRecovery(staff, adminLimits, derivations, config.staff.mail, log);
   const brands = new BrandsService(staff);
   const branches = new BranchesService(staff);
   const areas = new AreasService(staff);
@@ -104,6 +109,8 @@ export async function createApp(config: AppConfig, options: AppOptions = {}) {
       GuestController,
       HealthController,
       AdminAuthController,
+      StaffRecoveryController,
+      StaffController,
       BrandsController,
       BranchesController,
       AreasController,
@@ -123,6 +130,9 @@ export async function createApp(config: AppConfig, options: AppOptions = {}) {
       { provide: StaffDatabase, useFactory: () => staff },
       { provide: RateLimits, useValue: limits },
       { provide: AdminAuth, useValue: auth },
+      { provide: StaffService, useValue: staffService },
+      { provide: StaffRecovery, useValue: recovery },
+      { provide: ADMIN_LIMITS, useValue: adminLimits },
       { provide: BrandsService, useValue: brands },
       { provide: BranchesService, useValue: branches },
       { provide: AreasService, useValue: areas },

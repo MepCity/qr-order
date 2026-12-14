@@ -1,17 +1,17 @@
-import { MIN_UNIT_PRICE_MINOR, SECTION_ID_PATTERN, STRUCTURE_LIMITS } from '@qr/domain';
+import { MENU_LIMITS, MIN_UNIT_PRICE_MINOR, SECTION_ID_PATTERN } from '@qr/domain';
 import { z } from 'zod';
 import { ApiError } from '../errors.js';
 import {
   distinctIds,
   MAX_INT4,
+  menuLabelSchema,
   optionIdSchema,
   positionSchema,
   priceDeltaSchema,
   productIdSchema,
 } from './menu-validation.js';
-import { localizedLabelSchema } from './validation.js';
 
-const { maxNameLength, maxNameRawLength } = STRUCTURE_LIMITS;
+const { maxNameLength, maxNameRawLength } = MENU_LIMITS;
 
 export type MenuBindingScope = 'branch' | 'area' | 'point';
 export type MenuBindingLevel = 'BRANCH' | 'AREA' | 'POINT';
@@ -57,13 +57,13 @@ export const updateMenuBody = z.strictObject({ name: menuNameSchema });
 
 export const createSectionBody = z.strictObject({
   id: sectionIdSchema.optional(),
-  name: localizedLabelSchema,
+  name: menuLabelSchema,
   position: positionSchema.optional(),
 });
 
 export const updateSectionBody = z
   .strictObject({
-    name: localizedLabelSchema.optional(),
+    name: menuLabelSchema.optional(),
     position: positionSchema.optional(),
   })
   .refine((b) => b.name !== undefined || b.position !== undefined, {

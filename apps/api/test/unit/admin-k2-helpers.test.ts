@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { idempotentResourceId, parseIdempotencyKey } from '../../src/admin/idempotency.js';
+import { parseIdempotencyKey } from '../../src/admin/idempotency.js';
 import {
   archivedPredicate,
   buildPage,
@@ -129,21 +129,12 @@ describe('pagination helpers', () => {
 });
 
 describe('idempotency helpers', () => {
-  it('normalizes UUID keys and derives tenant- and resource-isolated UUIDs', () => {
+  // The deterministic ids derived from keys are gone (a key no longer names a row): what a key
+  // replays is recorded in admin_requests, covered by the integration tests.
+  it('normalizes UUID keys', () => {
     const upper = randomUUID().toUpperCase();
     expect(parseIdempotencyKey(undefined)).toBeUndefined();
     expect(parseIdempotencyKey(`  ${upper}  `)).toBe(upper.toLowerCase());
-
-    const tenantA = randomUUID();
-    const tenantB = randomUUID();
-    const key = randomUUID();
-    const idA1 = idempotentResourceId(tenantA, 'brands', key);
-    const idA2 = idempotentResourceId(tenantA, 'brands', key);
-    const idOtherResource = idempotentResourceId(tenantA, 'branches', key);
-    const idOtherTenant = idempotentResourceId(tenantB, 'brands', key);
-    expect(idA1).toBe(idA2);
-    expect(idA1).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-    expect(new Set([idA1, idOtherResource, idOtherTenant]).size).toBe(3);
   });
 
   it('rejects non-UUID Idempotency-Key with 400', () => {

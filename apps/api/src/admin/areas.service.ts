@@ -46,7 +46,6 @@ const toDto = (row: AreaRow): AreaDto => ({
 
 const creating: CreateSpec<AreaRow, z.output<typeof createAreaBody>> = {
   body: createAreaBody,
-  sameAs: (row, input) => row.branch_id === input.branchId && row.name === input.name,
   insert: async (db, tenantId, id, input) => {
     if ((await db.query('SELECT 1 FROM branches WHERE id = $1', [input.branchId])).rowCount !== 1) {
       throw notFound('NOT_FOUND');

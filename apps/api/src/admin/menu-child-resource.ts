@@ -19,6 +19,11 @@ export interface MenuChildDescriptor<Row extends object, Dto, C extends string> 
   readonly parseId: (raw: string) => string;
   readonly updatable: readonly C[];
   readonly toDto: (row: Row) => Dto;
+  /**
+   * Locks the parent before a restore when the database guard of the table locks it after the row
+   * (option_choices: the group, 0003_menu.sql), so the restore takes the guard's lock order.
+   */
+  readonly lockParentForRestore?: (db: PoolClient, parentId: string) => Promise<void>;
 }
 
 /**
@@ -118,13 +123,17 @@ export class MenuChildResource<Row extends object, Dto, C extends string> {
     correlation?: string,
   ): Promise<Dto> {
     return this.write(token, correlation, async (db, tenantId) => {
+      const parentId = this.d.parseParent(rawParentId);
+      const id = this.d.parseId(rawId);
+      const expectedVersion = parseIfMatch(ifMatch);
+      if (!archive) await this.d.lockParentForRestore?.(db, parentId);
       const row = await toggleChildArchived<Row>(
         db,
         this.d.table,
         tenantId,
-        this.d.parseParent(rawParentId),
-        this.d.parseId(rawId),
-        parseIfMatch(ifMatch),
+        parentId,
+        id,
+        expectedVersion,
         archive,
       );
       return this.d.toDto(row);

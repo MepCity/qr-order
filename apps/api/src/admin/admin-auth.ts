@@ -32,7 +32,7 @@ export interface StaffSession {
   readonly current: boolean;
 }
 
-interface ChallengeRow {
+export interface ChallengeRow {
   salt: Buffer;
   kdf_log_n: number;
   kdf_r: number;
@@ -55,7 +55,7 @@ const kdfOf = (row: ChallengeRow): StaffKdf => ({
 });
 
 /** The salt and cost a challenge returned; a cost outside what the API runs is a server fault. */
-function usableKdf(row: ChallengeRow, log: LogSink): StaffKdf {
+export function usableKdf(row: ChallengeRow, log: LogSink): StaffKdf {
   const kdf = kdfOf(row);
   if (isStaffKdf(kdf)) return kdf;
   log({ level: 'error', event: 'staff_kdf_unsupported' });

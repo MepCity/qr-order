@@ -30,7 +30,8 @@ Bu belge D aşamasının tasarımıdır: personel hesapları, oturum, roller, de
 - **Seçili işletme oturum satırında tutulur** (`staff_sessions.tenant_id`); işletme değiştirmek üyeliği doğrulayan bir işlevle yapılır. API işletmeyi istekten değil oturumdan alır.
 - **İstek sahteciliği:** durum değiştiren isteklerde `Origin` başlığı izinli kaynakla eşleşmeli ve `X-QR-Panel: 1` başlığı bulunmalıdır. Yönetim uçları başka kaynaktan çağrıya (CORS) kapalıdır.
 - **Giriş sınırı:** API’de adres başına, hesap ve adres başına kova ve hesabın toplamı için yalnız bekleten geniş bir kova; veritabanında `login_verify` içinde hesap başına yavaşlatma (doğrudan `qr_staff` bağlantısına karşı da). Hesap kilitlenmez (kilitleme saldırganın elinde hizmet engelleme aracıdır); yalnız yavaşlatılır. Yanıt, hata nedenini ayırt ettirmez. Katmanların ayrı ayrı neyi güvence altına aldığı: [kararlar.md](kararlar.md) 15.
-- **Davet (K4):** 256 bitlik, yalnız özeti saklanan, tek kullanımlık anahtar; e-postaya, role ve işletmeye bağlıdır, 72 saat geçerlidir. Gönderim bir bağdaştırıcıdır; yerelde bağlantı günlüğe yazılır.
+- **Davet (K4):** veritabanının ürettiği 256 bitlik, yalnız özeti saklanan, tek kullanımlık anahtar; e-postaya, role, işletmeye ve davet edene bağlıdır, 72 saat geçerlidir. Ham anahtar yalnız posta kuyruğunda durur, teslimi worker `qr_mailer` rolüyle yapar; yerelde bağlantı günlüğe yazılır. Hesabı olan adres daveti yalnız oturum açarak kabul eder.
+- **Parola sıfırlama (K4):** veritabanının ürettiği 256 bitlik, yalnız özeti saklanan, tek kullanımlık anahtar, 1 saat; her adrese aynı yanıt; tamamlanınca hesabın bütün oturumları kapanır; parola başka yoldan değişirse açık sıfırlama geçersizleşir.
 - İki adımlı doğrulama (TOTP) bu aşamada yoktur; I aşamasında `OWNER` için zorunlu hale getirilecek şekilde teknik borca yazılır.
 
 ## Veritabanında zorlama
@@ -60,6 +61,19 @@ Ayrıntı: [veri-modeli.md](veri-modeli.md) K1 notları, [kararlar.md](kararlar.
 - **Uç ekleri:** `DELETE /sessions` (öteki oturumların hepsi) ve `DELETE /sessions/{id}` (tek oturum) ayrı uçtur; parola değişimi `POST /password`. Oturum listesi bitiş zamanını da verir.
 - **Denetim kaydında kimlik olayları:** giriş, çıkış, oturum kapatma, işletme değişimi, parola değişimi, yeniden türetme ve devre dışı bırakma `identity.auth_events`’e yazılır; rol değişimi ve üyelik geri alma işletmeye ait olduğu için `identity.audit_log`’a (üyelik tetikleyicisi) yazılır.
 - **Kalan riskler (pencere kapalıyken `qr_owner`):** kendi tablolarının (`public`) sahibi olarak verileri doğrudan yazabilir (her satır denetim kaydına geçer, kişi olarak yalnız kendi bildirdiği `qr.actor` görünür), `TRUNCATE` ile kayıt bırakmadan silebilir (satır tetikleyicisi çalışmaz), `public` işlevlerini (`current_tenant`, `touch_updated_at`, ayar geçmişi) değiştirebilir. Bu işlevler personel işlemlerinde `qr_staff` yetkisiyle çalıştığı için, değiştirilmiş bir `public` işlevi canlı bir personel işleminin içinden o personelin yapabildiğini yapabilir; kimlik tablolarına ve doğrulayıcılara yine erişemez. `audit` tetikleyicisini kaldırma, kapatma, başka işleve bağlama veya tabloyu yeniden adlandırma, süper kullanıcıya ait olay tetikleyicisi (`qr_guard.keep_audit`) tarafından geri alınır (test).
+
+## K4 uygulama notları ve sapmalar
+
+Ayrıntı: [api.md](api.md) K4, [veri-modeli.md](veri-modeli.md) K4 notları, [kararlar.md](kararlar.md) 21–26. Geçişler `0007_staff_admin.sql` ve `0008_admin_requests.sql`; `0006` yerinde değişti (üyelik `version`, kimlik denetim işlevi `audit_identity`, yeni `auth_events` türleri, aynı rolde no-op, davetle kendi üyeliğini açma istisnası). Yeni giriş rolü `qr_mailer` (provizyon, `QR_MAILER_PASSWORD`).
+
+- **Devre dışı bırakma işletme sahibinde değildir.** Hesap platform düzeyindedir; bir işletmenin sahibi kişiyi yalnız kendi işletmesinden çıkarabilir (üyeliği geri alır). Hesabı kapatmak platform aracıdır (`identity.disable_staff_user`).
+- **Davet anahtarı tutanında hesap bilgisi:** `inspect` yalnız rolü, bitişi ve oturum gerekip gerekmediğini (`signInRequired`) söyler; bunu yalnız o adrese gönderilmiş anahtarı tutan öğrenir. Davet eden hesap varlığını öğrenmez; etkin üye olan adres için 409 alır, bu zaten görebildiği üye listesidir. İşletme adı gösterilmez: kimlik kodu `public` şemasını okumaz.
+- **Davet edenin sahipliği biterse** (rolü düşürülür, üyeliği geri alınır, hesabı kapanır) açtığı davetler o işlemde geri alınır; kabul ayrıca davet edeni yeniden arar. Eşzamanlı rol düşürme ile kabulde kabul işletme kilidini bekler ve geri alınmış daveti bulur (iki bağlantılı test).
+- **Hesabı olan adres:** davet yalnız o hesabın oturumuyla kabul edilir (`POST /v1/admin/invitations/join`); oturumsuz kabul 409 `SIGN_IN_REQUIRED`, başka hesabın oturumu 404. Parolaya dokunulmaz.
+- **`lastSeenAt`:** kişinin bu işletme seçiliyken açık olan oturumlarının son etkinliğidir; başka işletmelerdeki etkinliği gösterilmez.
+- **Sıfırlamada zaman farkı:** yanıt gövdesi, durumu ve başlıkları aynıdır, posta beklenmez; bilinen adreste veritabanı bir satır kilitleyip iki satır yazar. Bu küçük süre farkı ölçülmedi ve kapatılmadı.
+- **Posta:** `QR_MAIL_MODE=log|disabled` (varsayılan `disabled`). API `disabled` iken davet ve sıfırlama açmaz (503). Worker `mail` komutu `log` kipini yalnız `QR_MODE=local` ve geri dönüş adresindeki panelle çalıştırır; `pnpm demo` 10 saniyede bir çalıştırır.
+- **Yapılmayanlar:** gerçek posta bağdaştırıcısı, panel sayfaları (`/davet`, `/sifre-sifirla`), davette işletme adı, davet ve sıfırlama satırlarının temizliği (posta satırları temizlenir).
 
 ## Denetim kaydı (V6)
 

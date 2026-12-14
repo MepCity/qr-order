@@ -1,14 +1,18 @@
-import { canonicalJson, PRODUCT_ID_PATTERN, type LocalizedText } from '@qr/domain';
+import { PRODUCT_ID_PATTERN, type LocalizedText } from '@qr/domain';
+import type { PoolClient } from 'pg';
 import type { z } from 'zod';
+import { notFound } from '../errors.js';
 import {
   MenuResource,
   menuTopColumns,
   type MenuCreateSpec,
   type MenuTopRow,
 } from './menu-resource.js';
+import { productReadiness, type ProductReadiness } from './menu-readiness.js';
 import {
   createProductBody,
   parseSlug,
+  productListQuery,
   putProductOptionGroupsBody,
   updateProductBody,
 } from './menu-validation.js';
@@ -37,6 +41,23 @@ export interface ProductDto {
   readonly archivedAt: string | null;
 }
 
+/** A product as GET returns it: with whether its option groups let a guest order it. */
+export type ProductReadDto = ProductDto & ProductReadiness;
+
+const withReadiness = async (
+  db: PoolClient,
+  items: readonly ProductDto[],
+): Promise<ProductReadDto[]> => {
+  const readiness = await productReadiness(
+    db,
+    items.map((item) => item.id),
+  );
+  return items.map((item) => ({
+    ...item,
+    ...(readiness.get(item.id) ?? { orderable: true, unsatisfiedGroupIds: [] }),
+  }));
+};
+
 interface ProductRow extends MenuTopRow {
   id: string;
   name: LocalizedText;
@@ -46,11 +67,6 @@ interface ProductRow extends MenuTopRow {
 }
 
 const COLS = menuTopColumns('products');
-
-const sameOptionalText = (a: LocalizedText | null, b: LocalizedText | null): boolean =>
-  a === null && b === null
-    ? true
-    : a !== null && b !== null && canonicalJson(a) === canonicalJson(b);
 
 const toDto = (row: ProductRow): ProductDto => ({
   id: row.id,
@@ -69,11 +85,6 @@ type Updatable = 'name' | 'description' | 'tax_rate_bp' | 'station';
 const creating: MenuCreateSpec<ProductRow, z.output<typeof createProductBody>> = {
   body: createProductBody,
   idOf: (input) => input.id,
-  sameAs: (row, input) =>
-    canonicalJson(row.name) === canonicalJson(input.name) &&
-    sameOptionalText(row.description, input.description) &&
-    row.tax_rate_bp === input.taxRateBp &&
-    row.station === input.station,
   insert: async (db, tenantId, id, input) => {
     const { rows } = await db.query<ProductRow>(
       `INSERT INTO products (tenant_id, id, name, description, tax_rate_bp, station)
@@ -110,12 +121,22 @@ export class ProductsService {
     token: string | undefined,
     rawQuery: unknown,
     correlation?: string,
-  ): Promise<Page<ProductDto>> {
-    return this.resource.list(token, rawQuery, correlation);
+  ): Promise<Page<ProductReadDto>> {
+    return this.resource.read(token, correlation, async (db) => {
+      const { q, ...query } = parseAdmin(productListQuery, rawQuery);
+      const page = await this.resource.listPage(db, query, q);
+      return { ...page, items: await withReadiness(db, page.items) };
+    });
   }
 
-  get(token: string | undefined, rawId: string, correlation?: string): Promise<ProductDto> {
-    return this.resource.get(token, rawId, correlation);
+  get(token: string | undefined, rawId: string, correlation?: string): Promise<ProductReadDto> {
+    return this.resource.read(token, correlation, async (db) => {
+      const row = await this.resource.findById(db, this.resource.parseId(rawId));
+      if (!row) throw notFound('NOT_FOUND');
+      const [product] = await withReadiness(db, [toDto(row)]);
+      if (!product) throw new Error('product readiness returned no row');
+      return product;
+    });
   }
 
   create(

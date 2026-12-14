@@ -170,7 +170,9 @@ export async function applyChildUpdate<R extends object, C extends string>(
 /**
  * Atomically reorders active children of one parent (or section for `menu_items`). Locks active
  * child rows in ascending id order to prevent deadlocks, validates the permutation, writes only
- * changed positions, and returns the ordered rows.
+ * changed positions, and returns the ordered rows. FOR NO KEY UPDATE, not FOR UPDATE: position is
+ * no key, and a guest order holds FOR KEY SHARE on the choices it references (line_selections'
+ * foreign key), which FOR UPDATE would wait for and block.
  */
 export async function reorderActiveChildren<R extends object>(
   db: PoolClient,
@@ -189,7 +191,7 @@ export async function reorderActiveChildren<R extends object>(
     table === 'menu_items' && sectionId !== undefined ? [parentId, sectionId] : [parentId];
   const { rows: current } = await db.query<PositionedChild>(
     `SELECT ${idCol} AS id, position FROM ${table}
-     WHERE ${scopeSql} AND archived_at IS NULL ORDER BY ${idCol} ASC FOR UPDATE`,
+     WHERE ${scopeSql} AND archived_at IS NULL ORDER BY ${idCol} ASC FOR NO KEY UPDATE`,
     scopeParams,
   );
   const updates = computePositionUpdates(current, orderedIds);

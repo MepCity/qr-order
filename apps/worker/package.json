@@ -7,7 +7,8 @@
     "typecheck": "tsc -p tsconfig.test.json",
     "test": "vitest run test/unit",
     "integration": "vitest run test/integration",
-    "cleanup": "node dist/cli/cleanup.js"
+    "cleanup": "node dist/cli/cleanup.js",
+    "mail": "node dist/cli/mail.js"
   },
   "dependencies": {
     "pg": "catalog:"

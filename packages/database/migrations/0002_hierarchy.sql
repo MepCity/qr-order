@@ -141,7 +141,8 @@ CREATE TABLE service_points (
   kind text NOT NULL CHECK (kind ~ '^[A-Z][A-Z_]{1,31}$'),
   -- Display only, per language like menu names (`{"tr": "Masa 12", "en": "Table 12"}`). The QR
   -- token, not the label, identifies the point. Rounds copy it in the branch default locale.
-  label jsonb NOT NULL CHECK (is_localized_text(label)),
+  -- STRUCTURE_LIMITS.maxNameLength per language.
+  label jsonb NOT NULL CHECK (is_localized_text_within(label, 200)),
   -- Set by next_row_version() on every write (If-Match in the admin API).
   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
   created_at timestamptz NOT NULL DEFAULT now(),

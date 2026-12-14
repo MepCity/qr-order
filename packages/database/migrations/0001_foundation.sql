@@ -35,6 +35,17 @@ AS $$
   ) ELSE false END
 $$;
 
+-- A localized text with bounds: at most 20 languages (MENU_LIMITS.maxLocales and
+-- STRUCTURE_LIMITS.maxLocales in @qr/domain), each value at most max_length code points.
+CREATE FUNCTION is_localized_text_within(doc jsonb, max_length integer) RETURNS boolean
+LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path = pg_catalog
+AS $$
+  SELECT CASE WHEN public.is_localized_text(doc) THEN
+    (SELECT count(*) <= 20 AND coalesce(max(char_length(entry.value)), 0) <= max_length
+     FROM jsonb_each_text(doc) AS entry)
+  ELSE false END
+$$;
+
 -- 1 to 20 distinct, well-formed locales.
 CREATE FUNCTION is_locale_list(tags text[]) RETURNS boolean
 LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path = pg_catalog

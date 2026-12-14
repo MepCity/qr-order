@@ -1,4 +1,4 @@
-import { canonicalJson, type LocalizedText, type ServicePointKind } from '@qr/domain';
+import type { LocalizedText, ServicePointKind } from '@qr/domain';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { ApiError, conflict, notFound } from '../errors.js';
@@ -69,11 +69,6 @@ type Updatable = 'area_id' | 'kind' | 'label';
 
 const creating: CreateSpec<PointRow, z.output<typeof createPointBody>> = {
   body: createPointBody,
-  sameAs: (row, input) =>
-    row.branch_id === input.branchId &&
-    row.area_id === input.areaId &&
-    row.kind === input.kind &&
-    canonicalJson(row.label) === canonicalJson(input.label),
   insert: async (db, tenantId, id, input) => {
     if ((await db.query('SELECT 1 FROM branches WHERE id = $1', [input.branchId])).rowCount !== 1) {
       throw notFound('NOT_FOUND');

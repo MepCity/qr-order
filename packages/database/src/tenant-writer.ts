@@ -239,6 +239,9 @@ function checkProductGroups(
     const group = groups.get(id);
     if (!group) issues.push(`${at}: unknown option group ${id}`);
     else most += group.max;
+    // option_choices_self_reference: a set menu cannot contain itself (0003_menu.sql).
+    if (group?.choices.some((choice) => choice.productId === product.id))
+      issues.push(`${at}: option group ${id} has a choice containing the product itself`);
   }
   if (most > maxSelectionsPerLine)
     issues.push(`${at}: its groups allow more than ${maxSelectionsPerLine} selections per line`);

@@ -72,6 +72,8 @@ CREATE TABLE identity.memberships (
   user_id uuid NOT NULL REFERENCES identity.staff_users (id),
   -- Mirrors STAFF_ROLES in @qr/domain.
   role text NOT NULL CHECK (role IN ('OWNER', 'MANAGER', 'STAFF')),
+  -- Raised by identity.next_version on every change (If-Match in the staff API).
+  version integer NOT NULL DEFAULT 1 CHECK (version > 0),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   revoked_at timestamptz CHECK (revoked_at >= created_at)
@@ -120,7 +122,9 @@ CREATE TABLE identity.auth_events (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   kind text NOT NULL CHECK (kind IN ('LOGIN_OK', 'LOGIN_FAILED', 'LOGIN_THROTTLED', 'LOGOUT',
     'SESSION_REVOKED', 'SESSIONS_REVOKED', 'TENANT_SWITCHED', 'PASSWORD_CHANGED',
-    'PASSWORD_CHANGE_FAILED', 'PASSWORD_REHASHED', 'USER_CREATED', 'USER_DISABLED')),
+    'PASSWORD_CHANGE_FAILED', 'PASSWORD_REHASHED', 'USER_CREATED', 'USER_DISABLED',
+    -- Staff management: invitations and password resets.
+    'INVITATION_ACCEPTED', 'PASSWORD_RESET_REQUESTED', 'PASSWORD_RESET')),
   user_id uuid REFERENCES identity.staff_users (id),
   session_id uuid REFERENCES identity.staff_sessions (id),
   tenant_id uuid REFERENCES public.tenants (id),
@@ -232,8 +236,19 @@ BEGIN
 END
 $$;
 
+CREATE FUNCTION identity.next_version() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+  NEW.version := OLD.version + 1;
+  RETURN NEW;
+END
+$$;
+
 CREATE TRIGGER touch BEFORE UPDATE ON identity.memberships
   FOR EACH ROW EXECUTE FUNCTION identity.touch_updated_at();
+CREATE TRIGGER version BEFORE UPDATE ON identity.memberships
+  FOR EACH ROW EXECUTE FUNCTION identity.next_version();
 CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON identity.auth_events
   FOR EACH ROW EXECUTE FUNCTION identity.reject_change();
 CREATE TRIGGER append_only_truncate BEFORE TRUNCATE ON identity.auth_events
@@ -818,6 +833,16 @@ BEGIN
   -- First the lock, then every check: each statement below sees what committed before it.
   PERFORM identity.lock_tenant(subject.tenant_id);
   actor := identity.current_staff();
+  -- The one change of one's own membership: joining a tenant with a usable invitation addressed
+  -- to oneself, for its role (identity.join_invitation, 0007_staff_admin.sql). Nobody else may.
+  IF actor IS NOT NULL AND TG_OP = 'INSERT' AND subject.user_id = actor AND EXISTS (
+    SELECT 1 FROM identity.invitations AS i
+    JOIN identity.staff_users AS u ON u.id = actor AND u.email = i.email
+    WHERE i.tenant_id = subject.tenant_id AND i.role = subject.role
+      AND identity.invitation_usable(i)
+  ) THEN
+    RETURN NEW;
+  END IF;
   IF actor IS NOT NULL THEN
     IF subject.user_id = actor THEN
       RAISE EXCEPTION 'nobody changes their own membership'
@@ -884,18 +909,37 @@ CREATE TRIGGER sessions_end AFTER UPDATE OF disabled_at ON identity.staff_users
   EXECUTE FUNCTION identity.staff_user_disabled();
 
 -- Membership changes by an OWNER in the staff context (the API checks first, the database again;
--- the trigger checks once more after taking the tenant lock).
-CREATE FUNCTION identity.set_member_role(target uuid, new_role text) RETURNS boolean
+-- the trigger checks once more after taking the tenant lock). With `expected_version` (If-Match in
+-- the staff API) a membership changed meanwhile is refused (memberships_version). False: no active
+-- membership of `target` in the tenant. Assigning the role it already has is a no-op.
+CREATE FUNCTION identity.set_member_role(target uuid, new_role text,
+  expected_version integer DEFAULT NULL) RETURNS boolean
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
   ctx record;
+  current_version integer;
+  current_role_name text;
 BEGIN
   SELECT * INTO ctx FROM identity.staff_context() AS c;
   IF NOT FOUND OR NOT identity.permits(ctx.role, 'staff.manage') THEN
     RAISE EXCEPTION 'managing staff needs an owner' USING ERRCODE = 'insufficient_privilege';
   END IF;
   PERFORM identity.lock_tenant(ctx.tenant_id);
+  SELECT m.version, m.role INTO current_version, current_role_name
+  FROM identity.memberships AS m
+  WHERE m.tenant_id = ctx.tenant_id AND m.user_id = target AND m.revoked_at IS NULL;
+  IF NOT FOUND THEN
+    RETURN false;
+  END IF;
+  IF expected_version IS NOT NULL AND expected_version <> current_version THEN
+    RAISE EXCEPTION 'the membership changed meanwhile'
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'memberships_version';
+  END IF;
+  -- The same role again changes nothing: no new version, no audit row.
+  IF current_role_name = new_role THEN
+    RETURN true;
+  END IF;
   -- "role" quoted: the migration scanner reads an unquoted `SET role` as a role change.
   UPDATE identity.memberships SET "role" = new_role
   WHERE tenant_id = ctx.tenant_id AND user_id = target AND revoked_at IS NULL;
@@ -903,17 +947,28 @@ BEGIN
 END
 $$;
 
-CREATE FUNCTION identity.revoke_member(target uuid) RETURNS boolean
+CREATE FUNCTION identity.revoke_member(target uuid, expected_version integer DEFAULT NULL)
+RETURNS boolean
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
   ctx record;
+  current_version integer;
 BEGIN
   SELECT * INTO ctx FROM identity.staff_context() AS c;
   IF NOT FOUND OR NOT identity.permits(ctx.role, 'staff.manage') THEN
     RAISE EXCEPTION 'managing staff needs an owner' USING ERRCODE = 'insufficient_privilege';
   END IF;
   PERFORM identity.lock_tenant(ctx.tenant_id);
+  SELECT m.version INTO current_version FROM identity.memberships AS m
+  WHERE m.tenant_id = ctx.tenant_id AND m.user_id = target AND m.revoked_at IS NULL;
+  IF NOT FOUND THEN
+    RETURN false;
+  END IF;
+  IF expected_version IS NOT NULL AND expected_version <> current_version THEN
+    RAISE EXCEPTION 'the membership changed meanwhile'
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'memberships_version';
+  END IF;
   UPDATE identity.memberships SET revoked_at = now()
   WHERE tenant_id = ctx.tenant_id AND user_id = target AND revoked_at IS NULL;
   RETURN FOUND;
@@ -1038,28 +1093,37 @@ BEGIN
 END
 $$;
 
--- Role changes and revocations are tenant events too: the trail of memberships is written by the
--- same function, from this table's own allow-list entry.
+-- Role changes and revocations are tenant events too: identity tables with an entry named
+-- `identity.<table>` are written to the same trail by audit_identity, from that entry's allow-list.
+-- The actor is the staff user of the live session only (identity code never reads qr.actor).
 INSERT INTO identity.audited_tables (table_name, key_columns, audited, unaudited)
 VALUES ('identity.memberships', '{user_id}', '{user_id,role,created_at,revoked_at}',
-  '{id,tenant_id,updated_at}');
-CREATE FUNCTION identity.audit_membership() RETURNS trigger
+  '{id,tenant_id,version,updated_at}');
+CREATE FUNCTION identity.audit_identity() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
   config identity.audited_tables%ROWTYPE;
   old_row jsonb;
   new_row jsonb;
+  subject jsonb;
   shown text[];
+  key text;
 BEGIN
   SELECT * INTO config FROM identity.audited_tables AS a
-  WHERE a.table_name = 'identity.memberships';
+  WHERE a.table_name = TG_TABLE_SCHEMA || '.' || TG_TABLE_NAME AND TG_TABLE_SCHEMA = 'identity';
+  IF NOT FOUND THEN
+    RAISE EXCEPTION '%.% is not an audited table', TG_TABLE_SCHEMA, TG_TABLE_NAME;
+  END IF;
   IF TG_OP <> 'INSERT' THEN
     old_row := to_jsonb(OLD);
   END IF;
   IF TG_OP <> 'DELETE' THEN
     new_row := to_jsonb(NEW);
   END IF;
+  subject := coalesce(new_row, old_row);
+  SELECT string_agg(subject ->> k, ':' ORDER BY ord) INTO key
+  FROM unnest(config.key_columns) WITH ORDINALITY AS c(k, ord);
   IF TG_OP = 'UPDATE' THEN
     SELECT coalesce(array_agg(k), '{}') INTO shown FROM unnest(config.audited) AS k
     WHERE new_row -> k IS DISTINCT FROM old_row -> k;
@@ -1068,9 +1132,8 @@ BEGIN
   END IF;
   INSERT INTO identity.audit_log
     (tenant_id, actor_id, session_id, action, entity, entity_id, before, after, correlation_id)
-  VALUES (coalesce(NEW.tenant_id, OLD.tenant_id), identity.current_staff(),
-          identity.current_session(), TG_OP, 'memberships',
-          coalesce(NEW.user_id, OLD.user_id)::text,
+  VALUES ((subject ->> 'tenant_id')::uuid, identity.current_staff(),
+          identity.current_session(), TG_OP, TG_TABLE_NAME, key,
           CASE WHEN TG_OP = 'INSERT' THEN NULL ELSE
             (SELECT coalesce(jsonb_object_agg(k, old_row -> k), '{}') FROM unnest(shown) AS k) END,
           CASE WHEN TG_OP = 'DELETE' THEN NULL ELSE
@@ -1080,7 +1143,7 @@ BEGIN
 END
 $$;
 CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON identity.memberships
-  FOR EACH ROW EXECUTE FUNCTION identity.audit_membership();
+  FOR EACH ROW EXECUTE FUNCTION identity.audit_identity();
 
 -- ---------------------------------------------------------------------------------------------
 -- Row-level security of the identity tables: only qr_identity, through its functions; the OWNER
@@ -1221,7 +1284,8 @@ $$;
 
 -- qr_staff: the CHECK constraints of the tables it writes and the tenant of its policies.
 GRANT EXECUTE ON FUNCTION public.current_tenant(), public.is_locale(text),
-  public.is_localized_text(jsonb), public.is_locale_list(text[]) TO qr_staff;
+  public.is_localized_text(jsonb), public.is_localized_text_within(jsonb, integer),
+  public.is_locale_list(text[]) TO qr_staff;
 
 -- ---------------------------------------------------------------------------------------------
 -- Hand-over: every object of schema identity to qr_identity, then the rights of the other roles,
@@ -1258,8 +1322,8 @@ GRANT EXECUTE ON FUNCTION identity.staff_context(), identity.staff_tenant(), ide
   identity.list_staff_sessions(), identity.revoke_staff_session(uuid),
   identity.revoke_other_staff_sessions(), identity.switch_staff_tenant(uuid),
   identity.staff_profile(), identity.staff_memberships(), identity.staff_password_challenge(),
-  identity.change_staff_password(bytea, bytea, bytea), identity.set_member_role(uuid, text),
-  identity.revoke_member(uuid) TO qr_staff;
+  identity.change_staff_password(bytea, bytea, bytea),
+  identity.set_member_role(uuid, text, integer), identity.revoke_member(uuid, integer) TO qr_staff;
 GRANT SELECT ON identity.audit_log TO qr_staff;
 -- qr_owner: current_tenant()/current_actor() inside its definer triggers (settings history)
 -- during staff transactions.

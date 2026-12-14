@@ -29,6 +29,8 @@ const LAB_RATE_LIMIT_FACTOR = '20';
 const LAB_CLIENT_HEADER = 'x-lab-client-address';
 // Demo only: the cleanup job runs this often, never overlapping itself.
 const CLEANUP_INTERVAL_MS = 60_000;
+// Staff mail (invitations, password resets) is delivered this often in the demo.
+const MAIL_INTERVAL_MS = 10_000;
 
 function docker(...args) {
   return execFileSync('docker', args, {
@@ -184,6 +186,7 @@ function bootstrap(superuser, owner, passwords, seedFile, env) {
     QR_RUNTIME_PASSWORD: passwords.runtime,
     QR_WORKER_PASSWORD: passwords.worker,
     QR_STAFF_PASSWORD: passwords.staff,
+    QR_MAILER_PASSWORD: passwords.mailer,
   });
   node('packages/database/dist/cli/migrate.js', { QR_MIGRATE_DATABASE: owner });
   // Migrations done: qr_owner can no longer become the definer roles (debt Q2).
@@ -264,12 +267,12 @@ function demoLinks(webOrigin, seedFile) {
  * Runs the cleanup CLI every `intervalMs`, waiting for one run to end before scheduling the next.
  * Local demo only; production scheduling is documented in docs/veri-modeli.md.
  */
-function scheduleCleanup(env, intervalMs, track) {
+function scheduleCleanup(env, intervalMs, track, script = 'apps/worker/dist/cli/cleanup.js') {
   let timer;
   let cancelled = false;
   const tick = async () => {
     if (cancelled) return;
-    await runChild(process.execPath, ['apps/worker/dist/cli/cleanup.js'], env, track);
+    await runChild(process.execPath, [script], env, track);
     if (!cancelled) timer = setTimeout(tick, intervalMs);
   };
   timer = setTimeout(tick, intervalMs);
@@ -324,6 +327,7 @@ async function runLocked(mode, e2e) {
     ownerSecret = secret(),
     workerSecret = secret(),
     staffSecret = secret(),
+    mailerSecret = secret(),
     proxySecret = secret(),
     runId = randomBytes(6).toString('hex');
   const seedFile = resolve(SEED_DIR, (mode === 'demo' ? 'demo' : mode + '-' + runId) + '.json');
@@ -355,12 +359,16 @@ async function runLocked(mode, e2e) {
     suite,
     tests,
     cleanup,
+    mail,
     stopCleanup = () => {},
+    stopMail = () => {},
     stopping = false;
   const stop = () => {
     stopping = true;
     stopCleanup();
+    stopMail();
     cleanup?.kill('SIGTERM');
+    mail?.kill('SIGTERM');
     suite?.kill('SIGTERM');
     tests?.kill('SIGTERM');
     child?.kill('SIGTERM');
@@ -382,8 +390,12 @@ async function runLocked(mode, e2e) {
       // http on this machine, hence the local-only insecure cookie.
       QR_PANEL_ORIGIN: 'http://127.0.0.1:' + panelPort,
       QR_STAFF_COOKIE_INSECURE: '1',
+      // Staff mail: the API queues it, the worker's mail command delivers it; locally the
+      // delivery is a log line with the link (never outside local mode and a loopback panel).
+      QR_MAIL_MODE: 'log',
     };
     const worker = 'postgresql://qr_worker:' + workerSecret + endpoint;
+    const mailer = 'postgresql://qr_mailer:' + mailerSecret + endpoint;
     const superuser = 'postgresql://postgres:' + root + endpoint;
     const owner = 'postgresql://qr_owner:' + ownerSecret + endpoint;
     for (let i = 0; i < 90; i++) {
@@ -403,7 +415,13 @@ async function runLocked(mode, e2e) {
     bootstrap(
       superuser,
       owner,
-      { owner: ownerSecret, runtime: app, worker: workerSecret, staff: staffSecret },
+      {
+        owner: ownerSecret,
+        runtime: app,
+        worker: workerSecret,
+        staff: staffSecret,
+        mailer: mailerSecret,
+      },
       seedFile,
       env,
     );
@@ -418,7 +436,12 @@ async function runLocked(mode, e2e) {
           env: { ...env, QR_PROVISION_DATABASE: superuser },
         },
       );
-      const testEnv = { ...env, QR_TEST_OWNER: owner, QR_SEED_FILE: seedFile };
+      const testEnv = {
+        ...env,
+        QR_TEST_OWNER: owner,
+        QR_SEED_FILE: seedFile,
+        QR_MAILER_DATABASE: mailer,
+      };
       const track = (proc) => (tests = proc);
       const suites = [
         // The container's log is read by the statement logging test (D3).
@@ -426,7 +449,7 @@ async function runLocked(mode, e2e) {
           '@qr/database',
           { ...testEnv, QR_TEST_SUPERUSER: superuser, QR_TEST_POSTGRES_CONTAINER: id },
         ],
-        // The admin tests add memberships directly until invitations exist (K4).
+        // The admin tests also add memberships directly, and read staff mail as qr_mailer.
         ['@qr/api', { ...testEnv, QR_TEST_SUPERUSER: superuser }],
         ['@qr/worker', { ...testEnv, QR_WORKER_DATABASE: worker }],
       ];
@@ -494,6 +517,12 @@ async function runLocked(mode, e2e) {
         { ...process.env, QR_WORKER_DATABASE: worker },
         CLEANUP_INTERVAL_MS,
         (proc) => (cleanup = proc),
+      );
+      stopMail = scheduleCleanup(
+        { ...env, QR_MAILER_DATABASE: mailer },
+        MAIL_INTERVAL_MS,
+        (proc) => (mail = proc),
+        'apps/worker/dist/cli/mail.js',
       );
       demoLinks(webOrigin, seedFile);
       demoOwner(owner, seedFile, env);

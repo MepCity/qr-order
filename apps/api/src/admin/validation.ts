@@ -10,6 +10,7 @@ import {
 } from '@qr/domain';
 import { z } from 'zod';
 import { ApiError, type FieldIssue } from '../errors.js';
+import { localizedTextSchema } from './localized-text.js';
 
 const {
   maxNameLength: MAX_NAME_LENGTH,
@@ -87,79 +88,12 @@ const timeZoneSchema = z
   .regex(TIME_ZONE_PATTERN, 'must match IANA time zone format')
   .refine(isTimeZone, 'must be a valid IANA time zone');
 
-/** Localized label mirroring SQL `is_localized_text` plus per-value length and entry bounds. */
-export const localizedLabelSchema: z.ZodType<LocalizedText> = z
-  .record(z.string(), z.unknown())
-  .superRefine((obj, ctx) => {
-    const entries = Object.entries(obj);
-    if (entries.length === 0) {
-      ctx.issues.push({
-        code: 'custom',
-        path: [],
-        message: 'must contain at least one locale',
-        input: obj,
-      });
-      return;
-    }
-    if (entries.length > MAX_LOCALES) {
-      ctx.issues.push({
-        code: 'custom',
-        path: [],
-        message: `must contain at most ${MAX_LOCALES} locales`,
-        input: obj,
-      });
-    }
-    for (const [key, value] of entries) {
-      if (!LOCALE_PATTERN.test(key)) {
-        ctx.issues.push({
-          code: 'custom',
-          path: [key],
-          message: 'must be a valid locale tag',
-          input: key,
-        });
-      }
-      if (typeof value !== 'string') {
-        ctx.issues.push({
-          code: 'custom',
-          path: [key],
-          message: 'must be a string',
-          input: value,
-        });
-        continue;
-      }
-      if (value.includes('\0')) {
-        ctx.issues.push({
-          code: 'custom',
-          path: [key],
-          message: 'must not contain NUL bytes',
-          input: value,
-        });
-        continue;
-      }
-      if (value.length > MAX_NAME_RAW_LENGTH || value.trim().length > MAX_NAME_LENGTH) {
-        ctx.issues.push({
-          code: 'custom',
-          path: [key],
-          message: `must be at most ${MAX_NAME_LENGTH} characters`,
-          input: value,
-        });
-      } else if (value.trim().length === 0) {
-        ctx.issues.push({
-          code: 'custom',
-          path: [key],
-          message: 'must not be blank',
-          input: value,
-        });
-      }
-    }
-  })
-  .transform((obj): LocalizedText => {
-    const clean: Record<string, string> = {};
-    for (const [key, value] of Object.entries(obj)) {
-      if (typeof value === 'string') clean[key] = value.trim();
-    }
-    return clean;
-  });
+/** A point label: STRUCTURE_LIMITS per language (SQL `is_localized_text_within`). */
+export const localizedLabelSchema: z.ZodType<LocalizedText> = localizedTextSchema({
+  maxLength: MAX_NAME_LENGTH,
+  maxRawLength: MAX_NAME_RAW_LENGTH,
+  maxLocales: MAX_LOCALES,
+});
 
 export const createBrandBody = z.strictObject({
   name: nonBlankText,

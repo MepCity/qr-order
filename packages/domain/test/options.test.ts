@@ -6,6 +6,7 @@ import {
   canonicalSelections,
   isOrderable,
   offeredGroups,
+  unsatisfiedGroups,
   validateSelections,
   type MenuOptionChoice,
   type MenuOptionGroup,
@@ -220,6 +221,15 @@ describe('isOrderable and offeredGroups', () => {
     const two = group('iki', 2, 2, [choice('a'), choice('b', 0, false), choice('c', 0, false)]);
     expect(isOrderable([two])).toBe(false);
     expect(isOrderable([group('bos', 0, 1, [])])).toBe(true);
+  });
+
+  it('names the groups that keep a product from being orderable, in order', () => {
+    const soldOut = group('sut', 1, 1, [choice('tam', 0, false)]);
+    const two = group('iki', 2, 2, [choice('a'), choice('b', 0, false)]);
+    expect(unsatisfiedGroups(latte)).toEqual([]);
+    expect(unsatisfiedGroups([two, shot, soldOut]).map((g) => g.id)).toEqual(['iki', 'sut']);
+    for (const groups of [[], latte, [soldOut, shot], [two]])
+      expect(isOrderable(groups)).toBe(unsatisfiedGroups(groups).length === 0);
   });
 
   it('drops optional groups without choices and keeps required ones', () => {

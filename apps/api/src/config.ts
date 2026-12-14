@@ -80,6 +80,15 @@ export interface StaffConfig {
   /** Password derivations running at once; more wait in a bounded queue. */
   readonly derivations: { readonly concurrency: number; readonly queue: number };
   readonly limits: AdminLimitConfig;
+  /**
+   * Whether staff mail (invitations, password resets) is delivered. The database queues each mail
+   * with its token; the worker's mail command delivers it as qr_mailer, never this process.
+   * The same variable as the worker's (apps/worker/src/mail.ts). `disabled`, the default: the API
+   * refuses to create invitations and resets (503 MAIL_DISABLED) instead of queueing mail nobody
+   * delivers. `log`: delivery is the worker's logging adapter, which itself refuses to run outside
+   * local mode or for a panel that is not on a loopback address.
+   */
+  readonly mail: 'log' | 'disabled';
 }
 
 export interface AppConfig {
@@ -140,6 +149,7 @@ const environment = z.object({
   QR_STAFF_DATABASE: postgresUrl,
   QR_PANEL_ORIGIN: origin,
   QR_STAFF_COOKIE_INSECURE: z.literal('1').optional(),
+  QR_MAIL_MODE: z.enum(['log', 'disabled']).default('disabled'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3180),
   // Multiplies every rate limit. The local lab raises it because all browsers share 127.0.0.1.
   QR_RATE_LIMIT_FACTOR: z.coerce.number().min(0.01).max(1000).default(1),
@@ -251,6 +261,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): A
         adminPerClient: scaled(a.adminPerClient, factor),
         maxKeys: a.maxKeys,
       }),
+      mail: result.data.QR_MAIL_MODE,
     }),
   });
 }

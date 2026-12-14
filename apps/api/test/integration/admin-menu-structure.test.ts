@@ -106,6 +106,15 @@ describe('K3 menu structure (menus, sections, items, choice overrides, bindings)
         body: { sectionIds: ['sicak'] },
       }),
     ).toMatchObject({ status: 409, data: { message: 'ORDER_MISMATCH' } });
+    expect(
+      await adminCall(api, 'PUT', `menus/${menuId}/sections/order`, {
+        cookie: token,
+        body: { sectionIds: ['sicak', 'sicak'] },
+      }),
+    ).toMatchObject({
+      status: 400,
+      data: { details: { fields: [{ field: 'sectionIds', reason: 'must contain distinct ids' }] } },
+    });
 
     const reorderedSec = await adminCall(api, 'PUT', `menus/${menuId}/sections/order`, {
       cookie: token,
@@ -133,6 +142,15 @@ describe('K3 menu structure (menus, sections, items, choice overrides, bindings)
         body: { productIds: ['espresso', 'unknown-prod'] },
       }),
     ).toMatchObject({ status: 409, data: { message: 'ORDER_MISMATCH' } });
+    expect(
+      await adminCall(api, 'PUT', `menus/${menuId}/sections/sicak/items/order`, {
+        cookie: token,
+        body: { productIds: ['espresso', 'espresso'] },
+      }),
+    ).toMatchObject({
+      status: 400,
+      data: { details: { fields: [{ field: 'productIds', reason: 'must contain distinct ids' }] } },
+    });
 
     const reorderedItems = await adminCall(
       api,

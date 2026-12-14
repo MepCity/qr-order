@@ -232,6 +232,40 @@ describe('cleanup job', () => {
     expect(rows[0]?.n).toBe(0);
   });
 
+  it('forgets admin Idempotency-Keys after 24 hours and cannot touch younger ones', async () => {
+    const t = await tenant();
+    const record = async (hoursAgo: number) => {
+      const key = randomUUID();
+      await asOwner(t, () =>
+        owner.query(
+          `INSERT INTO admin_requests (tenant_id, key, resource, digest, resource_id, created_at)
+           VALUES ($1, $2, 'brands', sha256('x'), 'b', now() - make_interval(hours => $3))`,
+          [t.id, key, hoursAgo],
+        ),
+      );
+      return key;
+    };
+    const old = await record(25);
+    const fresh = await record(23);
+    // Even with this tenant's context, the worker sees and deletes only expired records.
+    const visible = await withTenant(worker, t.id, () =>
+      worker.query<{ key: string }>('SELECT key FROM admin_requests WHERE tenant_id = $1', [t.id]),
+    );
+    expect(visible.rows.map((r) => r.key)).toEqual([old]);
+    const removed = await worker.query('DELETE FROM admin_requests WHERE key = $1', [fresh]);
+    expect(removed.rowCount).toBe(0);
+    await expect(
+      worker.query('UPDATE admin_requests SET created_at = now() WHERE key = $1', [old]),
+    ).rejects.toMatchObject({ code: '42501' });
+
+    const result = await runCleanup(worker);
+    expect(result.expiredRequestKeys).toBeGreaterThanOrEqual(1);
+    const { rows } = await asOwner(t, () =>
+      owner.query<{ key: string }>('SELECT key FROM admin_requests WHERE tenant_id = $1', [t.id]),
+    );
+    expect(rows.map((r) => r.key)).toEqual([fresh]);
+  });
+
   it('runs concurrently in small batches without errors or double work', async () => {
     const t = await tenant(20);
     const visits = await Promise.all(
@@ -440,6 +474,7 @@ describe('cleanup command against the lab database', () => {
         event: 'cleanup',
         closedVisits: expect.any(Number),
         deletedSessions: expect.any(Number),
+        expiredRequestKeys: expect.any(Number),
       },
     ]);
   });

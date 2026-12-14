@@ -77,7 +77,16 @@ export interface SelectableGroup {
  * group has too few available choices is shown as not orderable instead of failing the menu.
  */
 export function isOrderable(groups: readonly SelectableGroup[]): boolean {
-  return groups.every((group) => group.choices.filter((c) => c.available).length >= group.min);
+  return unsatisfiedGroups(groups).length === 0;
+}
+
+/**
+ * The groups that cannot be satisfied with the choices on sale (fewer available choices than
+ * their minimum), in the given order. isOrderable is true exactly when this is empty; the admin
+ * API reports these ids so a manager sees why a product would not be orderable.
+ */
+export function unsatisfiedGroups<G extends SelectableGroup>(groups: readonly G[]): G[] {
+  return groups.filter((group) => group.choices.filter((c) => c.available).length < group.min);
 }
 
 /** What a guest selected for one group of one line, as sent by the client. */

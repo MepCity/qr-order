@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { STAFF_ACTIONS, STAFF_ROLES, can, type StaffAction, type StaffRole } from '@qr/domain';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { hashQrToken, writeTenant, type WrittenTenant } from '../../src/index.js';
+import { hashQrToken, withTenant, writeTenant, type WrittenTenant } from '../../src/index.js';
 import {
   failure,
   firstOwner,
@@ -47,6 +47,9 @@ const READS: Readonly<Record<string, StaffAction>> = {
   lines: 'orders.read',
   line_selections: 'orders.read',
   'identity.audit_log': 'audit.read',
+  // Idempotency records (0008): for the roles that create (structure.write and menu.write go
+  // together in every role).
+  admin_requests: 'structure.write',
 };
 const DELETES = ['settings', 'menu_bindings', 'product_option_groups', 'menu_choice_overrides'];
 /** Runs `fn` in a staff transaction that is always rolled back, so attempts leave no trace. */
@@ -85,7 +88,16 @@ beforeAll(async () => {
   staff = await connect(db.staff);
   a = await writeTenant(owner, smallTenant('a'));
   b = await writeTenant(owner, smallTenant('b'));
-  for (const t of [a, b]) await placeRound(owner, db.runtime, t);
+  for (const t of [a, b]) {
+    await placeRound(owner, db.runtime, t);
+    await withTenant(owner, t.tenantId, () =>
+      owner.query(
+        `INSERT INTO admin_requests (tenant_id, key, resource, digest, resource_id)
+         VALUES ($1, gen_random_uuid(), 'brands', sha256('x'), 'b')`,
+        [t.tenantId],
+      ),
+    );
+  }
   await firstOwner(owner, b.tenantId);
   users.OWNER = await firstOwner(owner, a.tenantId);
   users.MANAGER = await member(su, a.tenantId, 'MANAGER');
@@ -187,9 +199,12 @@ describe('the staff policy table', () => {
         'identity.audited_tables',
         'identity.auth_events',
         'identity.identity_keys',
+        'identity.invitations',
         'identity.kdf_policy',
         'identity.login_throttle',
+        'identity.mail_outbox',
         'identity.memberships',
+        'identity.password_resets',
         'identity.staff_sessions',
         'identity.staff_users',
         'identity.tenant_locks',

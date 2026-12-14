@@ -44,8 +44,10 @@ export async function readProductOptionGroups(
 
 /**
  * Atomically replaces the ordered list of option groups attached to `productId`, guarded by
- * If-Match on the product row. Locks product, target groups (ascending id), and existing link
- * rows (ascending group_id) in deterministic order to avoid deadlocks.
+ * If-Match on the product row. Locks the target groups (ascending id) FOR SHARE, then the product,
+ * then its existing link rows (ascending group_id): the lock order of the database guard on new
+ * links (option group before product, 0003_menu.sql), so the two cannot deadlock. The guard keeps
+ * the limits, liveness and self-reference rules; their errors map to 409 (staff-errors.ts).
  */
 export async function replaceProductOptionGroups(
   db: PoolClient,
@@ -54,6 +56,14 @@ export async function replaceProductOptionGroups(
   expectedVersion: number,
   groupIds: readonly string[],
 ): Promise<{ readonly productVersion: number; readonly items: readonly ProductOptionGroupDto[] }> {
+  if (groupIds.length > 0) {
+    const sortedGroups = [...groupIds].sort();
+    const found = await db.query<{ id: string }>(
+      'SELECT id FROM option_groups WHERE id = ANY($1::text[]) ORDER BY id ASC FOR SHARE',
+      [sortedGroups],
+    );
+    if (found.rows.length !== sortedGroups.length) throw notFound('NOT_FOUND');
+  }
   const product = (
     await db.query<{ version: number }>(
       'SELECT version FROM products WHERE id = $1 FOR NO KEY UPDATE',
@@ -63,15 +73,7 @@ export async function replaceProductOptionGroups(
   if (!product) throw notFound('NOT_FOUND');
   if (product.version !== expectedVersion) expectOneRow(0, true);
 
-  if (groupIds.length > 0) {
-    const sortedGroups = [...groupIds].sort();
-    const found = await db.query<{ id: string }>(
-      'SELECT id FROM option_groups WHERE id = ANY($1::text[]) ORDER BY id ASC FOR SHARE',
-      [sortedGroups],
-    );
-    if (found.rows.length !== sortedGroups.length) throw notFound('NOT_FOUND');
-  }
-
+  // FOR UPDATE: these rows may be deleted, and no foreign key (no guest order) refers to them.
   const existing = (
     await db.query<{ id: string; position: number }>(
       `SELECT group_id AS id, position FROM product_option_groups

@@ -9,12 +9,14 @@ import { useApi, type Api } from './support.js';
 const CHEAP_KDF: StaffKdf = { logN: 10, r: 8, p: 1 };
 export const PANEL_ORIGIN = 'https://panel.example';
 
-const adminConfig = loadConfig({
-  ...process.env,
-  QR_RATE_LIMIT_FACTOR: '1000',
-  QR_PANEL_ORIGIN: PANEL_ORIGIN,
-  QR_STAFF_COOKIE_INSECURE: undefined,
-});
+const configFor = (mail: 'log' | 'disabled') =>
+  loadConfig({
+    ...process.env,
+    QR_RATE_LIMIT_FACTOR: '1000',
+    QR_PANEL_ORIGIN: PANEL_ORIGIN,
+    QR_STAFF_COOKIE_INSECURE: undefined,
+    QR_MAIL_MODE: mail,
+  });
 
 export interface StaffAccount {
   readonly id: string;
@@ -29,7 +31,8 @@ export interface AdminCallOptions {
 }
 
 /** Starts an API configured for admin tests plus a superuser connection for test setup/assertions. */
-export function useAdminApi() {
+export function useAdminApi(options: { readonly mail?: 'log' | 'disabled' } = {}) {
+  const adminConfig = configFor(options.mail ?? 'log');
   const api = useApi({
     config: adminConfig,
     adminLimiters: memoryAdminLimiters({
@@ -235,4 +238,27 @@ export async function snapshotTenantMenu(su: Client, tenantId: string): Promise<
     out[table] = rows;
   }
   return JSON.stringify(out);
+}
+
+/**
+ * The token of the due mail to `address`, read the way the worker reads it: claimed as qr_mailer
+ * (identity.claim_mail) and reported sent, which erases it from the outbox. The API itself never
+ * sees a token; tests that need one take it from here. Null when nothing is due.
+ */
+export async function readMail(
+  address: string,
+  kind?: 'INVITATION' | 'PASSWORD_RESET',
+): Promise<string | null> {
+  const mailer = new Client({ connectionString: process.env.QR_MAILER_DATABASE ?? '' });
+  await mailer.connect();
+  try {
+    const { rows } = await mailer.query<{ id: string; kind: string; token: string }>(
+      'SELECT id::text AS id, kind, token FROM identity.claim_mail(10, $1)',
+      [address.trim().toLowerCase()],
+    );
+    for (const row of rows) await mailer.query('SELECT identity.mail_sent($1::bigint)', [row.id]);
+    return rows.filter((row) => kind === undefined || row.kind === kind).at(-1)?.token ?? null;
+  } finally {
+    await mailer.end();
+  }
 }

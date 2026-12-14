@@ -261,6 +261,11 @@ describe('archived rows', () => {
     }
     await archive('UPDATE menu_sections SET archived_at = now() WHERE menu_id = $1', [v.menuId]);
     expect((await menu(v.token)).sections).toEqual([]);
+    // A bound menu is not archived (menus_bound): its bindings go first.
+    await expect(
+      archive('UPDATE menus SET archived_at = now() WHERE id = $1', [v.menuId]),
+    ).rejects.toMatchObject({ code: '23514', constraint: 'menus_bound' });
+    await archive('DELETE FROM menu_bindings WHERE menu_id = $1', [v.menuId]);
     await archive('UPDATE menus SET archived_at = now() WHERE id = $1', [v.menuId]);
     expect((await menu(v.token)).ordering).toEqual({ open: false, reason: 'NO_MENU' });
     const yan = v.tokens.yan ?? '';

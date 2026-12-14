@@ -48,7 +48,8 @@ describe('K3 menu catalog (products, option groups, choices, product-group links
     const gotProd = await adminCall(api, 'GET', 'products/flat-white', { cookie: token });
     expect(gotProd.status).toBe(200);
     expect(gotProd.headers.get('etag')).toBe('"1"');
-    expect(gotProd.data).toEqual(createdProd.data);
+    // GET adds whether option groups let a guest order the product (no groups yet: yes).
+    expect(gotProd.data).toEqual({ ...createdProd.data, orderable: true, unsatisfiedGroupIds: [] });
 
     const patchedProd = await adminCall(api, 'PATCH', 'products/flat-white', {
       cookie: token,
@@ -216,6 +217,19 @@ describe('K3 menu catalog (products, option groups, choices, product-group links
         body: { choiceIds: ['yulaf'] },
       }),
     ).toMatchObject({ status: 409, data: { message: 'ORDER_MISMATCH' } });
+    // A repeated id is the request's own fault: 400 naming the field, before any lock.
+    expect(
+      await adminCall(api, 'PUT', 'option-groups/sut-secimi/choices/order', {
+        cookie: token,
+        body: { choiceIds: ['yulaf', 'yulaf'] },
+      }),
+    ).toMatchObject({
+      status: 400,
+      data: {
+        message: 'INVALID_REQUEST',
+        details: { fields: [{ field: 'choiceIds', reason: 'must contain distinct ids' }] },
+      },
+    });
 
     const reordered = await adminCall(api, 'PUT', 'option-groups/sut-secimi/choices/order', {
       cookie: token,
@@ -239,6 +253,16 @@ describe('K3 menu catalog (products, option groups, choices, product-group links
     expect(getLinksBefore.headers.get('etag')).toBe('"4"');
     expect(getLinksBefore.data).toEqual({ items: [] });
 
+    expect(
+      await adminCall(api, 'PUT', 'products/flat-white/option-groups', {
+        cookie: token,
+        headers: { 'If-Match': '"4"' },
+        body: { groupIds: ['sut-secimi', 'sut-secimi'] },
+      }),
+    ).toMatchObject({
+      status: 400,
+      data: { details: { fields: [{ field: 'groupIds', reason: 'must contain distinct ids' }] } },
+    });
     const putLinks = await adminCall(api, 'PUT', 'products/flat-white/option-groups', {
       cookie: token,
       headers: { 'If-Match': '"4"' },

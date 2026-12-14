@@ -23,7 +23,12 @@ REVOKE ALL ON FUNCTION current_tenant(), current_actor(), is_locale(text),
   settings_record_history(), visits_activity_forward(), visits_hold_hierarchy(),
   branches_currency_guard(), hierarchy_archive_guard(), round_admission(),
   round_total_matches_lines(),
-  line_selection_admission(), round_submitted_event() FROM PUBLIC;
+  line_selection_admission(), round_submitted_event(), is_localized_text_within(jsonb, integer),
+  menu_read_committed(text), hold_menu(uuid, uuid), hold_menu_section(uuid, uuid, text),
+  hold_product(uuid, text), menu_sections_live_parent(), menu_items_live_parent(),
+  option_choices_guard(), product_option_groups_guard(), option_groups_selections_guard(),
+  menu_choice_overrides_live_parent(), menu_bindings_live_parent(), menus_archive_guard()
+  FROM PUBLIC;
 -- Every tenant_scope policy calls current_tenant(), so each role subject to one needs it.
 GRANT EXECUTE ON FUNCTION current_tenant() TO qr_runtime, qr_worker, qr_directory;
 GRANT EXECUTE ON FUNCTION idle_deadline(timestamptz, integer) TO qr_runtime, qr_worker;

@@ -1,22 +1,17 @@
 import {
-  LOCALE_PATTERN,
   OPTION_ID_PATTERN,
   OPTION_LIMITS,
   PRODUCT_ID_PATTERN,
   STATION_PATTERN,
-  STRUCTURE_LIMITS,
+  MENU_LIMITS,
   TAX_RATE_BP,
-  type LocalizedText,
 } from '@qr/domain';
 import { z } from 'zod';
 import { ApiError } from '../errors.js';
 import { paginationQueryFields, type CursorPosition } from './pagination.js';
-import { localizedLabelSchema } from './validation.js';
+import { localizedTextSchema } from './localized-text.js';
 
 export const MAX_INT4 = 2_147_483_647;
-const MAX_DESCRIPTION_LENGTH = 1000;
-const MAX_DESCRIPTION_RAW_LENGTH = 1200;
-const { maxLocales } = STRUCTURE_LIMITS;
 const { maxGroupsPerProduct, maxSelectionsPerLine } = OPTION_LIMITS;
 
 export const productIdSchema = z.string().regex(PRODUCT_ID_PATTERN, 'invalid product id');
@@ -70,48 +65,51 @@ export const distinctIds = (schema: z.ZodType<string>, max?: number) => {
   return base.refine((list) => new Set(list).size === list.length, 'must contain distinct ids');
 };
 
-/** Localized description mirroring SQL `is_localized_text` with per-value length and entry bounds. */
-export const localizedDescriptionSchema: z.ZodType<LocalizedText> = z
-  .record(z.string(), z.unknown())
-  .superRefine((obj, ctx) => {
-    const push = (path: string[], message: string, input: unknown): void => {
-      ctx.issues.push({ code: 'custom', path, message, input });
-    };
-    const entries = Object.entries(obj);
-    if (entries.length === 0) {
-      push([], 'must contain at least one locale', obj);
-      return;
-    }
-    if (entries.length > maxLocales) push([], `must contain at most ${maxLocales} locales`, obj);
-    for (const [key, value] of entries) {
-      if (!LOCALE_PATTERN.test(key)) push([key], 'must be a valid locale tag', key);
-      if (typeof value !== 'string') {
-        push([key], 'must be a string', value);
-        continue;
-      }
-      if (value.includes('\0')) push([key], 'must not contain NUL bytes', value);
-      else if (
-        value.length > MAX_DESCRIPTION_RAW_LENGTH ||
-        value.trim().length > MAX_DESCRIPTION_LENGTH
-      )
-        push([key], `must be at most ${MAX_DESCRIPTION_LENGTH} characters`, value);
-      else if (value.trim().length === 0) push([key], 'must not be blank', value);
-    }
-  })
-  .transform((obj): LocalizedText => {
-    const clean: Record<string, string> = {};
-    for (const [key, value] of Object.entries(obj)) {
-      if (typeof value === 'string') clean[key] = value.trim();
-    }
-    return clean;
-  });
+const {
+  maxNameLength,
+  maxNameRawLength,
+  maxDescriptionLength,
+  maxDescriptionRawLength,
+  maxLocales,
+} = MENU_LIMITS;
+
+/** A product, section, group or choice name (MENU_LIMITS). */
+export const menuLabelSchema = localizedTextSchema({
+  maxLength: maxNameLength,
+  maxRawLength: maxNameRawLength,
+  maxLocales,
+});
+
+/** A product description (MENU_LIMITS). */
+export const localizedDescriptionSchema = localizedTextSchema({
+  maxLength: maxDescriptionLength,
+  maxRawLength: maxDescriptionRawLength,
+  maxLocales,
+});
 
 export const archivedQuery = z.strictObject({ archived: paginationQueryFields.archived });
+
+/** GET /v1/admin/products: a page, optionally only products whose name contains `q`. */
+export const productListQuery = z.strictObject({
+  ...paginationQueryFields,
+  q: z
+    .string()
+    .max(maxNameRawLength, `must be at most ${maxNameRawLength} characters`)
+    .refine((value) => !value.includes('\0'), 'must not contain NUL bytes')
+    .transform((value) => value.trim())
+    .pipe(
+      z
+        .string()
+        .min(1, 'must not be blank')
+        .max(maxNameLength, `must be at most ${maxNameLength} characters`),
+    )
+    .optional(),
+});
 export const paginatedListQuery = z.strictObject({ ...paginationQueryFields });
 
 export const createProductBody = z.strictObject({
   id: productIdSchema.optional(),
-  name: localizedLabelSchema,
+  name: menuLabelSchema,
   description: localizedDescriptionSchema.nullable().default(null),
   taxRateBp: taxRateSchema,
   station: stationSchema,
@@ -119,7 +117,7 @@ export const createProductBody = z.strictObject({
 
 export const updateProductBody = z
   .strictObject({
-    name: localizedLabelSchema.optional(),
+    name: menuLabelSchema.optional(),
     description: localizedDescriptionSchema.nullable().optional(),
     taxRateBp: taxRateSchema.optional(),
     station: stationSchema.optional(),
@@ -140,7 +138,7 @@ export const putProductOptionGroupsBody = z.strictObject({
 export const createOptionGroupBody = z
   .strictObject({
     id: optionIdSchema.optional(),
-    name: localizedLabelSchema,
+    name: menuLabelSchema,
     min: z.int().min(0).max(maxSelectionsPerLine),
     max: z.int().min(1).max(maxSelectionsPerLine),
   })
@@ -157,7 +155,7 @@ export const createOptionGroupBody = z
 
 export const updateOptionGroupBody = z
   .strictObject({
-    name: localizedLabelSchema.optional(),
+    name: menuLabelSchema.optional(),
     min: z.int().min(0).max(maxSelectionsPerLine).optional(),
     max: z.int().min(1).max(maxSelectionsPerLine).optional(),
   })
@@ -167,7 +165,7 @@ export const updateOptionGroupBody = z
 
 export const createOptionChoiceBody = z.strictObject({
   id: optionIdSchema.optional(),
-  name: localizedLabelSchema,
+  name: menuLabelSchema,
   position: positionSchema.optional(),
   priceDeltaMinor: priceDeltaSchema.default(0),
   productId: productIdSchema.nullable().default(null),
@@ -176,7 +174,7 @@ export const createOptionChoiceBody = z.strictObject({
 
 export const updateOptionChoiceBody = z
   .strictObject({
-    name: localizedLabelSchema.optional(),
+    name: menuLabelSchema.optional(),
     position: positionSchema.optional(),
     priceDeltaMinor: priceDeltaSchema.optional(),
     productId: productIdSchema.nullable().optional(),

@@ -89,6 +89,51 @@ const ROUTES: readonly Route[] = [
     admin: 'login',
   },
   // Structure management (K2): brands, branches, areas, points, QR links and settings.
+  // Without a session: invitation and password reset steps (admin/staff-recovery.ts).
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/auth\/invitations\/inspect$/,
+    route: '/v1/admin/auth/invitations/inspect',
+    admin: 'login',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/auth\/invitations\/accept$/,
+    route: '/v1/admin/auth/invitations/accept',
+    admin: 'login',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/auth\/password-reset\/request$/,
+    route: '/v1/admin/auth/password-reset/request',
+    admin: 'login',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/auth\/password-reset\/confirm$/,
+    route: '/v1/admin/auth/password-reset/confirm',
+    admin: 'login',
+  },
+  { verb: 'GET', pattern: /^\/v1\/admin\/staff$/, route: '/v1/admin/staff' },
+  { verb: 'GET', pattern: /^\/v1\/admin\/staff\/[^/]+$/, route: '/v1/admin/staff/:id' },
+  { verb: 'PATCH', pattern: /^\/v1\/admin\/staff\/[^/]+$/, route: '/v1/admin/staff/:id' },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/staff\/[^/]+\/revoke$/,
+    route: '/v1/admin/staff/:id/revoke',
+  },
+  { verb: 'GET', pattern: /^\/v1\/admin\/invitations$/, route: '/v1/admin/invitations' },
+  { verb: 'POST', pattern: /^\/v1\/admin\/invitations$/, route: '/v1/admin/invitations' },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/invitations\/join$/,
+    route: '/v1/admin/invitations/join',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/invitations\/[^/]+\/revoke$/,
+    route: '/v1/admin/invitations/:id/revoke',
+  },
   { verb: 'GET', pattern: /^\/v1\/admin\/brands$/, route: '/v1/admin/brands' },
   { verb: 'POST', pattern: /^\/v1\/admin\/brands$/, route: '/v1/admin/brands' },
   { verb: 'GET', pattern: /^\/v1\/admin\/brands\/[^/]+$/, route: '/v1/admin/brands/:id' },

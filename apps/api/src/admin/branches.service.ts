@@ -43,9 +43,6 @@ const listQuery = z.strictObject({
   ...paginationQueryFields,
 });
 
-const sameStrings = (a: readonly string[], b: readonly string[]) =>
-  a.length === b.length && a.every((item, i) => item === b[i]);
-
 const toDto = (row: BranchRow): BranchDto => ({
   id: row.id,
   brandId: row.brand_id,
@@ -64,13 +61,6 @@ type Updatable = 'name' | 'currency' | 'time_zone' | 'locales' | 'default_locale
 
 const creating: CreateSpec<BranchRow, z.output<typeof createBranchBody>> = {
   body: createBranchBody,
-  sameAs: (row, input) =>
-    row.brand_id === input.brandId &&
-    row.name === input.name &&
-    row.currency === input.currency &&
-    row.time_zone === input.timeZone &&
-    row.default_locale === input.defaultLocale &&
-    sameStrings(row.locales, input.locales),
   insert: async (db, tenantId, id, input) => {
     if ((await db.query('SELECT 1 FROM brands WHERE id = $1', [input.brandId])).rowCount !== 1) {
       throw notFound('NOT_FOUND');

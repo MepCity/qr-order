@@ -1,6 +1,7 @@
 import { PRODUCT_ID_PATTERN, SECTION_ID_PATTERN } from '@qr/domain';
-import { conflict, notFound } from '../errors.js';
-import { acquireCreateLock, parseIdempotencyKey } from './idempotency.js';
+import type { PoolClient } from 'pg';
+import { notFound } from '../errors.js';
+import { beginCreate, parseIdempotencyKey } from './idempotency.js';
 import { MenuChildResource } from './menu-child-resource.js';
 import { menuChildColumns, nextChildPosition } from './menu-child.js';
 import {
@@ -41,6 +42,11 @@ interface MenuItemRow {
 }
 
 const COLS = menuChildColumns('menu_items');
+
+/** Runs a query for one row (often a lock) and answers 404 when there is none. */
+const requireRow = async (db: PoolClient, sql: string, params: readonly unknown[]) => {
+  if ((await db.query(sql, [...params])).rowCount !== 1) throw notFound('NOT_FOUND');
+};
 const UPDATABLE = ['section_id', 'position', 'price_minor', 'available'] as const;
 type Updatable = (typeof UPDATABLE)[number];
 
@@ -83,16 +89,10 @@ export class MenuItemsService {
       const menuId = parseUuid(rawMenuId, 'menuId');
       const sectionId = parseSlug(rawSectionId, SECTION_ID_PATTERN, 'sectionId');
       const { archived } = parseAdmin(archivedQuery, rawQuery);
-      if (
-        (
-          await db.query('SELECT 1 FROM menu_sections WHERE menu_id = $1 AND id = $2', [
-            menuId,
-            sectionId,
-          ])
-        ).rowCount !== 1
-      ) {
-        throw notFound('NOT_FOUND');
-      }
+      await requireRow(db, 'SELECT 1 FROM menu_sections WHERE menu_id = $1 AND id = $2', [
+        menuId,
+        sectionId,
+      ]);
       const archivedSql = archivedPredicate(archived);
       const filter = archivedSql ? `AND ${archivedSql}` : '';
       const { rows } = await db.query<MenuItemRow>(
@@ -126,42 +126,29 @@ export class MenuItemsService {
       const sectionId = parseSlug(rawSectionId, SECTION_ID_PATTERN, 'sectionId');
       const input = parseAdmin(createMenuItemBody, rawBody);
       const key = parseIdempotencyKey(rawKey);
-      if (key) {
-        await acquireCreateLock(db, tenantId, `menu-items:${menuId}`, key);
-        const existing = (
+      const request = await beginCreate(db, tenantId, 'menu-items', key, {
+        params: { menuId, sectionId },
+        body: input,
+      });
+      if (request.replay !== undefined) {
+        const replayed = (
           await db.query<MenuItemRow>(
             `SELECT ${COLS} FROM menu_items WHERE menu_id = $1 AND product_id = $2`,
-            [menuId, input.productId],
+            [menuId, request.replay],
           )
         ).rows[0];
-        if (existing) {
-          const same =
-            existing.version === 1 &&
-            existing.archived_at === null &&
-            existing.section_id === sectionId &&
-            (input.position === undefined || existing.position === input.position) &&
-            existing.price_minor === input.priceMinor &&
-            existing.available === input.available;
-          if (same) return toDto(existing);
-          throw conflict('REQUEST_KEY_REUSED');
-        }
+        if (!replayed) throw notFound('NOT_FOUND');
+        return toDto(replayed);
       }
-      if (
-        (
-          await db.query(
-            'SELECT 1 FROM menu_sections WHERE menu_id = $1 AND id = $2 FOR NO KEY UPDATE',
-            [menuId, sectionId],
-          )
-        ).rowCount !== 1
-      ) {
-        throw notFound('NOT_FOUND');
-      }
-      if (
-        (await db.query('SELECT 1 FROM products WHERE id = $1 FOR SHARE', [input.productId]))
-          .rowCount !== 1
-      ) {
-        throw notFound('NOT_FOUND');
-      }
+      // The menu, the section, then the product: the documented order (docs/kararlar.md 18) and
+      // that of the database guard (0003_menu.sql hold_menu, hold_menu_section, hold_product).
+      await requireRow(db, 'SELECT 1 FROM menus WHERE id = $1 FOR SHARE', [menuId]);
+      await requireRow(
+        db,
+        'SELECT 1 FROM menu_sections WHERE menu_id = $1 AND id = $2 FOR NO KEY UPDATE',
+        [menuId, sectionId],
+      );
+      await requireRow(db, 'SELECT 1 FROM products WHERE id = $1 FOR SHARE', [input.productId]);
       const position =
         input.position ?? (await nextChildPosition(db, 'menu_items', menuId, sectionId));
       const { rows } = await db.query<MenuItemRow>(
@@ -172,6 +159,7 @@ export class MenuItemsService {
       );
       const created = rows[0];
       if (!created) throw new Error('menu item insert returned no row');
+      await request.record(input.productId);
       return toDto(created);
     });
   }
@@ -245,16 +233,10 @@ export class MenuItemsService {
       const menuId = parseUuid(rawMenuId, 'menuId');
       const sectionId = parseSlug(rawSectionId, SECTION_ID_PATTERN, 'sectionId');
       const { productIds } = parseAdmin(reorderItemsBody, rawBody);
-      if (
-        (
-          await db.query('SELECT 1 FROM menu_sections WHERE menu_id = $1 AND id = $2 FOR SHARE', [
-            menuId,
-            sectionId,
-          ])
-        ).rowCount !== 1
-      ) {
-        throw notFound('NOT_FOUND');
-      }
+      await requireRow(db, 'SELECT 1 FROM menu_sections WHERE menu_id = $1 AND id = $2 FOR SHARE', [
+        menuId,
+        sectionId,
+      ]);
       return this.resource.reorderRows(db, tenantId, menuId, productIds, sectionId);
     });
   }

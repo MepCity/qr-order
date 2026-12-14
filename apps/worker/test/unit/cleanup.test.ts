@@ -15,14 +15,22 @@ function fakeDb(counts: number[]) {
 
 describe('runCleanup', () => {
   it('repeats a phase while batches come back full, then moves on', async () => {
-    const { db, calls } = fakeDb([2, 2, 1, 2, 0]);
-    expect(await runCleanup(db, { batchSize: 2 })).toEqual({ closedVisits: 5, deletedSessions: 2 });
-    expect(calls.map((c) => (c.sql.includes('UPDATE visits') ? 'close' : 'delete'))).toEqual([
+    const { db, calls } = fakeDb([2, 2, 1, 2, 0, 2, 1]);
+    expect(await runCleanup(db, { batchSize: 2 })).toEqual({
+      closedVisits: 5,
+      deletedSessions: 2,
+      expiredRequestKeys: 3,
+    });
+    const phase = (sql: string) =>
+      sql.includes('UPDATE visits') ? 'close' : sql.includes('guests') ? 'delete' : 'keys';
+    expect(calls.map((c) => phase(c.sql))).toEqual([
       'close',
       'close',
       'close',
       'delete',
       'delete',
+      'keys',
+      'keys',
     ]);
     expect(calls[0]?.values).toEqual([2]);
     expect(calls[3]?.values).toEqual([2, CLEANUP_DEFAULTS.sessionGraceMinutes]);
@@ -33,8 +41,9 @@ describe('runCleanup', () => {
     expect(await runCleanup(db, { batchSize: 1, maxBatches: 3 })).toEqual({
       closedVisits: 3,
       deletedSessions: 3,
+      expiredRequestKeys: 3,
     });
-    expect(calls).toHaveLength(6);
+    expect(calls).toHaveLength(9);
   });
 
   it.each([{ batchSize: 0 }, { batchSize: 1.5 }, { maxBatches: 0 }, { sessionGraceMinutes: 0 }])(

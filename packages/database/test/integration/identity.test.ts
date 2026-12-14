@@ -25,6 +25,7 @@ import {
   login,
   member,
   passwordFor,
+  readMail,
   select,
   smallTenant,
   type StaffUser,
@@ -170,6 +171,7 @@ describe('verifier', () => {
          AND (has_function_privilege('qr_staff', p.oid, 'EXECUTE')
            OR has_function_privilege('qr_runtime', p.oid, 'EXECUTE')
            OR has_function_privilege('qr_worker', p.oid, 'EXECUTE')
+           OR has_function_privilege('qr_mailer', p.oid, 'EXECUTE')
            OR has_function_privilege('qr_owner', p.oid, 'EXECUTE'))`,
     );
     expect(rows.length).toBeGreaterThan(20);
@@ -202,7 +204,7 @@ describe('verifier', () => {
       await close();
     }
     async function unreadable() {
-      for (const url of [db.staff, db.runtime, db.owner]) {
+      for (const url of [db.staff, db.runtime, db.owner, db.mailer]) {
         const client = await connect(url);
         try {
           for (const table of [
@@ -213,6 +215,9 @@ describe('verifier', () => {
             'identity.auth_events',
             'identity.login_throttle',
             'identity.kdf_policy',
+            'identity.invitations',
+            'identity.password_resets',
+            'identity.mail_outbox',
           ])
             expect({
               url: new URL(url).username,
@@ -649,13 +654,15 @@ describe('roles', () => {
     await withMigrationWindow(async () => {
       const { rows } = await su.query(
         `SELECT r.role, pg_has_role('qr_owner', r.role, 'MEMBER') AS member
-         FROM unnest(ARRAY['qr_directory', 'qr_identity', 'qr_staff', 'qr_runtime', 'qr_worker'])
+         FROM unnest(ARRAY['qr_directory', 'qr_identity', 'qr_staff', 'qr_runtime', 'qr_worker',
+           'qr_mailer'])
            AS r(role) ORDER BY 1`,
       );
       expect(rows.every((r) => r.member === false)).toBe(true);
       const { functions, tables, triggers } = await identityObjects();
       expect(functions.length).toBeGreaterThan(40);
-      expect(tables.length).toBe(10);
+      // 10 of 0006; invitations, password_resets and mail_outbox of 0007.
+      expect(tables.length).toBe(13);
       const refused: Record<string, string | null> = {};
       for (const { name, def } of functions) {
         // The exact definition, replaced as is: still the owner's privilege alone.
@@ -725,11 +732,13 @@ describe('roles', () => {
       .query(
         `SELECT r AS role, has_schema_privilege(r, 'identity', 'USAGE') AS usage,
               has_schema_privilege(r, 'identity', 'CREATE') AS create
-       FROM unnest(ARRAY['qr_owner', 'qr_platform', 'qr_runtime', 'qr_staff', 'qr_worker']) AS r
+       FROM unnest(ARRAY['qr_mailer', 'qr_owner', 'qr_platform', 'qr_runtime', 'qr_staff',
+         'qr_worker']) AS r
        ORDER BY 1`,
       )
       .finally(close);
     expect(usage.rows).toEqual([
+      { role: 'qr_mailer', usage: true, create: false },
       { role: 'qr_owner', usage: true, create: false },
       { role: 'qr_platform', usage: true, create: false },
       { role: 'qr_runtime', usage: false, create: false },
@@ -834,6 +843,12 @@ describe('roles', () => {
     const runtime = await connect(db.runtime);
     let token = '';
     let key: Buffer = Buffer.alloc(0);
+    const invitee = `davetli-${randomUUID().slice(0, 8)}@example.com`;
+    const mail = await connect(db.mailer);
+    let invitation = '';
+    let reset = '';
+    let joinKey: Buffer = Buffer.alloc(0);
+    let resetKey: Buffer = Buffer.alloc(0);
     try {
       // Both login steps and a staff transaction, each statement marked so it can be found.
       const c = (
@@ -848,7 +863,44 @@ describe('roles', () => {
       expect(opened.rows).toHaveLength(1);
       await fresh.query('BEGIN');
       await fresh.query(`/* ${label} */ SELECT * FROM identity.enter_staff($1, NULL)`, [token]);
+      // K4: an invitation and a password reset, every step with its token as a parameter. The
+      // database makes the tokens; the mail role reads them (with its statements logged too).
+      await fresh.query(`/* ${label} */ SELECT * FROM identity.create_invitation($1, $2)`, [
+        invitee,
+        'STAFF',
+      ]);
       await fresh.query('COMMIT');
+      invitation = (await readMail(mail, invitee, 'INVITATION')) ?? '';
+      expect(invitation).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      await fresh.query(`/* ${label} */ SELECT * FROM identity.invitation_challenge($1)`, [
+        invitation,
+      ]);
+      const joinSalt = newStaffSalt();
+      joinKey = await deriveStaffKey('davetli-parola-1', joinSalt, CHEAP_KDF);
+      expect(
+        (
+          await fresh.query(
+            `/* ${label} */ SELECT * FROM identity.accept_invitation($1, $2, $3, $4)`,
+            [invitation, 'Davetli', joinSalt, joinKey],
+          )
+        ).rows,
+      ).toHaveLength(1);
+      await fresh.query(`/* ${label} */ SELECT identity.request_password_reset($1)`, [invitee]);
+      reset = (await readMail(mail, invitee, 'PASSWORD_RESET')) ?? '';
+      expect(reset).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      await fresh.query(`/* ${label} */ SELECT * FROM identity.password_reset_challenge($1)`, [
+        reset,
+      ]);
+      const resetSalt = newStaffSalt();
+      resetKey = await deriveStaffKey('davetli-parola-2', resetSalt, CHEAP_KDF);
+      expect(
+        (
+          await fresh.query(
+            `/* ${label} */ SELECT identity.confirm_password_reset($1, $2, $3) AS ok`,
+            [reset, resetSalt, resetKey],
+          )
+        ).rows,
+      ).toEqual([{ ok: true }]);
       // A failing statement with the token as a parameter: the on-error setting applies.
       expect(
         await failure(
@@ -866,6 +918,7 @@ describe('roles', () => {
     } finally {
       await fresh.end();
       await runtime.end();
+      await mail.end();
       for (const name of Object.keys(settings))
         await su.query(`ALTER DATABASE ${db.name} RESET ${name}`);
     }
@@ -886,6 +939,12 @@ describe('roles', () => {
     expect(log).not.toContain(token);
     expect(log).not.toContain(key.toString('hex'));
     expect(log).not.toContain(boss.email);
+    expect(log).toContain(`/* ${label} */ SELECT * FROM identity.accept_invitation`);
+    expect(log).toContain(`/* ${label} */ SELECT identity.confirm_password_reset`);
+    for (const secret of [invitation, reset, invitee])
+      expect({ secret, logged: log.includes(secret) }).toEqual({ secret, logged: false });
+    expect(log).not.toContain(joinKey.toString('hex'));
+    expect(log).not.toContain(resetKey.toString('hex'));
   });
 
   it('never logs the parameters of qr_staff statements, whatever the database says', async () => {
@@ -897,6 +956,12 @@ describe('roles', () => {
       const settings =
         "SELECT current_setting('log_parameter_max_length') AS ok, current_setting('log_parameter_max_length_on_error') AS err";
       expect((await fresh.query(settings)).rows).toEqual([{ ok: '0', err: '0' }]);
+      const mail = await connect(db.mailer);
+      try {
+        expect((await mail.query(settings)).rows).toEqual([{ ok: '0', err: '0' }]);
+      } finally {
+        await mail.end();
+      }
       // The database setting itself is in force for other roles.
       expect((await runtime.query(settings)).rows).toEqual([{ ok: '-1', err: '-1' }]);
       expect(await failure(fresh.query('SET log_parameter_max_length = -1'))).toEqual({

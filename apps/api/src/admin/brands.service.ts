@@ -39,7 +39,6 @@ const toDto = (row: BrandRow): BrandDto => ({
 
 const creating: CreateSpec<BrandRow, z.output<typeof createBrandBody>> = {
   body: createBrandBody,
-  sameAs: (row, input) => row.name === input.name && row.theme === input.theme,
   insert: async (db, tenantId, id, input) => {
     const { rows } = await db.query<BrandRow>(
       `INSERT INTO brands (tenant_id, id, name, theme) VALUES ($1, $2, $3, $4) RETURNING ${COLS}`,

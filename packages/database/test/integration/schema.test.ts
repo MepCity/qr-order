@@ -36,6 +36,8 @@ const definition = (name: string): TenantDefinition => ({
       station: 'BAR',
       optionGroups: [name + '-seker'],
     },
+    // The component product of choice 'az': a choice cannot contain the product offering its group.
+    { id: 'water', name: { tr: 'Su' }, taxRateBp: 1000, station: 'BAR' },
   ],
   // Each tenant has a group of its own (a-seker, b-seker): cross-tenant ids can be tried.
   optionGroups: [
@@ -44,7 +46,7 @@ const definition = (name: string): TenantDefinition => ({
       name: { tr: 'Şeker' },
       min: 0,
       max: 1,
-      choices: [{ id: 'az', name: { tr: 'Az şekerli' }, priceDeltaMinor: 100, productId: 'tea' }],
+      choices: [{ id: 'az', name: { tr: 'Az şekerli' }, priceDeltaMinor: 100, productId: 'water' }],
     },
   ],
   menus: [
@@ -109,15 +111,18 @@ async function attempt(tenant: string, sql: string, params: unknown[] = []) {
   }
 }
 
-/** Schema identity: owned by qr_identity, reachable only through its functions (0006). */
+/** Schema identity: owned by qr_identity, reachable only through its functions (0006, 0007). */
 const IDENTITY_TABLES = [
   'identity.audit_log',
   'identity.audited_tables',
   'identity.auth_events',
   'identity.identity_keys',
+  'identity.invitations',
   'identity.kdf_policy',
   'identity.login_throttle',
+  'identity.mail_outbox',
   'identity.memberships',
+  'identity.password_resets',
   'identity.staff_sessions',
   'identity.staff_users',
   'identity.tenant_locks',
@@ -136,7 +141,7 @@ async function tenantTables(): Promise<string[]> {
 }
 
 describe('roles', () => {
-  it('provisions non-superuser login roles for owner, runtime, worker and staff, definer owners without', async () => {
+  it('provisions non-superuser login roles for owner, runtime, worker, staff and mail, definer owners without', async () => {
     const { rows } = await owner.query(
       `SELECT rolname, rolsuper, rolbypassrls, rolcanlogin, rolcreaterole, rolcreatedb
        FROM pg_roles WHERE rolname LIKE 'qr\\_%' ORDER BY rolname`,
@@ -145,6 +150,7 @@ describe('roles', () => {
       [
         'qr_directory',
         'qr_identity',
+        'qr_mailer',
         'qr_owner',
         'qr_platform',
         'qr_runtime',
@@ -182,13 +188,20 @@ describe('roles', () => {
       `SELECT table_name, privilege_type FROM information_schema.table_privileges
        WHERE grantee = 'qr_worker' ORDER BY 1, 2`,
     );
-    expect(tables.rows).toEqual([{ table_name: 'guests', privilege_type: 'DELETE' }]);
+    expect(tables.rows).toEqual([
+      { table_name: 'admin_requests', privilege_type: 'DELETE' },
+      { table_name: 'guests', privilege_type: 'DELETE' },
+    ]);
     const columns = await owner.query(
       `SELECT table_name || '.' || column_name || ':' || privilege_type AS grant
        FROM information_schema.column_privileges WHERE grantee = 'qr_worker' ORDER BY 1`,
     );
     expect(columns.rows.map((r) => r.grant)).toEqual(
       [
+        'admin_requests.created_at:SELECT',
+        'admin_requests.created_at:UPDATE',
+        'admin_requests.key:SELECT',
+        'admin_requests.tenant_id:SELECT',
         'guests.expires_at:SELECT',
         'guests.expires_at:UPDATE',
         'guests.id:SELECT',
@@ -324,7 +337,8 @@ describe('row-level security', () => {
                           AND NOT att.attisdropped) ORDER BY 1) AS extra
          FROM identity.audited_tables a ORDER BY 1`,
       );
-      expect(rows).toHaveLength(16);
+      // 15 public tables, identity.memberships and identity.invitations (0007).
+      expect(rows).toHaveLength(17);
       for (const { table_name, missing, extra } of rows)
         expect({ table_name, missing, extra }).toEqual({ table_name, missing: [], extra: [] });
       // Every table with an audit trigger is listed, and the secret stays out of the trail.
@@ -337,6 +351,10 @@ describe('row-level security', () => {
         "SELECT audited FROM identity.audited_tables WHERE table_name = 'qr_links'",
       );
       expect(links.rows[0].audited).not.toContain('token_hash');
+      const invitations = await su.query(
+        "SELECT audited FROM identity.audited_tables WHERE table_name = 'identity.invitations'",
+      );
+      expect(invitations.rows[0].audited).not.toContain('token_hash');
     } finally {
       await su.end();
     }
@@ -1138,13 +1156,18 @@ describe('menu bindings', () => {
       await bindMenu(owner, t, 'POINT', point.id, second);
     });
     expect(await bindings(t, point.id)).toEqual([second]);
-    await withTenant(owner, t, () =>
-      owner.query('UPDATE menus SET archived_at = now() WHERE id = $1', [second]),
-    );
+    // A bound menu is not archived (menus_bound): the point is moved back to the main menu first.
+    const archive = () =>
+      withTenant(owner, t, () =>
+        owner.query('UPDATE menus SET archived_at = now() WHERE id = $1', [second]),
+      );
+    await expect(archive()).rejects.toMatchObject({ code: '23514', constraint: 'menus_bound' });
+    await withTenant(owner, t, () => bindMenu(owner, t, 'POINT', point.id, a.menus.main));
+    expect(await bindings(t, point.id)).toEqual([a.menus.main]);
+    await archive();
     await expect(
       withTenant(owner, t, () => bindMenu(owner, t, 'POINT', point.id, second)),
     ).rejects.toThrow(/not found or archived/);
-    await withTenant(owner, t, () => bindMenu(owner, t, 'POINT', point.id, a.menus.main));
     expect(await bindings(t, point.id)).toEqual([a.menus.main]);
   });
 

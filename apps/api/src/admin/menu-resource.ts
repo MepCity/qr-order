@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import type { z } from 'zod';
 import { conflict, notFound } from '../errors.js';
-import { acquireCreateLock, idempotentResourceId, parseIdempotencyKey } from './idempotency.js';
+import { beginCreate, parseIdempotencyKey } from './idempotency.js';
 import { decodeSlugCursor, paginatedListQuery, parseSlug } from './menu-validation.js';
 import {
   archivedPredicate,
@@ -50,15 +50,10 @@ export interface MenuCreateSpec<Row, Input> {
   readonly body: z.ZodType<Input>;
   /** Extracts a caller-supplied slug id when supported; absent for server-generated UUIDs. */
   readonly idOf?: (input: Input) => string | undefined;
-  readonly sameAs: (row: Row, input: Input) => boolean;
   readonly insert: (db: PoolClient, tenantId: string, id: string, input: Input) => Promise<Row>;
 }
 
-/**
- * Shared list, get, create, update and archive operations for top-level K3 menu tables
- * (`products`, `option_groups`, `menus`). Mirrors StructureResource while supporting slug keys and
- * `menu.write` permission.
- */
+/** Shared list, get, create, update and archive of `products`, `option_groups` and `menus`. */
 export class MenuResource<Row extends MenuTopRow, Dto, C extends string> {
   readonly columns: string;
 
@@ -100,33 +95,52 @@ export class MenuResource<Row extends MenuTopRow, Dto, C extends string> {
   }
 
   list(token: string | undefined, rawQuery: unknown, correlation?: string): Promise<Page<Dto>> {
-    return this.read(token, correlation, async (db) => {
-      const query = parseAdmin(paginatedListQuery, rawQuery);
-      const cursor = query.cursor
-        ? this.d.idKind.type === 'uuid'
-          ? decodeCursor(query.cursor)
-          : decodeSlugCursor(query.cursor, this.d.idKind.pattern)
-        : undefined;
-      const where: string[] = [];
-      const params: unknown[] = [];
-      const archivedSql = archivedPredicate(query.archived);
-      if (archivedSql) where.push(archivedSql);
-      if (cursor) {
-        params.push(cursor.createdAt, cursor.id);
-        const cast = this.d.idKind.type === 'uuid' ? 'uuid' : 'text';
-        where.push(
-          `(created_at, id) > ($${params.length - 1}::timestamptz, $${params.length}::${cast})`,
-        );
-      }
-      params.push(query.limit + 1);
-      const filter = where.length ? `WHERE ${where.join(' AND ')}` : '';
-      const { rows } = await db.query<Row>(
-        `SELECT ${this.columns} FROM ${this.d.table} ${filter}
-         ORDER BY created_at ASC, id ASC LIMIT $${params.length}`,
-        params,
+    return this.read(token, correlation, (db) =>
+      this.listPage(db, parseAdmin(paginatedListQuery, rawQuery)),
+    );
+  }
+
+  /**
+   * One keyset page in (created_at, id) order. `nameContains` keeps the rows with a name (any
+   * language) containing it, case-insensitively: products only, within the tenant's rows (the
+   * tenant prefix of the primary key bounds the scan, 0003_menu.sql).
+   */
+  async listPage(
+    db: PoolClient,
+    query: z.output<typeof paginatedListQuery>,
+    nameContains?: string,
+  ): Promise<Page<Dto>> {
+    const cursor = query.cursor
+      ? this.d.idKind.type === 'uuid'
+        ? decodeCursor(query.cursor)
+        : decodeSlugCursor(query.cursor, this.d.idKind.pattern)
+      : undefined;
+    const where: string[] = [];
+    const params: unknown[] = [];
+    const archivedSql = archivedPredicate(query.archived);
+    if (archivedSql) where.push(archivedSql);
+    if (nameContains !== undefined && this.d.table === 'products') {
+      params.push(nameContains);
+      where.push(
+        `EXISTS (SELECT 1 FROM jsonb_each_text(name) AS e
+                 WHERE strpos(lower(e.value), lower($${params.length})) > 0)`,
       );
-      return buildPage(rows, query.limit, this.d.toDto);
-    });
+    }
+    if (cursor) {
+      params.push(cursor.createdAt, cursor.id);
+      const cast = this.d.idKind.type === 'uuid' ? 'uuid' : 'text';
+      where.push(
+        `(created_at, id) > ($${params.length - 1}::timestamptz, $${params.length}::${cast})`,
+      );
+    }
+    params.push(query.limit + 1);
+    const filter = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const { rows } = await db.query<Row>(
+      `SELECT ${this.columns} FROM ${this.d.table} ${filter}
+       ORDER BY created_at ASC, id ASC LIMIT $${params.length}`,
+      params,
+    );
+    return buildPage(rows, query.limit, this.d.toDto);
   }
 
   get(token: string | undefined, rawId: string, correlation?: string): Promise<Dto> {
@@ -146,26 +160,21 @@ export class MenuResource<Row extends MenuTopRow, Dto, C extends string> {
   ): Promise<Dto> {
     return this.write(token, correlation, async (db, tenantId) => {
       const input = parseAdmin(spec.body, rawBody);
-      const requestedId = spec.idOf ? spec.idOf(input) : undefined;
       const key = parseIdempotencyKey(rawKey);
-      let id: string;
-      if (key) {
-        await acquireCreateLock(db, tenantId, this.d.resource, key);
-        id = requestedId ?? idempotentResourceId(tenantId, this.d.resource, key);
-        const existing = await this.findById(db, id);
-        if (existing) {
-          if (
-            existing.version === 1 &&
-            existing.archived_at === null &&
-            spec.sameAs(existing, input)
-          )
-            return this.d.toDto(existing);
-          throw conflict('REQUEST_KEY_REUSED');
-        }
-      } else {
-        id = requestedId ?? randomUUID();
+      const request = await beginCreate(db, tenantId, this.d.resource, key, {
+        params: {},
+        body: input,
+      });
+      if (request.replay !== undefined) {
+        const replayed = await this.findById(db, request.replay);
+        if (!replayed) throw notFound('NOT_FOUND');
+        return this.d.toDto(replayed);
       }
-      return this.d.toDto(await spec.insert(db, tenantId, id, input));
+      // A slug that exists is 409 CONFLICT (unique violation), with or without a key.
+      const id = spec.idOf?.(input) ?? randomUUID();
+      const created = await spec.insert(db, tenantId, id, input);
+      await request.record(id);
+      return this.d.toDto(created);
     });
   }
 

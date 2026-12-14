@@ -19,6 +19,8 @@ export const CLEANUP_DEFAULTS: CleanupOptions = Object.freeze({
 export interface CleanupResult {
   readonly closedVisits: number;
   readonly deletedSessions: number;
+  /** Idempotency records of admin creates older than 24 hours (0008_admin_requests.sql). */
+  readonly expiredRequestKeys: number;
 }
 
 /** A pg Pool or Client connected as qr_worker. */
@@ -58,6 +60,19 @@ const deleteExpiredSessions = `
     FOR UPDATE SKIP LOCKED
   )
   DELETE FROM guests AS g USING doomed WHERE (g.tenant_id, g.id) = (doomed.tenant_id, doomed.id)`;
+
+/**
+ * Forgets admin Idempotency-Keys after 24 hours; the worker's policies admit no younger record,
+ * so the age is the database's to judge, not this statement's.
+ */
+const deleteOldRequestKeys = `
+  WITH old AS (
+    SELECT tenant_id, key FROM admin_requests
+    ORDER BY created_at
+    LIMIT $1
+    FOR UPDATE SKIP LOCKED
+  )
+  DELETE FROM admin_requests AS r USING old WHERE (r.tenant_id, r.key) = (old.tenant_id, old.key)`;
 
 function checkOptions(options: CleanupOptions): void {
   const { batchSize, maxBatches, sessionGraceMinutes } = options;
@@ -102,5 +117,6 @@ export async function runCleanup(
     (n) => [n, options.sessionGraceMinutes],
     options,
   );
-  return { closedVisits, deletedSessions };
+  const expiredRequestKeys = await inBatches(db, deleteOldRequestKeys, (n) => [n], options);
+  return { closedVisits, deletedSessions, expiredRequestKeys };
 }
