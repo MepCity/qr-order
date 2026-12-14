@@ -553,14 +553,21 @@ async function freshUnknownRefund(t: Tenant) {
     ifMatch(paymentVersion),
   );
   const refundId = stringField(created.data, 'id');
+  // The service's claim takes work of every tenant; here it would also move the refunds other
+  // tests, running in parallel on this database, are watching. This one refund is put in the
+  // state a claim leaves it in instead, and its outcome is recorded through the contract.
+  const { rows: claimed } = await t.su.query<{ claim_token: string }>(
+    `UPDATE ledger.refunds
+     SET state = 'SENDING', sent_at = now(), claimed_until = now() + interval '60 seconds',
+         claim_token = gen_random_uuid(), attempts = attempts + 1
+     WHERE id = $1 AND state = 'REQUESTED' RETURNING claim_token`,
+    [refundId],
+  );
+  if (!claimed[0]) throw new Error('the refund was not waiting to be sent');
   const version = await withPaymentsRole(async (db) => {
-    const { rows } = await db.query<{ refund_id: string; claim_token: string }>(
-      'SELECT refund_id, claim_token FROM ledger.claim_refunds(100, 60)',
-    );
-    const mine = rows.find((r) => r.refund_id === refundId);
     const completed = await db.query<{ r: { version: number } }>(
       "SELECT ledger.complete_refund($1::uuid, 'UNKNOWN', NULL, $2::uuid) AS r",
-      [refundId, mine?.claim_token ?? null],
+      [refundId, claimed[0]!.claim_token],
     );
     return completed.rows[0]!.r.version;
   });
