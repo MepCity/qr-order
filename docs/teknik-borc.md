@@ -203,6 +203,19 @@ Bağımsız Opus incelemesi commit öncesinde yapıldı. Yüksek bulgu (sahip ro
 | K6  | D    | Yönetim akışı için tarayıcı testi yok.                                                                                                                                                                  | Panel ile birlikte (K5 adımı).                                                                                            | D     | Açık  |
 | K7  | D    | Platform operatörü rolü ve işletme askıya alma tanımlı değil; işletme açılışı komut satırıyla.                                                                                                          | Ayrı rol ve giriş yolu.                                                                                                   | I     | Açık  |
 
+## K4 personel yönetimi ve menü kuralları (`90ef438`, 14 Aralık 2026)
+
+Bağımsız Opus incelemesi commit öncesinde yapıldı; K2 ve K3 yönetim kodunu da kapsadı. Yüksek bulgu (API bağlantısının sıfırlama ve davet anahtarını kendisi seçebilmesi) aynı commit içinde kapatıldı: anahtarı veritabanı üretir ve API rolünün okuyamadığı posta kutusuna yazar. Orta bulgular da kapatıldı: parola değişiminde açık sıfırlamalar kapanır, sıralama misafir siparişini bekletmez, davet sayısı sınırlıdır, hesabı olan kişi daveti kendi oturumuyla kabul eder, yönetim uçlarının istek anahtarı ayrı tabloda tutulur.
+
+| No  | Önem | Bulgu                                                                            | Çözüm                             | Aşama | Durum |
+| --- | ---- | -------------------------------------------------------------------------------- | --------------------------------- | ----- | ----- |
+| M1  | O    | Gerçek posta bağdaştırıcısı yok; yalnız yerelde günlüğe yazan bağdaştırıcı var.  | Sağlayıcı seçimi ve bağdaştırıcı. | I     | Açık  |
+| M2  | D    | Kullanılmış ve süresi dolmuş davet ve sıfırlama satırları temizlenmiyor.         | Temizlik işine eklenir.           | I     | Açık  |
+| M3  | D    | Davet postasında işletme adı yok (kimlik şeması `public` tablolarını okumuyor).  | Ad davet anında kopyalanır.       | F     | Açık  |
+| M4  | D    | Sıfırlama isteğinde bilinen ve bilinmeyen adres arasındaki süre farkı ölçülmedi. | Ölçüm ve gerekirse sabit süre.    | I     | Açık  |
+| M5  | D    | Ürün araması dizinsiz; birkaç bin ürüne kadar yeterli.                           | Gerekirse arama sütunu.           | I     | Açık  |
+| M6  | D    | Ürünün sipariş edilebilirlik uyarısı menüye özel ezmeleri hesaba katmıyor.       | Menü bağlamında hesap.            | F     | Açık  |
+
 ## Dış denetim (`a91ada8`, 14 Aralık 2026)
 
 İkinci yapay zekânın bağımsız denetimi. Dört bulgu kendi testleriyle gösterildi; ilgili kod ana oturumca okunarak doğrulandı. C aşaması bu kalemler kapanmadan kapatılmaz.
