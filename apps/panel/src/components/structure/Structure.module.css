@@ -1,0 +1,53 @@
+.treeBrand {
+  border: 1px solid #d0d5dd;
+  border-radius: 6px;
+  background: #ffffff;
+  padding: 1rem;
+  margin-bottom: 1rem;
+}
+
+.treeBranch {
+  border-left: 3px solid #98a2b3;
+  padding-left: 0.9rem;
+  margin-top: 0.75rem;
+}
+
+.treeArea {
+  border-left: 2px solid #d0d5dd;
+  padding-left: 0.9rem;
+  margin-top: 0.6rem;
+}
+
+.nodeHeader {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.pointList {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.pointItem {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid #e4e7ec;
+  border-radius: 4px;
+  background: #f9fafb;
+}
+
+.meta {
+  font-size: 0.875rem;
+  color: #475467;
+}

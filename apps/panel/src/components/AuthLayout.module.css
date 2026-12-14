@@ -1,0 +1,25 @@
+.container {
+  max-width: 440px;
+  margin: 2.5rem auto;
+  padding: 0 1rem;
+}
+
+.topBar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1rem;
+  gap: 0.5rem;
+}
+
+.card {
+  background: #ffffff;
+  border: 1px solid #d0d5dd;
+  border-radius: 6px;
+  padding: 1.25rem;
+}
+
+.links {
+  margin-top: 1rem;
+  font-size: 0.9375rem;
+}

@@ -1,0 +1,35 @@
+# İşletme paneli (`apps/panel`)
+
+`apps/panel` (`@qr/panel`), işletme personelinin yapı, QR bağlantıları, ayarlar, menü ve personel işlemlerini yönettiği ayrı bir Next.js uygulamasıdır. Kendi kaynağında çalışır (yerelde varsayılan `http://127.0.0.1:3182`, `QR_PANEL_PORT`) ve misafir vitrini (`apps/storefront`) ile çerez paylaşmaz.
+
+## Güvenlik ve API vekili
+
+- Tarayıcı yalnızca panel kaynağına (`/api/admin/*`) istek gönderir. `src/app/api/admin/[...path]/route.ts` istekleri sunucu tarafında API’nin `/v1/admin/*` uçlarına iletir.
+- Oturum çerezi (`__Host-qr-staff`, yerelde `qr-staff`) `HttpOnly` olarak kalır; tarayıcı betikleri çerezi okumaz. Vekil çerezi ve `Set-Cookie` başlıklarını değiştirmeden aktarır; çerez, anahtar veya gövde günlüğe yazılmaz.
+- Durum değiştiren isteklerde (`POST`, `PUT`, `PATCH`, `DELETE`) vekil önce tarayıcıdan gelen `Origin` ve `X-QR-Panel: 1` başlıklarını doğrular, ardından yapılandırılan `QR_PANEL_ORIGIN`, `X-QR-Panel: 1` ve güven başlıklarını (`X-QR-Proxy-Secret`, `X-QR-Client-Address`) ekleyerek API’ye iletir.
+- Yönlendirme izlenmez (`redirect: 'manual'`, 3xx yanıtları 502 ile kesilir), istek/yanıt boyutu ve zaman aşımı sınırlıdır.
+- Her sayfa istek başına çizilir (`connection()`), `src/proxy.ts` istek başına nonce tabanlı CSP (`frame-ancestors 'none'`) ve `Cache-Control: no-store` ekler. `Referrer-Policy: no-referrer` etkindir.
+- Davet (`/davet#…`) ve parola sıfırlama (`/sifre-sifirla#…`) anahtarları URL parçasından yalnızca istemcide okunur, `history.replaceState` ile adresten silinir ve POST gövdesinde gönderilir.
+
+## Ekranlar
+
+- **Kimlik ve hesap:** `/giris`, `/sifre-unuttum`, `/sifre-sifirla`, `/davet` (yeni hesap kabulü ve mevcut hesapla katılım), `/` (işletme seçici ve özet), `/hesap` (işletme değiştirme, parola değişimi, açık oturumlar ve oturum kapatma).
+- **Yapı ve QR:** `/yapi` (marka → şube → alan → servis noktası ağacı; ekleme, düzenleme, arşivleme/geri alma) ve `/yapi/nokta/[id]` (nokta ayrıntısı, QR bağlantısı oluşturma/iptal, tek seferlik ham bağlantı kopyalama ve yazdırılabilir SVG QR çıktısı).
+- **Ayarlar:** `/ayarlar` (işletme, şube, alan ve nokta kapsamında düzenleme; yanında çözülmüş/devralınan değerler; `If-Match` ve 412 çatışma görünümü).
+- **Menü:** `/menu` (ürünler, `q` araması, çok dilli alanlar, `orderable` uyarıları, seçenek grubu bağlama ve sıralama), `/menu/secenekler` (seçenek grupları ve seçenekler, set bileşen ürünü, erişilebilir yukarı/aşağı sıralama), `/menu/menuler` (menüler, bölümler, kalem fiyatları/satış durumu, seçenek ezmeleri), `/menu/baglar` (şube/alan/nokta menü bağları).
+- **Personel:** `/personel` (yalnız `OWNER`; üye rol değişimi, üyelik iptali, davet oluşturma ve iptal).
+- **Denetim kaydı:** API henüz `/v1/admin/audit` ucu sunmadığı için bu adımda eklenmedi.
+
+## QR kod üretici (`src/qr/`)
+
+Harici bağımlılık eklenmeden ISO/IEC 18004 uyumlu (Bayt kipi, hata düzeltme düzeyi M, 1–10 sürümleri, maske ceza seçimi, 4 modül sessiz bölge) SVG yol üreticisi yazıldı. Birim testleri Reed-Solomon tablolarını standart vektörlerle, BCH/Golay biçim ve sürüm bilgilerini ve 1–10 sürümleri boyunca bağımsız çözücüyle gidiş-dönüş doğruluğunu sınar.
+
+## Çeviri ve para birimleri
+
+Arayüz metinleri `src/i18n/` altında Türkçe (`tr`) ve İngilizce (`en`) kataloglardadır; dil tercihi `qr-panel-locale` çerezinde tutulur. Para tutarları ana birimde girilir ve `@qr/domain` yardımcılarıyla tamsayı küçük birime çevrilir (kayan nokta aritmetiği kullanılmaz).
+
+## Doğrulama
+
+- `pnpm demo`: API, vitrin ve paneli başlatır; panel adresini ve tek kullanımlık `sahip@luwi.example` parolasını yazdırır.
+- `pnpm verify`: `@qr/panel` derleme, tip denetimi, lint ve birim testlerini çalıştırır.
+- `pnpm verify:e2e`: gerçek API, veritabanı, posta işçisi, vitrin ve panel yığını üzerinde 360 px ve 1280 px tarayıcı testlerini çalıştırır.

@@ -14,6 +14,7 @@ const root = fileURLToPath(new URL('.', import.meta.url));
 // Every TypeScript project that ESLint may type-check against. A file must belong to one of them.
 const projects = [
   'apps/api/tsconfig.test.json',
+  'apps/panel/tsconfig.json',
   'apps/storefront/tsconfig.json',
   'apps/worker/tsconfig.test.json',
   'packages/database/tsconfig.test.json',
@@ -197,8 +198,13 @@ export default tseslint.config(
     },
   ].map((config) => ({
     ...config,
-    files: ['apps/storefront/**/*.{ts,tsx,js,mjs}'],
-    ignores: ['apps/storefront/e2e/**', 'apps/storefront/playwright.config.ts'],
+    files: ['apps/storefront/**/*.{ts,tsx,js,mjs}', 'apps/panel/**/*.{ts,tsx,js,mjs}'],
+    ignores: [
+      'apps/storefront/e2e/**',
+      'apps/storefront/playwright.config.ts',
+      'apps/panel/e2e/**',
+      'apps/panel/playwright.config.ts',
+    ],
   })),
 
   // A <dialog> closes on Escape natively; the backdrop click handler is only a pointer shortcut.
@@ -223,7 +229,12 @@ export default tseslint.config(
   // is the honest type and the assertions are the validation. A throwing `!` is also an
   // acceptable failure mode there. Production code keeps all of these rules.
   {
-    files: ['**/*.test.ts', '**/test/**/*.ts', 'apps/storefront/e2e/**/*.ts'],
+    files: [
+      '**/*.test.ts',
+      '**/test/**/*.ts',
+      'apps/storefront/e2e/**/*.ts',
+      'apps/panel/e2e/**/*.ts',
+    ],
     rules: {
       '@typescript-eslint/no-unsafe-assignment': 'off',
       '@typescript-eslint/no-unsafe-member-access': 'off',
@@ -266,7 +277,14 @@ export default tseslint.config(
     files: ['packages/guest-theme/**/*.ts'],
     rules: forbidImports([
       {
-        group: ['@qr/api', '@qr/api/*', '@qr/storefront', '@qr/storefront/*'],
+        group: [
+          '@qr/api',
+          '@qr/api/*',
+          '@qr/panel',
+          '@qr/panel/*',
+          '@qr/storefront',
+          '@qr/storefront/*',
+        ],
         message: '@qr/guest-theme must not import from apps.',
       },
     ]),
@@ -275,7 +293,14 @@ export default tseslint.config(
     files: ['apps/api/**/*.ts'],
     rules: forbidImports([
       {
-        group: ['@qr/storefront', '@qr/storefront/*', '@qr/worker', '@qr/worker/*'],
+        group: [
+          '@qr/panel',
+          '@qr/panel/*',
+          '@qr/storefront',
+          '@qr/storefront/*',
+          '@qr/worker',
+          '@qr/worker/*',
+        ],
         message: 'Apps must not import apps.',
       },
     ]),
@@ -284,7 +309,14 @@ export default tseslint.config(
     files: ['apps/api/src/**/*.ts'],
     rules: forbidImports([
       {
-        group: ['@qr/storefront', '@qr/storefront/*', '@qr/worker', '@qr/worker/*'],
+        group: [
+          '@qr/panel',
+          '@qr/panel/*',
+          '@qr/storefront',
+          '@qr/storefront/*',
+          '@qr/worker',
+          '@qr/worker/*',
+        ],
         message: 'Apps must not import apps.',
       },
       { group: ['@qr/sample-data'], message: 'Sample data is for seeds and tests only.' },
@@ -296,7 +328,14 @@ export default tseslint.config(
     files: ['apps/worker/**/*.ts'],
     rules: forbidImports([
       {
-        group: ['@qr/api', '@qr/api/*', '@qr/storefront', '@qr/storefront/*'],
+        group: [
+          '@qr/api',
+          '@qr/api/*',
+          '@qr/panel',
+          '@qr/panel/*',
+          '@qr/storefront',
+          '@qr/storefront/*',
+        ],
         message: 'Apps must not import apps.',
       },
     ]),
@@ -305,7 +344,14 @@ export default tseslint.config(
     files: ['apps/worker/src/**/*.ts'],
     rules: forbidImports([
       {
-        group: ['@qr/api', '@qr/api/*', '@qr/storefront', '@qr/storefront/*'],
+        group: [
+          '@qr/api',
+          '@qr/api/*',
+          '@qr/panel',
+          '@qr/panel/*',
+          '@qr/storefront',
+          '@qr/storefront/*',
+        ],
         message: 'Apps must not import apps.',
       },
       {
@@ -318,12 +364,32 @@ export default tseslint.config(
     files: ['apps/storefront/**/*.{ts,tsx}'],
     rules: forbidImports([
       {
-        group: ['@qr/api', '@qr/api/*', '@qr/worker', '@qr/worker/*'],
+        group: ['@qr/api', '@qr/api/*', '@qr/panel', '@qr/panel/*', '@qr/worker', '@qr/worker/*'],
         message: 'Apps must not import apps.',
       },
       {
         group: ['@qr/database', '@qr/sample-data'],
         message: 'The storefront talks to the API only, never to the database packages.',
+      },
+    ]),
+  },
+  {
+    files: ['apps/panel/**/*.{ts,tsx}'],
+    rules: forbidImports([
+      {
+        group: [
+          '@qr/api',
+          '@qr/api/*',
+          '@qr/storefront',
+          '@qr/storefront/*',
+          '@qr/worker',
+          '@qr/worker/*',
+        ],
+        message: 'Apps must not import apps.',
+      },
+      {
+        group: ['@qr/database', '@qr/sample-data', '@qr/guest-theme'],
+        message: 'The panel talks to the API only, never to database or guest-theme packages.',
       },
     ]),
   },

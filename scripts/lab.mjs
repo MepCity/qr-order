@@ -6,6 +6,7 @@ import {
   readFileSync,
   rmSync,
   unlinkSync,
+  writeFileSync,
   writeSync,
   closeSync,
 } from 'node:fs';
@@ -29,8 +30,9 @@ const LAB_RATE_LIMIT_FACTOR = '20';
 const LAB_CLIENT_HEADER = 'x-lab-client-address';
 // Demo only: the cleanup job runs this often, never overlapping itself.
 const CLEANUP_INTERVAL_MS = 60_000;
-// Staff mail (invitations, password resets) is delivered this often in the demo.
+// Staff mail (invitations, password resets) is delivered this often in the demo and e2e.
 const MAIL_INTERVAL_MS = 10_000;
+const E2E_MAIL_INTERVAL_MS = 400;
 
 function docker(...args) {
   return execFileSync('docker', args, {
@@ -147,11 +149,19 @@ function build(mode, env) {
   } else if (mode === 'demo') {
     execFileSync('pnpm', ['build'], { stdio: 'inherit', env });
   } else {
-    execFileSync('pnpm', ['-r', '--filter', '!@qr/storefront', 'run', 'build'], {
+    execFileSync(
+      'pnpm',
+      ['-r', '--filter', '!@qr/storefront', '--filter', '!@qr/panel', 'run', 'build'],
+      {
+        stdio: 'inherit',
+        env,
+      },
+    );
+    execFileSync('pnpm', ['--filter', '@qr/storefront', 'run', 'build'], {
       stdio: 'inherit',
       env,
     });
-    execFileSync('pnpm', ['--filter', '@qr/storefront', 'run', 'build'], {
+    execFileSync('pnpm', ['--filter', '@qr/panel', 'run', 'build'], {
       stdio: 'inherit',
       env,
     });
@@ -205,26 +215,18 @@ const VISIT_NOTES = {
   STAY: 'konaklamaya bağlı (şimdilik STAFF gibi)',
 };
 
-/**
- * Demo only: the first OWNER of the demo cafe, with a password made for this run and printed once.
- * Goes through `pnpm staff:create` like an operator would, the password on standard input.
- */
-function demoOwner(owner, seedFile, env) {
-  const { points } = JSON.parse(readFileSync(seedFile, 'utf8'));
-  const tenant = points['salon-12']?.tenantId;
-  if (!tenant) return;
-  const email = 'sahip@luwi.example';
+function createOwnerAccount(owner, tenantId, email, displayName, env) {
   const password = randomBytes(12).toString('base64url');
   execFileSync(
     process.execPath,
     [
       'packages/database/dist/cli/staff-create.js',
       '--tenant',
-      tenant,
+      tenantId,
       '--email',
       email,
       '--name',
-      'Demo Sahip',
+      displayName,
     ],
     {
       input: password + '\n',
@@ -232,7 +234,26 @@ function demoOwner(owner, seedFile, env) {
       env: { ...env, QR_STAFF_CREATE_DATABASE: owner },
     },
   );
-  console.log('\nPanel girişi (yalnız bu çalıştırma için): ' + email + '  parola: ' + password);
+  return { email, password, tenantId };
+}
+
+/**
+ * Demo only: the first OWNER of the demo cafe, with a password made for this run and printed once.
+ * Goes through `pnpm staff:create` like an operator would, the password on standard input.
+ */
+function demoOwner(owner, seedFile, panelOrigin, env) {
+  const { points } = JSON.parse(readFileSync(seedFile, 'utf8'));
+  const tenant = points['salon-12']?.tenantId;
+  if (!tenant) return;
+  const { email, password } = createOwnerAccount(
+    owner,
+    tenant,
+    'sahip@luwi.example',
+    'Demo Sahip',
+    env,
+  );
+  console.log('\nPanel: ' + panelOrigin);
+  console.log('Panel girişi (yalnız bu çalıştırma için): ' + email + '  parola: ' + password);
 }
 
 function demoLinks(webOrigin, seedFile) {
@@ -267,12 +288,35 @@ function demoLinks(webOrigin, seedFile) {
  * Runs the cleanup CLI every `intervalMs`, waiting for one run to end before scheduling the next.
  * Local demo only; production scheduling is documented in docs/veri-modeli.md.
  */
-function scheduleCleanup(env, intervalMs, track, script = 'apps/worker/dist/cli/cleanup.js') {
+function scheduleCleanup(
+  env,
+  intervalMs,
+  track,
+  script = 'apps/worker/dist/cli/cleanup.js',
+  logFile = undefined,
+) {
   let timer;
   let cancelled = false;
   const tick = async () => {
     if (cancelled) return;
-    await runChild(process.execPath, [script], env, track);
+    if (logFile) {
+      const fd = openSync(logFile, 'a');
+      try {
+        await new Promise((resolve, reject) => {
+          const child = spawn(process.execPath, [script], {
+            stdio: ['ignore', fd, 'inherit'],
+            env,
+          });
+          track(child);
+          child.once('error', reject);
+          child.once('exit', (code) => resolve(code));
+        });
+      } finally {
+        closeSync(fd);
+      }
+    } else {
+      await runChild(process.execPath, [script], env, track);
+    }
     if (!cancelled) timer = setTimeout(tick, intervalMs);
   };
   timer = setTimeout(tick, intervalMs);
@@ -303,22 +347,31 @@ async function runLocked(mode, e2e) {
     ...(e2e ? { QR_NEXT_DIST_DIR: E2E_DIST } : {}),
   };
   build(mode, buildEnv);
-  // The web app resolves QR_API_ORIGIN per request (src/proxy.ts), so ports can be chosen after
-  // the build, right before the servers bind them. Next itself listens on a private port behind
-  // the lab edge, which owns the public web port.
-  // The panel port only names the origin the admin API accepts; nothing listens on it until K5.
-  const [apiPort, webPort, nextPort, panelPort] = e2e
-    ? await freePorts(4)
+  // Both web apps resolve QR_API_ORIGIN per request, so ports can be chosen after the build,
+  // right before the servers bind them. Each Next server listens on a private port behind its own
+  // lab edge, which owns the public web or panel port.
+  const [apiPort, webPort, nextPort, panelPort, panelNextPort] = e2e
+    ? await freePorts(5)
     : [
         portFrom('QR_API_PORT', 3180),
         portFrom('QR_WEB_PORT', 3181),
-        (await freePorts(1))[0],
+        ...(await freePorts(1)),
         portFrom('QR_PANEL_PORT', 3182),
+        ...(await freePorts(1)),
       ];
-  if (apiPort === webPort) throw Error('QR_API_PORT and QR_WEB_PORT must differ');
+  if (new Set([apiPort, webPort, panelPort]).size !== 3) {
+    throw Error('QR_API_PORT, QR_WEB_PORT and QR_PANEL_PORT must differ');
+  }
   const apiOrigin = 'http://127.0.0.1:' + apiPort;
   const webOrigin = 'http://127.0.0.1:' + webPort;
+  const panelOrigin = 'http://127.0.0.1:' + panelPort;
   const webEnv = { ...buildEnv, QR_API_ORIGIN: apiOrigin };
+  const panelEnv = {
+    ...buildEnv,
+    QR_API_ORIGIN: apiOrigin,
+    QR_PANEL_ORIGIN: panelOrigin,
+    QR_STOREFRONT_ORIGIN: webOrigin,
+  };
   removeOrphans();
 
   const secret = () => randomBytes(24).toString('hex');
@@ -331,6 +384,8 @@ async function runLocked(mode, e2e) {
     proxySecret = secret(),
     runId = randomBytes(6).toString('hex');
   const seedFile = resolve(SEED_DIR, (mode === 'demo' ? 'demo' : mode + '-' + runId) + '.json');
+  const panelE2eFile = resolve(SEED_DIR, 'panel-e2e-' + runId + '.json');
+  const mailLog = resolve(SEED_DIR, 'mail-' + runId + '.log');
   const id = docker(
     'run',
     '--rm',
@@ -355,6 +410,8 @@ async function runLocked(mode, e2e) {
   );
   let web,
     edge,
+    panel,
+    panelEdge,
     child,
     suite,
     tests,
@@ -373,8 +430,11 @@ async function runLocked(mode, e2e) {
     tests?.kill('SIGTERM');
     child?.kill('SIGTERM');
     web?.kill('SIGTERM');
+    panel?.kill('SIGTERM');
     edge?.closeAllConnections();
     edge?.close();
+    panelEdge?.closeAllConnections();
+    panelEdge?.close();
   };
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
@@ -386,9 +446,9 @@ async function runLocked(mode, e2e) {
       QR_MODE: 'local',
       QR_DEMO_DATABASE: 'postgresql://qr_runtime:' + app + endpoint,
       QR_STAFF_DATABASE: 'postgresql://qr_staff:' + staffSecret + endpoint,
-      // No panel yet (K5): the admin API accepts writes from this origin, served over plain
-      // http on this machine, hence the local-only insecure cookie.
-      QR_PANEL_ORIGIN: 'http://127.0.0.1:' + panelPort,
+      // The admin API accepts writes from the panel origin; locally over plain http on loopback,
+      // hence the local-only insecure cookie flag.
+      QR_PANEL_ORIGIN: panelOrigin,
       QR_STAFF_COOKIE_INSECURE: '1',
       // Staff mail: the API queues it, the worker's mail command delivers it; locally the
       // delivery is a log line with the link (never outside local mode and a loopback panel).
@@ -465,12 +525,47 @@ async function runLocked(mode, e2e) {
     }
     env.PORT = String(apiPort);
     env.QR_RATE_LIMIT_FACTOR = LAB_RATE_LIMIT_FACTOR;
-    // The storefront proxy proves itself with this secret and forwards the address the lab edge
+    // Both web apps prove themselves with this secret and forward the address their lab edge
     // wrote, so the API limits browser traffic per client address, as in production.
     env.QR_TRUST_PROXY_SECRET = proxySecret;
     env.QR_TRUST_PROXY_ADDRESSES = '127.0.0.1';
     webEnv.QR_PROXY_SECRET = proxySecret;
     webEnv.QR_CLIENT_ADDRESS_HEADER = LAB_CLIENT_HEADER;
+    panelEnv.QR_PROXY_SECRET = proxySecret;
+    panelEnv.QR_CLIENT_ADDRESS_HEADER = LAB_CLIENT_HEADER;
+    if (e2e) {
+      // Test runs only: a cheap scrypt cost so Playwright auth flows finish quickly.
+      execFileSync(
+        process.execPath,
+        ['packages/database/dist/cli/provision.js', '--test-staff-kdf'],
+        {
+          stdio: 'inherit',
+          env: { ...env, QR_PROVISION_DATABASE: superuser },
+        },
+      );
+      const seeded = JSON.parse(readFileSync(seedFile, 'utf8'));
+      const luwiOwner = createOwnerAccount(
+        owner,
+        seeded.tenants.luwi,
+        'sahip@luwi.example',
+        'Luwi Sahip',
+        env,
+      );
+      const ornekOwner = createOwnerAccount(
+        owner,
+        seeded.tenants.ornek,
+        'ornek@ornek.example',
+        'Ornek Sahip',
+        env,
+      );
+      mkdirSync(SEED_DIR, { recursive: true });
+      writeFileSync(
+        panelE2eFile,
+        JSON.stringify({ owners: { luwi: luwiOwner, ornek: ornekOwner } }, null, 2) + '\n',
+        { mode: 0o600 },
+      );
+      writeFileSync(mailLog, '', { mode: 0o600 });
+    }
     // e2e: the API's request log goes to a file the browser tests read (proxy-chain.spec.ts).
     const apiLog = resolve(SEED_DIR, 'api-' + runId + '.log');
     if (e2e) mkdirSync(SEED_DIR, { recursive: true });
@@ -507,9 +602,31 @@ async function runLocked(mode, e2e) {
       },
     );
     const webExit = watch(web, false);
+    panel = spawn(
+      process.execPath,
+      [
+        'node_modules/next/dist/bin/next',
+        'start',
+        '--hostname',
+        '127.0.0.1',
+        '--port',
+        String(panelNextPort),
+      ],
+      {
+        cwd: 'apps/panel',
+        stdio: e2e ? ['ignore', 'ignore', 'inherit'] : 'inherit',
+        env: panelEnv,
+      },
+    );
+    const panelExit = watch(panel, false);
     edge = await startEdge({
       port: webPort,
       target: 'http://127.0.0.1:' + nextPort,
+      header: LAB_CLIENT_HEADER,
+    });
+    panelEdge = await startEdge({
+      port: panelPort,
+      target: 'http://127.0.0.1:' + panelNextPort,
       header: LAB_CLIENT_HEADER,
     });
     if (!e2e) {
@@ -525,38 +642,71 @@ async function runLocked(mode, e2e) {
         'apps/worker/dist/cli/mail.js',
       );
       demoLinks(webOrigin, seedFile);
-      demoOwner(owner, seedFile, env);
-      await Promise.race([apiExit, webExit]);
+      demoOwner(owner, seedFile, panelOrigin, env);
+      await Promise.race([apiExit, webExit, panelExit]);
       stop();
-      await Promise.all([apiExit, webExit]);
+      await Promise.all([apiExit, webExit, panelExit]);
       return;
     }
-    const down = () => stopping || child.exitCode !== null || web.exitCode !== null;
+    const down = () =>
+      stopping || child.exitCode !== null || web.exitCode !== null || panel.exitCode !== null;
     if (!(await waitFor(apiOrigin + '/readyz', 'API', down))) return;
     if (!(await waitFor(webOrigin + '/', 'Web', down))) return;
-    console.log('e2e stack: web ' + webOrigin + ', API ' + apiOrigin + ', run ' + runId);
-    suite = spawn(
-      'pnpm',
-      ['--filter', '@qr/storefront', 'exec', 'playwright', 'test', ...process.argv.slice(2)],
-      {
-        stdio: 'inherit',
-        env: {
-          ...process.env,
-          QR_WEB_ORIGIN: webOrigin,
-          QR_SEED_FILE: seedFile,
-          QR_API_LOG: apiLog,
-          QR_NEXT_DIST_DIR: E2E_DIST,
-        },
-      },
+    if (!(await waitFor(panelOrigin + '/giris', 'Panel', down))) return;
+    stopMail = scheduleCleanup(
+      { ...env, QR_MAILER_DATABASE: mailer },
+      E2E_MAIL_INTERVAL_MS,
+      (proc) => (mail = proc),
+      'apps/worker/dist/cli/mail.js',
+      mailLog,
     );
-    const code = await new Promise((resolve, reject) => {
-      suite.once('error', reject);
-      suite.once('exit', (status) => resolve(status));
-    });
-    suite = undefined;
-    if (code !== 0) process.exitCode = 1;
+    console.log(
+      'e2e stack: web ' +
+        webOrigin +
+        ', panel ' +
+        panelOrigin +
+        ', API ' +
+        apiOrigin +
+        ', run ' +
+        runId,
+    );
+    const rawArgs = process.argv.slice(2);
+    const onlyPanel = rawArgs.includes('--panel');
+    const onlyStorefront = rawArgs.includes('--storefront');
+    const extraArgs = rawArgs.filter((arg) => arg !== '--panel' && arg !== '--storefront');
+    const e2eSuites = onlyPanel
+      ? ['@qr/panel']
+      : onlyStorefront
+        ? ['@qr/storefront']
+        : ['@qr/storefront', '@qr/panel'];
+    const e2eEnv = {
+      ...process.env,
+      QR_WEB_ORIGIN: webOrigin,
+      QR_PANEL_ORIGIN: panelOrigin,
+      QR_SEED_FILE: seedFile,
+      QR_API_LOG: apiLog,
+      QR_MAIL_LOG: mailLog,
+      QR_PANEL_E2E_FILE: panelE2eFile,
+      QR_NEXT_DIST_DIR: E2E_DIST,
+    };
+    for (const pkg of e2eSuites) {
+      suite = spawn('pnpm', ['--filter', pkg, 'exec', 'playwright', 'test', ...extraArgs], {
+        stdio: 'inherit',
+        env: e2eEnv,
+      });
+      const code = await new Promise((resolve, reject) => {
+        suite.once('error', reject);
+        suite.once('exit', (status) => resolve(status));
+      });
+      suite = undefined;
+      if (stopping) break;
+      if (code !== 0) {
+        process.exitCode = 1;
+        break;
+      }
+    }
     stop();
-    await Promise.all([apiExit, webExit]);
+    await Promise.all([apiExit, webExit, panelExit]);
   } catch (error) {
     process.exitCode = 1;
     throw error;
@@ -567,6 +717,10 @@ async function runLocked(mode, e2e) {
     docker('rm', '-f', id);
     // The tokens die with the database; only the demo record stays for `pnpm demo` e2e runs.
     if (mode !== 'demo') rmSync(seedFile, { force: true });
-    if (e2e) rmSync(resolve(SEED_DIR, 'api-' + runId + '.log'), { force: true });
+    if (e2e) {
+      rmSync(resolve(SEED_DIR, 'api-' + runId + '.log'), { force: true });
+      rmSync(panelE2eFile, { force: true });
+      rmSync(mailLog, { force: true });
+    }
   }
 }

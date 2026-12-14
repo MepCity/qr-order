@@ -1,0 +1,188 @@
+.card {
+  background: #ffffff;
+  border: 1px solid #d0d5dd;
+  border-radius: 6px;
+  padding: 1rem;
+  margin-bottom: 1rem;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: flex-end;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+  flex: 1 1 12rem;
+}
+
+.field label {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.input,
+.select,
+.textarea {
+  width: 100%;
+  min-height: 2.5rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid #98a2b3;
+  border-radius: 4px;
+  background: #ffffff;
+}
+
+.textarea {
+  min-height: 4.5rem;
+  resize: vertical;
+}
+
+.button {
+  min-height: 2.5rem;
+  padding: 0.45rem 0.9rem;
+  border: 1px solid #344054;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #101828;
+  font-weight: 500;
+}
+
+.button:hover:not(:disabled) {
+  background: #f2f4f7;
+}
+
+.primary {
+  background: #101828;
+  border-color: #101828;
+  color: #ffffff;
+}
+
+.primary:hover:not(:disabled) {
+  background: #1d2939;
+}
+
+.danger {
+  border-color: #b42318;
+  color: #b42318;
+}
+
+.danger:hover:not(:disabled) {
+  background: #fef3f2;
+}
+
+.smallBtn {
+  min-height: 2rem;
+  padding: 0.25rem 0.6rem;
+  font-size: 0.875rem;
+}
+
+.tableWrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9375rem;
+}
+
+.table th,
+.table td {
+  border-bottom: 1px solid #e4e7ec;
+  padding: 0.55rem 0.5rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.table th {
+  font-weight: 600;
+  color: #344054;
+}
+
+.badge {
+  display: inline-block;
+  padding: 0.125rem 0.45rem;
+  border-radius: 4px;
+  border: 1px solid #d0d5dd;
+  font-size: 0.8125rem;
+  background: #f9fafb;
+}
+
+.badgeWarn {
+  border-color: #b54708;
+  background: #fffaeb;
+  color: #7a2e0e;
+}
+
+.badgeOk {
+  border-color: #067647;
+  background: #ecfdf3;
+  color: #065f46;
+}
+
+.muted {
+  color: #475467;
+  font-size: 0.875rem;
+}
+
+.inlineActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.checkboxRow {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 2.25rem;
+}
+
+.sectionTitle {
+  margin: 0 0 0.75rem;
+  font-size: 1.125rem;
+}
+
+.pageTitle {
+  margin: 0 0 1rem;
+  font-size: 1.5rem;
+}
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+  border-bottom: 1px solid #d0d5dd;
+  padding-bottom: 0.5rem;
+}
+
+.tabLink {
+  padding: 0.4rem 0.75rem;
+  border-radius: 4px;
+  text-decoration: none;
+  color: #344054;
+  border: 1px solid transparent;
+}
+
+.tabLinkActive {
+  background: #101828;
+  color: #ffffff;
+}
+
+.tabLinkActive:hover {
+  color: #ffffff;
+}
