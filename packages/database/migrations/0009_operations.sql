@@ -263,7 +263,7 @@ LANGUAGE plpgsql SET search_path = pg_catalog
 AS $$
 DECLARE
   stamps constant text[] := ARRAY['state', 'accepted_at', 'accepted_by', 'approval_ref',
-    'completed_at', 'ended_at', 'ended_by', 'end_reason'];
+    'completed_at', 'ended_at', 'ended_by', 'end_reason', 'end_reason_code'];
   free text[] := ARRAY['version'];
 BEGIN
   IF OLD.number IS NULL AND NEW.number IS NOT NULL AND NEW.state = OLD.state THEN
@@ -435,34 +435,79 @@ CREATE POLICY tenant_scope ON line_voids USING (tenant_id = (SELECT current_tena
 CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON line_voids
   FOR EACH ROW EXECUTE FUNCTION reject_change();
 
--- "Collected at the till": a staff member's record that a round was paid outside the system
--- (record_manual_settlement, 0010). Not a payment integration and never reported as one: source
--- MANUAL, and methods that cannot be mistaken for an online capture (CARD_TERMINAL is the
--- venue's own card reader). Stage G records provider results under its own source. One per
--- round, for the round's amount due at that moment; append-only. after_close: recorded after
--- the visit closed (a late payment, flagged for the report).
+-- Money collected for a round (docs/tahsilat.md "Kavramlar"), one row per collection, several
+-- per round; append-only.
+--   - MANUAL: a staff member's record that the round was paid outside the system, "collected at
+--     the till" (record_manual_settlement, 0010), with a method that cannot be mistaken for an
+--     online capture (CARD_TERMINAL is the venue's own card reader). Partial since stage G: at
+--     most what the round may still be paid (round_payable).
+--   - PROVIDER: the share of a verified online payment the payments service distributed to the
+--     round (method ONLINE, payment_id; 0012_payments_api.sql). Written only in a session of
+--     qr_payments (round_settlements_provider_guard); the foreign key to ledger.payments is added
+--     in 0011_payments.sql, where that table is created.
+-- after_close: recorded after the visit closed (a late payment, flagged for the report).
+-- business_day: the business day of the collection at the round's branch (05:00 rule); for a
+-- provider capture the capture instant's (the payments service passes it).
 CREATE TABLE round_settlements (
   tenant_id uuid NOT NULL,
+  id uuid NOT NULL DEFAULT gen_random_uuid(),
   round_id uuid NOT NULL,
   visit_id uuid NOT NULL,
-  -- Mirrors SETTLEMENT_METHODS in @qr/domain.
+  -- Mirrors SETTLEMENT_METHODS in @qr/domain, and ONLINE for the provider's share.
   method text NOT NULL CONSTRAINT round_settlements_method
-    CHECK (method IN ('CASH', 'CARD_TERMINAL', 'OTHER')),
+    CHECK (method IN ('CASH', 'CARD_TERMINAL', 'OTHER', 'ONLINE')),
   amount_minor bigint NOT NULL CHECK (amount_minor > 0),
   reference text CHECK (btrim(reference) <> '' AND char_length(reference) <= 64),
-  source text NOT NULL DEFAULT 'MANUAL' CHECK (source = 'MANUAL'),
+  source text NOT NULL DEFAULT 'MANUAL' CHECK (source IN ('MANUAL', 'PROVIDER')),
+  payment_id uuid,
   after_close boolean NOT NULL DEFAULT false,
-  recorded_by uuid NOT NULL,
+  recorded_by uuid,
   recorded_at timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT round_settlements_once PRIMARY KEY (tenant_id, round_id),
-  FOREIGN KEY (tenant_id, round_id) REFERENCES rounds (tenant_id, id),
+  business_day date NOT NULL,
+  PRIMARY KEY (tenant_id, id),
+  -- A provider share names its payment and no person; a manual record names its person.
+  CONSTRAINT round_settlements_source CHECK (
+    (source = 'PROVIDER') = (payment_id IS NOT NULL)
+    AND (source = 'PROVIDER') = (method = 'ONLINE')
+    AND (source = 'MANUAL') = (recorded_by IS NOT NULL)),
+  -- A payment pays a round at most once (one distribution per capture).
+  CONSTRAINT round_settlements_per_payment UNIQUE (tenant_id, payment_id, round_id),
+  -- The round is one of the row's visit (rounds_in_visit): a collection can never name a round
+  -- of another visit.
+  CONSTRAINT round_settlements_in_visit FOREIGN KEY (tenant_id, visit_id, round_id)
+    REFERENCES rounds (tenant_id, visit_id, id),
   FOREIGN KEY (tenant_id, visit_id) REFERENCES visits (tenant_id, id)
 );
+CREATE INDEX round_settlements_round ON round_settlements (tenant_id, round_id);
 CREATE INDEX round_settlements_visit ON round_settlements (tenant_id, visit_id);
+-- The day-end report (0012_payments_api.sql): one branch's collections of one business day.
+CREATE INDEX round_settlements_day ON round_settlements (tenant_id, business_day);
 ALTER TABLE round_settlements ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON round_settlements USING (tenant_id = (SELECT current_tenant()));
 CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON round_settlements
   FOR EACH ROW EXECUTE FUNCTION reject_change();
+
+-- The business day of a manual record, and the rule that only the payments service writes a
+-- provider share. SECURITY DEFINER: the business day comes from the branch.
+CREATE FUNCTION round_settlements_insert() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog
+AS $$
+BEGIN
+  IF NEW.source = 'PROVIDER' AND session_user <> 'qr_payments' THEN
+    RAISE EXCEPTION 'only the payments service records a provider share'
+      USING ERRCODE = 'insufficient_privilege', CONSTRAINT = 'round_settlements_provider_guard';
+  END IF;
+  IF NEW.business_day IS NULL THEN
+    NEW.business_day := public.business_day(NEW.recorded_at, (
+      SELECT b.time_zone FROM public.rounds AS r
+      JOIN public.branches AS b ON (b.tenant_id, b.id) = (r.tenant_id, r.branch_id)
+      WHERE (r.tenant_id, r.id) = (NEW.tenant_id, NEW.round_id)));
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE TRIGGER insert_rules BEFORE INSERT ON round_settlements
+  FOR EACH ROW EXECUTE FUNCTION round_settlements_insert();
 
 -- What an accepted round is worth: its lines less their voids (nothing before acceptance).
 -- Invoker functions: row-level security of the caller limits them to its tenant.
@@ -479,6 +524,7 @@ $$;
 -- What a round still owes at the till: its value less what was settled. Negative when a settled
 -- round was voided afterwards (a refund is owed). A room charge owes nothing here: once approved
 -- it is owed to the hotel folio (round_room_charge, stage H), never collected at the till.
+-- Stage G adds the refunds back (0011_payments.sql replaces this definition).
 CREATE FUNCTION round_due(round uuid) RETURNS bigint
 LANGUAGE sql STABLE SET search_path = pg_catalog
 AS $$
@@ -848,8 +894,10 @@ CREATE TABLE branch_feed (
   -- NULL until the transaction that wrote the row commits.
   seq bigint CHECK (seq > 0),
   -- Mirrors FEED_KINDS in @qr/domain.
-  kind text NOT NULL CHECK (kind IN ('ROUND', 'TICKET', 'CALL', 'VISIT', 'STATION', 'STOCK')),
-  -- The changed row: a round, ticket, call, visit or station id, or a product id (STOCK).
+  kind text NOT NULL
+    CHECK (kind IN ('ROUND', 'TICKET', 'CALL', 'VISIT', 'STATION', 'STOCK', 'PAYMENT')),
+  -- The changed row: a round, ticket, call, visit, station, payment or refund id, or a product
+  -- id (STOCK).
   entity_id text NOT NULL CHECK (char_length(entity_id) BETWEEN 1 AND 100),
   visit_id uuid,
   station_id uuid,
@@ -929,6 +977,9 @@ BEGIN
       kind := 'STATION'; entity := rec.station_id::text; station := rec.station_id;
     WHEN 'branch_stock_outs' THEN
       kind := 'STOCK'; entity := rec.product_id;
+    -- ledger.payments and ledger.refunds (0011_payments.sql): their state changes.
+    WHEN 'payments', 'refunds' THEN
+      kind := 'PAYMENT'; entity := rec.id::text; visit := rec.visit_id;
   END CASE;
   IF rec.branch_id IS NOT NULL THEN
     INSERT INTO public.branch_feed (tenant_id, branch_id, kind, entity_id, visit_id, station_id)
@@ -1030,19 +1081,25 @@ CREATE TRIGGER closed AFTER UPDATE OF closed_at ON visits
   FOR EACH ROW WHEN (OLD.closed_at IS NULL AND NEW.closed_at IS NOT NULL)
   EXECUTE FUNCTION visit_closed();
 
--- Whether a visit still has work: a round waiting for a decision or a ticket not finished. Open
--- calls do not count: closing the visit closes them (visit_closed). The one definition of the
--- rule; owned by qr_directory, since the cleanup job, which skips busy visits, cannot read rounds
--- or tickets.
+-- Whether a visit still has work: a round waiting for a decision, a ticket not finished, or an
+-- online payment still under way (stage G: CREATED or PENDING, for at most its expiry plus five
+-- minutes, ledger.visit_paying in 0011_payments.sql, so a provider that never answers does not
+-- lock the table for good). Open calls do not count: closing the visit closes them
+-- (visit_closed). The one definition of the rule; owned by qr_directory, since the cleanup job,
+-- which skips busy visits, cannot read rounds or tickets. PL/pgSQL: the ledger function it calls
+-- is created by a later migration.
 CREATE FUNCTION visit_busy(tenant uuid, visit uuid) RETURNS boolean
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog
 AS $$
-  SELECT EXISTS (SELECT 1 FROM public.rounds AS r
+BEGIN
+  RETURN EXISTS (SELECT 1 FROM public.rounds AS r
                  WHERE (r.tenant_id, r.visit_id) = (tenant, visit)
                    AND r.state IN ('AWAITING_STAFF', 'AWAITING_ROOM_APPROVAL', 'AWAITING_PAYMENT'))
       OR EXISTS (SELECT 1 FROM public.tickets AS t
                  WHERE (t.tenant_id, t.visit_id) = (tenant, visit)
                    AND t.state IN ('NEW', 'IN_PROGRESS', 'READY'))
+      OR ledger.visit_paying(tenant, visit);
+END
 $$;
 
 -- A busy visit is never closed, whoever closes it: the guest API (an idle AUTO visit at a new
@@ -1120,6 +1177,8 @@ CREATE POLICY directory_busy ON tickets FOR SELECT TO qr_directory USING (true);
 REVOKE ALL ON FUNCTION feed_change(), feed_assign(), visit_closed(), visit_busy(uuid, uuid),
   visit_close_guard(), feed_purge(integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION visit_busy(uuid, uuid), feed_purge(integer) TO qr_worker;
+-- The feed trigger of the payment tables, which qr_ledger owns (0011_payments.sql).
+GRANT EXECUTE ON FUNCTION feed_change() TO qr_ledger;
 GRANT CREATE ON SCHEMA public TO qr_directory;
 ALTER FUNCTION feed_change() OWNER TO qr_directory;
 ALTER FUNCTION feed_assign() OWNER TO qr_directory;
@@ -1137,7 +1196,7 @@ REVOKE CREATE ON SCHEMA public FROM qr_directory;
 INSERT INTO identity.audited_tables (table_name, key_columns, audited, unaudited) VALUES
   ('rounds', '{id}',
     '{id,state,version,accepted_at,accepted_by,approval_ref,completed_at,ended_at,ended_by,'
-    'end_reason}',
+    'end_reason,end_reason_code}',
     '{tenant_id,visit_id,guest_id,branch_id,area_id,point_id,point_label,menu_id,currency,'
     'request_key,fingerprint,payment_method,settings_version,settings,total_minor,note,created_at,'
     'business_day,number}'),
@@ -1151,9 +1210,10 @@ INSERT INTO identity.audited_tables (table_name, key_columns, audited, unaudited
     '{tenant_id,quantity}'),
   ('line_voids', '{round_id,line_position}',
     '{round_id,line_position,amount_minor,reason,voided_by,voided_at}', '{tenant_id}'),
+  -- Keyed by round (the trail of a round's collections), each entry carrying its own id.
   ('round_settlements', '{round_id}',
-    '{round_id,visit_id,method,amount_minor,reference,source,after_close,recorded_by,'
-    'recorded_at}',
+    '{id,round_id,visit_id,method,amount_minor,reference,source,payment_id,after_close,'
+    'recorded_by,recorded_at,business_day}',
     '{tenant_id}'),
   ('service_calls', '{id}',
     '{id,visit_id,kind,state,version,acknowledged_at,acknowledged_by,done_at,done_by,withdrawn_at}',

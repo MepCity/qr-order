@@ -13,3 +13,4 @@ export * from './staff.js';
 export * from './password-policy.js';
 export * from './structure.js';
 export * from './operations.js';
+export * from './online-payment.js';

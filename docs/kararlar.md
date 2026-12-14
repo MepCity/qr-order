@@ -277,3 +277,19 @@ Zaman aşımına uğrayan iade isteği başarısız sayılıp yeniden gönderili
 ## 54 · Gerçek sağlayıcı uyarlamaları test ortamı kimlik bilgisini bekler; bahşiş ertelendi
 
 Belgeden yazılıp kendi örnek yanıtlarımızla sınanan bir iyzico ya da PayTR uyarlaması çalıştığını kanıtlamaz ve zorunlu alıcı alanları (kişisel veri) sözleşmeyle netleşir. Karar: G aşaması simülatörle tamamlanır; G4 (gerçek uyarlamalar) işletme sahibinin test hesabı açmasını bekler. Bahşiş, sağlayıcıdaki sepet kalemi ve iade sırası soruları netleşene kadar kapsam dışıdır.
+
+## 55 · Sağlayıcının doğruladığı tutar tahsil edilmiş tutardır
+
+İlk tasarımda istenenden farklı tutar ya da para birimiyle gelen tahsil yalnız bulgu yazıyor, ödeme `PENDING` kalıyordu: sağlayıcının elindeki para hiçbir defterde görünmüyor, iadesi de açılamıyordu. Karar: doğrulanmış tahsil her zaman `CAPTURED` yazılır; `captured_minor` sağlayıcının tutarıdır, istenen tutar ayrıca saklanır. Fazla gelirse kapsam en çok istenen kadar ödenir; eksik gelirse ön ödemede hiçbir şey tura yazılmaz ve tur sistemce reddedilir (`PAYMENT_FAILED`), diğer kapsamlarda gelen tutar özgün kapsama eskiden yeniye yazılır; para birimi farklıysa hiçbir şey yazılmaz. Yazılmayan her kuruş otomatik iade edilir ve her farka `AMOUNT_MISMATCH` ya da `CURRENCY_MISMATCH` bulgusu düşer. Değişmez artık `tahsil edilen = tahsil satırları + dağıtılmamış`.
+
+## 56 · Ödemenin yol açtığı her bekleme bitiş + 5 dakikayla sınırlıdır
+
+Sağlayıcı hiç yanıt vermezse ödeme `PENDING` kalıyor, ayırmaları süresiz sayılıyordu: ön ödemeli tur bekliyor, ziyaret kapanmıyor, yeni misafir `TABLE_BUSY` alıyor, elle tahsil zorlama istiyordu. Karar: bitiş zamanı + 5 dakikadan sonra ödeme `PENDING` kalsa da ayırmaları hiçbir hesapta sayılmaz (`round_held`, `visit_paying`, `PAYMENT_IN_PROGRESS` retleri). Sınır içinde ödemesi kalmayan ya da `timeoutMinutes + 5` dakikada hiç ödeme başlatılmamış ön ödemeli tur, ödeme hizmetinin `expire_prepaid_rounds` adımıyla `PAYMENT_TIMEOUT` nedeniyle reddedilir (`SKIP LOCKED`, tekrar çağrılması zararsız). Sonra gelen tahsil tamamen iade edilir. Bunun sonucu olarak ön ödemeli turun kasada ödenmesi de bu süreyle sınırlıdır.
+
+## 57 · Ödemeden yalnız onu başlatan misafir vazgeçer; sağlayıcıdaki ödeme yalnız sorularak biter
+
+Masadaki her misafir başkasının ödemesini iptal edebiliyordu; sağlayıcı sayfasında ödenmiş bir ödeme de "vazgeçildi" yazılabiliyordu. Karar: vazgeçme yalnız ödemeyi başlatan oturuma açıktır, başkası 404 alır. `CREATED` ödeme hemen `CANCELLED` olur (ön ödemeli tur `PAYMENT_CANCELLED` ile reddedilir). `PENDING` ödemede yalnız istek yazılır ve misafire "vazgeçme istendi" gösterilir; ödeme hizmeti sağlayıcıya sorar, ödenmemişse oturumu kapatıp `CANCELLED` yazar, ödenmişse normal tahsil işlenir.
+
+## 58 · Simülatör ve canlı hesaplar platform anahtarıyla açılır
+
+Simülatör her ortamda seçilebiliyordu; üretimde bir işletmenin simülatörle "tahsil" etmesi önlenmeliydi. Karar: iki platform anahtarı vardır, `payments.liveEnabled` ve `payments.simulatorEnabled`; ikisi de varsayılan kapalıdır ve yalnız `qr_platform` değiştirir. Anahtar hesabın yazılmasında, misafirin ödeme başlatmasında (kapalıysa `ONLINE_DISABLED`) ve ödeme hizmetinin iş almasında denetlenir; hizmet kapalı hesabın işini almaz, raporlar (`BLOCKED`). Böyle bir hesabın ödemesi kasadan iade edilir. Yerel laboratuvar, testler ve demo simülatörü açıkça açar.

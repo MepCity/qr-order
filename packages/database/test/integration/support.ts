@@ -10,15 +10,19 @@ import {
 /**
  * The lab (scripts/lab.mjs) provides a disposable cluster with the roles already provisioned and
  * the migration window closed: QR_TEST_SUPERUSER and QR_TEST_OWNER point at its qr_demo database,
- * QR_DEMO_DATABASE is the runtime role, QR_STAFF_DATABASE the staff role and QR_MAILER_DATABASE
- * the mail role. Each test file works
- * in scratch databases of its own.
+ * QR_DEMO_DATABASE is the runtime role, QR_STAFF_DATABASE the staff role, QR_MAILER_DATABASE
+ * the mail role, QR_PAYMENTS_DATABASE the payments service, QR_HOOKS_DATABASE the notification
+ * endpoint and QR_WORKER_DATABASE the cleanup job. Each test file works in scratch databases of
+ * its own.
  */
 const superuser = process.env.QR_TEST_SUPERUSER;
 const owner = process.env.QR_TEST_OWNER;
 const runtime = process.env.QR_DEMO_DATABASE;
 const staff = process.env.QR_STAFF_DATABASE;
 const mailer = process.env.QR_MAILER_DATABASE;
+const payments = process.env.QR_PAYMENTS_DATABASE;
+const hooks = process.env.QR_HOOKS_DATABASE;
+const worker = process.env.QR_WORKER_DATABASE;
 if (
   process.env.QR_MODE !== 'local' ||
   !superuser ||
@@ -26,6 +30,9 @@ if (
   !runtime ||
   !staff ||
   !mailer ||
+  !payments ||
+  !hooks ||
+  !worker ||
   new URL(superuser).hostname !== '127.0.0.1'
 )
   throw Error('Use pnpm verify');
@@ -42,6 +49,9 @@ export interface Scratch {
   readonly runtime: string;
   readonly staff: string;
   readonly mailer: string;
+  readonly payments: string;
+  readonly hooks: string;
+  readonly worker: string;
   readonly superuser: string;
   drop(): Promise<void>;
 }
@@ -67,6 +77,9 @@ export async function scratchDatabase(): Promise<Scratch> {
     runtime: at(runtime as string, name),
     staff: at(staff as string, name),
     mailer: at(mailer as string, name),
+    payments: at(payments as string, name),
+    hooks: at(hooks as string, name),
+    worker: at(worker as string, name),
     superuser: at(superuser as string, name),
     drop: () =>
       asSuperuser('qr_demo', (client) => client.query(`DROP DATABASE ${name} WITH (FORCE)`)).then(

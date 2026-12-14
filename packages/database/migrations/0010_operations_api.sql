@@ -20,7 +20,7 @@
 -- Permissions (identity) and shared helpers
 
 -- Mirrors `can` in @qr/domain; replaces the version of 0006_identity.sql with the actions of
--- stage E.
+-- stage E and the payment actions of stage G (docs/tahsilat.md "Yetkiler").
 CREATE OR REPLACE FUNCTION identity.permits(role text, action text) RETURNS boolean
 LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path = pg_catalog, pg_temp
 AS $$
@@ -36,6 +36,9 @@ AS $$
     WHEN 'menu.write' THEN role IN ('OWNER', 'MANAGER')
     WHEN 'staff.manage' THEN role = 'OWNER'
     WHEN 'audit.read' THEN role = 'OWNER'
+    WHEN 'payments.read' THEN role IN ('OWNER', 'MANAGER')
+    WHEN 'payments.refund' THEN role IN ('OWNER', 'MANAGER')
+    WHEN 'payments.configure' THEN role = 'OWNER'
   END, false)
 $$;
 -- qr_owner: the functions below ask the live session themselves.
@@ -161,7 +164,7 @@ AS $$
     'totalMinor', rnd.total_minor, 'note', rnd.note, 'createdAt', rnd.created_at,
     'acceptedAt', rnd.accepted_at, 'acceptedBy', rnd.accepted_by,
     'approvalRef', rnd.approval_ref, 'completedAt', rnd.completed_at, 'endedAt', rnd.ended_at,
-    'endedBy', rnd.ended_by, 'endReason', rnd.end_reason)
+    'endedBy', rnd.ended_by, 'endReason', rnd.end_reason, 'endReasonCode', rnd.end_reason_code)
 $$;
 
 CREATE FUNCTION operations_ticket_json(tkt public.tickets) RETURNS jsonb
@@ -447,19 +450,27 @@ END
 $$;
 
 -- The manual "collected at the till" record (orders.settle): source MANUAL, never a payment
--- integration (stage G records provider results under its own source). For a round waiting for
--- payment it is the one way to ACCEPTED here; for an accepted or completed round it records the
--- bill being paid, also after the visit closed (after_close, a late payment). The amount must be
--- exactly what the round owes now (its total while waiting for payment); one record per round.
+-- integration (the payments service records provider shares, 0012_payments_api.sql). For a
+-- round waiting for payment it is the one way to ACCEPTED here and must be the round's whole
+-- total (a prepayment is never partial); for an accepted or completed round it records part or
+-- all of what the round may still be paid (round_payable, 0011_payments.sql), also after the
+-- visit closed (after_close, a late payment). Checked in this order:
+--   - nothing left to pay: round_settlements_nothing_due (NOTHING_DUE), whatever the amount;
+--   - an online payment holds part of the round (ledger.payment_holds):
+--     round_settlements_payment_in_progress (PAYMENT_IN_PROGRESS), unless `force`: the record
+--     is written and, should the online payment still be captured, its share finds nothing to
+--     pay and is refunded automatically (docs/tahsilat.md "Çakışmalar");
+--   - amount outside 1 … payable (exactly the total while waiting for payment):
+--     round_settlements_amount (AMOUNT_MISMATCH).
 -- A room charge is owed to the folio, not the till: refused (round_settlements_room_charge).
 CREATE FUNCTION record_manual_settlement(round uuid, expected_version integer, pay_method text,
-  amount bigint, ref text DEFAULT NULL) RETURNS jsonb
+  amount bigint, ref text DEFAULT NULL, force boolean DEFAULT false) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog
 AS $$
 DECLARE
   actor uuid := public.operations_actor('orders.settle');
   rnd public.rounds%ROWTYPE;
-  due bigint;
+  payable bigint;
   late boolean;
 BEGIN
   PERFORM public.operations_write_check(expected_version);
@@ -482,21 +493,24 @@ BEGIN
     RAISE EXCEPTION 'a room charge is posted to the room, not settled at the till'
       USING ERRCODE = 'check_violation', CONSTRAINT = 'round_settlements_room_charge';
   END IF;
-  -- Checked before the amount: once settled the round owes nothing, and "already settled" is
-  -- the clearer answer to a second record than "the amount is wrong".
-  IF EXISTS (SELECT 1 FROM public.round_settlements AS x
-             WHERE (x.tenant_id, x.round_id) = (rnd.tenant_id, rnd.id)) THEN
-    RAISE EXCEPTION 'the round is already settled'
-      USING ERRCODE = 'unique_violation', CONSTRAINT = 'round_settlements_once';
+  -- Checked before the amount: a round that owes nothing says so, whatever the amount.
+  payable := public.round_payable(rnd.id);
+  IF payable <= 0 THEN
+    RAISE EXCEPTION 'the round has nothing left to pay'
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'round_settlements_nothing_due';
+  END IF;
+  -- Holds change only under the visit lock this transaction holds (operations_hold_round).
+  IF NOT coalesce(force, false) AND ledger.round_held(rnd.tenant_id, rnd.id) > 0 THEN
+    RAISE EXCEPTION 'an online payment of this round is in progress'
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'round_settlements_payment_in_progress';
+  END IF;
+  IF amount IS NULL OR amount <= 0 OR amount > payable
+     OR (rnd.state = 'AWAITING_PAYMENT' AND amount <> payable) THEN
+    RAISE EXCEPTION 'the amount must be at most what the round may still be paid (%)', payable
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'round_settlements_amount';
   END IF;
   late := EXISTS (SELECT 1 FROM public.visits AS v
                   WHERE v.id = rnd.visit_id AND v.closed_at IS NOT NULL);
-  due := CASE rnd.state WHEN 'AWAITING_PAYMENT' THEN rnd.total_minor
-         ELSE public.round_due(rnd.id) END;
-  IF amount IS DISTINCT FROM due OR due <= 0 THEN
-    RAISE EXCEPTION 'the amount must be what the round owes (%)', due
-      USING ERRCODE = 'check_violation', CONSTRAINT = 'round_settlements_amount';
-  END IF;
   INSERT INTO public.round_settlements (tenant_id, round_id, visit_id, method, amount_minor,
     reference, after_close, recorded_by)
   VALUES (rnd.tenant_id, rnd.id, rnd.visit_id, pay_method, amount, ref, late, actor);
@@ -1174,8 +1188,27 @@ BEGIN
 END
 $$;
 
--- One bill: its rounds with lines, voids, tickets and settlement, what each guest session
--- ordered, its calls and what is due.
+-- One bill: its rounds with lines, voids, tickets and settlements, what each guest session
+-- ordered, its calls and what is due. Per round: dueMinor (round_due, refunds included since
+-- stage G), payableMinor (round_payable), heldMinor (held by online payments under way),
+-- `settlements` (every collection, oldest first) and `settlement` (the oldest, as in stage E).
+-- One collection of a round (round_settlements), with the flags of the report: voided after it
+-- was settled, or by the same person.
+CREATE FUNCTION operations_settlement_json(s public.round_settlements) RETURNS jsonb
+LANGUAGE sql STABLE SET search_path = pg_catalog
+AS $$
+  SELECT jsonb_build_object('id', s.id, 'method', s.method, 'amountMinor', s.amount_minor,
+    'reference', s.reference, 'source', s.source, 'paymentId', s.payment_id,
+    'afterClose', s.after_close, 'recordedBy', s.recorded_by, 'recordedAt', s.recorded_at,
+    'businessDay', s.business_day,
+    'voidedAfter', EXISTS (SELECT 1 FROM public.line_voids AS v
+      WHERE (v.tenant_id, v.round_id) = (s.tenant_id, s.round_id)
+        AND v.voided_at >= s.recorded_at),
+    'sameActorVoided', EXISTS (SELECT 1 FROM public.line_voids AS v
+      WHERE (v.tenant_id, v.round_id) = (s.tenant_id, s.round_id)
+        AND v.voided_by = s.recorded_by))
+$$;
+
 CREATE FUNCTION visit_detail(visit uuid) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog
 AS $$
@@ -1191,9 +1224,12 @@ BEGIN
     'visit', public.operations_visit_json(vis),
     'spendMinor', public.visit_spend(vis.id),
     'dueMinor', public.visit_due(vis.id),
+    'payableMinor', public.visit_payable(vis.id),
     'roomChargeMinor', public.visit_room_charge(vis.id),
     'rounds', coalesce((SELECT jsonb_agg(public.operations_round_json(r) || jsonb_build_object(
         'dueMinor', public.round_due(r.id),
+        'payableMinor', public.round_payable(r.id),
+        'heldMinor', ledger.round_held(r.tenant_id, r.id),
         'roomChargeMinor', public.round_room_charge(r.id),
         'lines', (SELECT jsonb_agg(public.operations_line_json(l) ORDER BY l.position)
                   FROM public.lines AS l WHERE (l.tenant_id, l.round_id) = (r.tenant_id, r.id)),
@@ -1201,19 +1237,14 @@ BEGIN
                     ORDER BY t.created_at, t.id)
                   FROM public.tickets AS t
                   WHERE (t.tenant_id, t.round_id) = (r.tenant_id, r.id)), '[]'),
-        'settlement', (SELECT jsonb_build_object('method', s.method,
-                    'amountMinor', s.amount_minor, 'reference', s.reference, 'source', s.source,
-                    'afterClose', s.after_close, 'recordedBy', s.recorded_by,
-                    'recordedAt', s.recorded_at,
-                    -- Flagged for the report: voided after it was settled, or by the same person.
-                    'voidedAfter', EXISTS (SELECT 1 FROM public.line_voids AS v
-                      WHERE (v.tenant_id, v.round_id) = (s.tenant_id, s.round_id)
-                        AND v.voided_at >= s.recorded_at),
-                    'sameActorVoided', EXISTS (SELECT 1 FROM public.line_voids AS v
-                      WHERE (v.tenant_id, v.round_id) = (s.tenant_id, s.round_id)
-                        AND v.voided_by = s.recorded_by))
+        'settlement', (SELECT public.operations_settlement_json(s)
                   FROM public.round_settlements AS s
-                  WHERE (s.tenant_id, s.round_id) = (r.tenant_id, r.id)))
+                  WHERE (s.tenant_id, s.round_id) = (r.tenant_id, r.id)
+                  ORDER BY s.recorded_at, s.id LIMIT 1),
+        'settlements', coalesce((SELECT jsonb_agg(public.operations_settlement_json(s)
+                    ORDER BY s.recorded_at, s.id)
+                  FROM public.round_settlements AS s
+                  WHERE (s.tenant_id, s.round_id) = (r.tenant_id, r.id)), '[]'))
         ORDER BY r.created_at, r.id)
       FROM public.rounds AS r WHERE (r.tenant_id, r.visit_id) = (vis.tenant_id, vis.id)), '[]'),
     'guests', coalesce((SELECT jsonb_agg(jsonb_build_object('guestId', g.guest_id,
@@ -1326,6 +1357,7 @@ AS $$
       WHERE (v.tenant_id, v.round_id) = (rnd.tenant_id, rnd.id)), 0),
     'createdAt', rnd.created_at,
     'reason', CASE WHEN rnd.state IN ('REJECTED', 'CANCELLED') THEN rnd.end_reason END,
+    'reasonCode', rnd.end_reason_code,
     'lines', (SELECT jsonb_agg(jsonb_build_object('position', l.position, 'name', l.name,
         'quantity', l.quantity, 'unitMinor', l.unit_minor, 'voided', EXISTS (
           SELECT 1 FROM public.line_voids AS v
@@ -1342,8 +1374,9 @@ AS $$
     'state', cal.state, 'createdAt', cal.created_at, 'acknowledgedAt', cal.acknowledged_at)
 $$;
 
--- Changes whenever anything the guest's answer shows changes: round and ticket versions, and the
--- visit's calls still open or acknowledged (a call that ends drops out of the set). Calls are the
+-- Changes whenever anything the guest's answer shows changes: round and ticket versions, the
+-- visit's calls still open or acknowledged (a call that ends drops out of the set), and since
+-- stage G the visit's payments and their versions (ledger.guest_payments_token). Calls are the
 -- table's, not the session's: any session of the visit sees them, as guest_create_call returns
 -- the visit's open call of a kind and guest_withdraw_call takes back any call of the visit; no
 -- other visit's call is ever counted. The API's ETag, cheap enough to answer a poll with 304
@@ -1367,7 +1400,8 @@ BEGIN
     SELECT string_agg(c.id::text || '.' || c.version, ',' ORDER BY c.created_at, c.id)
     FROM public.service_calls AS c
     WHERE (c.tenant_id, c.visit_id) = (me.tenant_id, me.visit_id)
-      AND c.state IN ('OPEN', 'ACKNOWLEDGED')), ''));
+      AND c.state IN ('OPEN', 'ACKNOWLEDGED')), '')
+    || '|' || ledger.guest_payments_token(me.tenant_id, me.visit_id));
 END
 $$;
 
@@ -1392,7 +1426,9 @@ BEGIN
 END
 $$;
 
--- The guest takes back its own round while it still waits (AWAITING_* → WITHDRAWN).
+-- The guest takes back its own round while it still waits (AWAITING_* → WITHDRAWN), unless an
+-- online payment holds part of it (rounds_payment_in_progress, PAYMENT_IN_PROGRESS): the guest
+-- gives up the payment first (docs/tahsilat.md "Çakışmalar").
 CREATE FUNCTION guest_withdraw_round(session_hash text, round uuid) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog
 AS $$
@@ -1413,6 +1449,10 @@ BEGIN
   SELECT * INTO rnd FROM public.rounds AS x WHERE x.id = round FOR NO KEY UPDATE;
   IF NOT public.round_transition_allowed(rnd.state, 'WITHDRAWN') THEN
     PERFORM public.operations_transition_error('rounds', rnd.state, 'withdraw');
+  END IF;
+  IF ledger.round_held(rnd.tenant_id, rnd.id) > 0 THEN
+    RAISE EXCEPTION 'an online payment of this round is in progress'
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'rounds_payment_in_progress';
   END IF;
   UPDATE public.rounds AS x SET state = 'WITHDRAWN', ended_at = now()
   WHERE x.id = round RETURNING * INTO rnd;
@@ -1502,6 +1542,7 @@ REVOKE ALL ON FUNCTION round_transition_allowed(text, text), ticket_transition_a
   call_transition_allowed(text, text), guest_round_status(text, text[]),
   business_day(timestamptz, text), stations_guard(), station_routes_guard(),
   branches_default_station(), route_station(uuid, uuid, uuid, text), round_business_day(),
+  round_settlements_insert(),
   round_transition(), ticket_transition(), ticket_items_guard(), round_value(uuid),
   round_due(uuid), round_room_charge(uuid), visit_due(uuid), visit_room_charge(uuid),
   visit_spend(uuid), service_call_transition(), lines_stock_check(),
@@ -1514,7 +1555,7 @@ REVOKE ALL ON FUNCTION round_transition_allowed(text, text), ticket_transition_a
   feed_head(uuid), operations_round_json(rounds), operations_ticket_json(tickets),
   operations_call_json(service_calls), operations_visit_json(visits),
   operations_station_json(stations), operations_line_json(lines),
-  operations_ticket_card(tickets),
+  operations_ticket_card(tickets), operations_settlement_json(round_settlements),
   operations_void_items(uuid, uuid[], integer[], text, uuid, boolean),
   operations_hold_round(uuid, integer, boolean), operations_hold_ticket(uuid, integer),
   operations_hold_call(uuid, integer), guest_session(text), guest_live_session(text),
@@ -1525,7 +1566,7 @@ GRANT EXECUTE ON FUNCTION call_transition_allowed(text, text) TO qr_directory;
 -- qr_staff: the staff API.
 GRANT EXECUTE ON FUNCTION accept_round(uuid, integer), reject_round(uuid, integer, text),
   cancel_round(uuid, integer, text),
-  record_manual_settlement(uuid, integer, text, bigint, text),
+  record_manual_settlement(uuid, integer, text, bigint, text, boolean),
   approve_room_round(uuid, integer, text), advance_ticket(uuid, integer),
   revert_ticket(uuid, integer), cancel_ticket(uuid, integer, text),
   void_ticket_item(uuid, integer, integer, text), acknowledge_call(uuid, integer),

@@ -3,9 +3,11 @@ import {
   PAYMENT_METHODS,
   SETTINGS_DEFAULTS,
   SETTINGS_LEVELS,
+  PAYMENT_SETTINGS_DEFAULTS,
   checkSettingsWrite,
   orderingState,
   parseSettingsDocument,
+  resolvePaymentSettings,
   resolveSettings,
   type SettingsDocument,
   type SettingsLayer,
@@ -360,6 +362,65 @@ describe('checkSettingsWrite', () => {
         document: { ordering: { enabled: false } },
         ancestors: [tenant],
         capabilities: [],
+      }),
+    ).toEqual([]);
+  });
+});
+
+describe('online payment settings (stage G)', () => {
+  const capabilities = ['ONLINE', 'PAY_LATER', 'ROOM_CHARGE'] as const;
+
+  it('parse within their bounds only', () => {
+    const document = { payment: { online: true, minAmountMinor: 500, timeoutMinutes: 10 } };
+    expect(parseSettingsDocument(document)).toEqual({ ok: true, document });
+    for (const payment of [
+      { online: 'yes' },
+      { minAmountMinor: 0 },
+      { minAmountMinor: 10_000_001 },
+      { minAmountMinor: 1.5 },
+      { timeoutMinutes: 4 },
+      { timeoutMinutes: 31 },
+    ])
+      expect(parseSettingsDocument({ payment }).ok).toBe(false);
+  });
+
+  it('are off by default, on only where no level turns them off', () => {
+    expect(resolvePaymentSettings([])).toEqual(PAYMENT_SETTINGS_DEFAULTS);
+    expect(PAYMENT_SETTINGS_DEFAULTS.online).toBe(false);
+    const on = layer('TENANT', { payment: { online: true, minAmountMinor: 200 } });
+    expect(resolvePaymentSettings([on])).toMatchObject({ online: true, minAmountMinor: 200 });
+    expect(
+      resolvePaymentSettings([
+        on,
+        layer('BRANCH', { payment: { timeoutMinutes: 20 } }),
+        layer('POINT', { payment: { minAmountMinor: 1000 } }),
+      ]),
+    ).toEqual({ online: true, minAmountMinor: 1000, timeoutMinutes: 20 });
+    expect(
+      resolvePaymentSettings([
+        layer('TENANT', { payment: { online: false } }),
+        layer('POINT', { payment: { online: true } }),
+      ]).online,
+    ).toBe(false);
+    expect(Object.isFrozen(resolvePaymentSettings([on]))).toBe(true);
+  });
+
+  it('cannot be turned back on beneath a level that turned them off', () => {
+    const off = layer('TENANT', { payment: { online: false } });
+    expect(
+      checkSettingsWrite({
+        level: 'BRANCH',
+        document: { payment: { online: true } },
+        ancestors: [off],
+        capabilities,
+      }),
+    ).toEqual([{ code: 'REOPENS_PARENT' }]);
+    expect(
+      checkSettingsWrite({
+        level: 'BRANCH',
+        document: { payment: { online: false, timeoutMinutes: 5 } },
+        ancestors: [off],
+        capabilities,
       }),
     ).toEqual([]);
   });

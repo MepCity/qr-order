@@ -8,7 +8,9 @@ export const trOpsErrors = {
   'error.INVALID_TRANSITION': 'Kayıt bulunduğu durumdan bu işleme geçemez.',
   'error.ROOM_CHARGE': 'Oda hesabı turu kasadan elle tahsil edilemez.',
   'error.AMOUNT_MISMATCH': 'Tahsilat tutarı turun kalan borcuna eşit olmalıdır.',
-  'error.ALREADY_SETTLED': 'Bu tur zaten tahsil edilmiş.',
+  'error.NOTHING_DUE': 'Bu turun ödenecek borcu kalmadı.',
+  'error.PAYMENT_IN_PROGRESS':
+    'Bu tur için süren bir çevrim içi ödeme var. Sonucunu bekleyin ya da zorlayarak kaydedin.',
   'error.ALREADY_VOIDED': 'Bu kalem zaten iptal edilmiş.',
   'error.VISIT_BUSY': 'Bekleyen tur veya tamamlanmamış fiş varken adisyon kapatılamaz.',
   'error.VISIT_CLOSED': 'Bu adisyon zaten kapalı.',

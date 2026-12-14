@@ -2,6 +2,7 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { describe, expect, it } from 'vitest';
 import { fromBodyParserError, toErrorResponse } from '../../src/error-response.js';
 import { ApiError } from '../../src/errors.js';
+import { mapGuestOpError } from '../../src/guest-operations.js';
 
 describe('toErrorResponse', () => {
   it('keeps the code in message and adds details only when present', () => {
@@ -83,5 +84,16 @@ describe('fromBodyParserError', () => {
     expect(fromBodyParserError(error)).toBe(error);
     const serverSide = Object.assign(new Error('x'), { type: 'x', status: 500 });
     expect(fromBodyParserError(serverSide)).toBe(serverSide);
+  });
+});
+
+describe('mapGuestOpError', () => {
+  it('answers a withdrawal refused by an online payment in progress with 409 PAYMENT_IN_PROGRESS', () => {
+    const mapped = mapGuestOpError({ code: '23514', constraint: 'rounds_payment_in_progress' });
+    expect(mapped).toBeInstanceOf(ApiError);
+    expect(toErrorResponse(mapped).body).toEqual({
+      statusCode: 409,
+      message: 'PAYMENT_IN_PROGRESS',
+    });
   });
 });

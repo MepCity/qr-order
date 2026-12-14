@@ -88,7 +88,9 @@ const KNOWN_CONSTRAINTS: Readonly<Record<string, ApiError>> = {
   round_settlements_method: new ApiError(422, 'INVALID_METHOD'),
   round_settlements_room_charge: new ApiError(409, 'ROOM_CHARGE'),
   round_settlements_amount: new ApiError(409, 'AMOUNT_MISMATCH'),
-  round_settlements_once: new ApiError(409, 'ALREADY_SETTLED'),
+  // Stage G (0010 as amended): nothing left to collect, or an online payment holds the round.
+  round_settlements_nothing_due: new ApiError(409, 'NOTHING_DUE'),
+  round_settlements_payment_in_progress: new ApiError(409, 'PAYMENT_IN_PROGRESS'),
   ticket_items_voided: new ApiError(409, 'ALREADY_VOIDED'),
   visits_busy: new ApiError(409, 'VISIT_BUSY'),
   visits_closed: new ApiError(409, 'VISIT_CLOSED'),

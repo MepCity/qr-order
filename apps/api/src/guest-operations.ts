@@ -81,7 +81,7 @@ async function guestSessionHash(db: PoolClient, p: Point, auth?: string): Promis
   return sha256Hex(auth.slice(7));
 }
 
-function mapGuestOpError(error: unknown): unknown {
+export function mapGuestOpError(error: unknown): unknown {
   if (typeof error !== 'object' || error === null) return error;
   const { code, constraint } = error as { code?: unknown; constraint?: unknown };
   if (typeof code !== 'string') return error;
@@ -91,6 +91,8 @@ function mapGuestOpError(error: unknown): unknown {
   if (constraint === 'rounds_transition' || constraint === 'service_calls_transition') {
     return conflict('INVALID_TRANSITION');
   }
+  // Withdrawing a round an online payment still holds (within its bound, decision 56).
+  if (constraint === 'rounds_payment_in_progress') return conflict('PAYMENT_IN_PROGRESS');
   if (constraint === 'operations_read_committed') {
     return new ApiError(409, 'TRY_AGAIN', undefined, 1);
   }

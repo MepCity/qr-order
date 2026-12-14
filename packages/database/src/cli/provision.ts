@@ -27,14 +27,17 @@ const runtime = process.env.QR_RUNTIME_PASSWORD;
 const worker = process.env.QR_WORKER_PASSWORD;
 const staff = process.env.QR_STAFF_PASSWORD;
 const mailer = process.env.QR_MAILER_PASSWORD;
+const payments = process.env.QR_PAYMENTS_PASSWORD;
+const hooks = process.env.QR_HOOKS_PASSWORD;
 if (
   !url ||
   !URL.canParse(url) ||
-  (!closing && (!owner || !runtime || !worker || !staff || !mailer))
+  (!closing && (!owner || !runtime || !worker || !staff || !mailer || !payments || !hooks))
 ) {
   console.error(
     'Set QR_PROVISION_DATABASE (superuser), QR_OWNER_PASSWORD, QR_RUNTIME_PASSWORD, ' +
-      'QR_WORKER_PASSWORD, QR_STAFF_PASSWORD and QR_MAILER_PASSWORD.',
+      'QR_WORKER_PASSWORD, QR_STAFF_PASSWORD, QR_MAILER_PASSWORD, QR_PAYMENTS_PASSWORD and ' +
+      'QR_HOOKS_PASSWORD.',
   );
   process.exit(2);
 }
@@ -59,6 +62,8 @@ try {
       worker: worker ?? '',
       staff: staff ?? '',
       mailer: mailer ?? '',
+      payments: payments ?? '',
+      hooks: hooks ?? '',
     });
     await provisionDatabase(client, decodeURIComponent(target.pathname.slice(1)));
   }

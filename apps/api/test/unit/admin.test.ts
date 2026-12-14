@@ -279,7 +279,11 @@ describe('staff permission and error mapping', () => {
     [{ code: '22023', constraint: 'round_settlements_method' }, '422 INVALID_METHOD'],
     [{ code: '23514', constraint: 'round_settlements_room_charge' }, '409 ROOM_CHARGE'],
     [{ code: '23514', constraint: 'round_settlements_amount' }, '409 AMOUNT_MISMATCH'],
-    [{ code: '23505', constraint: 'round_settlements_once' }, '409 ALREADY_SETTLED'],
+    [{ code: '23514', constraint: 'round_settlements_nothing_due' }, '409 NOTHING_DUE'],
+    [
+      { code: '23514', constraint: 'round_settlements_payment_in_progress' },
+      '409 PAYMENT_IN_PROGRESS',
+    ],
     [{ code: '23514', constraint: 'ticket_items_voided' }, '409 ALREADY_VOIDED'],
     [{ code: '23514', constraint: 'visits_busy' }, '409 VISIT_BUSY'],
     [{ code: '23514', constraint: 'visits_closed' }, '409 VISIT_CLOSED'],

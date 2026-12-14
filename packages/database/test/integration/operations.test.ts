@@ -184,8 +184,9 @@ describe('the database rules match @qr/domain', () => {
       `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint
        WHERE conname = 'round_settlements_method'`,
     );
+    // The manual methods, and ONLINE for the provider shares of stage G (0009 as amended).
     expect(methods.rows[0]!.def.match(/'[A-Z_]+'/g)).toEqual(
-      SETTLEMENT_METHODS.map((m) => `'${m}'`),
+      [...SETTLEMENT_METHODS, 'ONLINE'].map((m) => `'${m}'`),
     );
   });
 
@@ -387,12 +388,13 @@ describe('rounds', () => {
       acceptedBy: ids.manager,
     });
     expect(await ticketsOf(round)).toHaveLength(2);
-    // A second record is refused as such, before the amount is looked at (once settled the
-    // round owes nothing, so any amount would also be wrong: the clearer answer wins).
+    // A second record is refused before the amount is looked at: since stage G a round may be
+    // collected in parts, and one that owes nothing has nothing left to collect (the clearer
+    // answer wins over a wrong amount).
     for (const amount of [25000, 0, 1])
       expect(await failure(settle(as.manager, 2, amount))).toEqual({
-        code: '23505',
-        constraint: 'round_settlements_once',
+        code: '23514',
+        constraint: 'round_settlements_nothing_due',
       });
     const detail = await op(staff, as.manager, 'visit_detail($1)', [g.visit]);
     const mine = detail.rounds.find((r: Json) => r.id === round);
@@ -1180,7 +1182,7 @@ describe('every operations function refuses other tenants, other roles and other
       action: 'orders.void',
       call: (c) => ["cancel_round($1, $2, 'x')", [c.accepted, c.acceptedVersion]],
     },
-    'record_manual_settlement(uuid,integer,text,bigint,text)': {
+    'record_manual_settlement(uuid,integer,text,bigint,text,boolean)': {
       action: 'orders.settle',
       call: (c) => ["record_manual_settlement($1, 1, 'CASH', 5000)", [c.online]],
     },

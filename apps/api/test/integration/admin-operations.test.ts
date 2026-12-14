@@ -370,7 +370,8 @@ describe('admin operations: rounds, tickets, boards, visits, calls and feed', ()
     expect(settleRoom.status).toBe(409);
     expect(settleRoom.data.message).toBe('ROOM_CHARGE');
 
-    // Settlement on r2 (ONLINE): wrong amount -> 409 AMOUNT_MISMATCH, right -> 200, second -> 409 ALREADY_SETTLED.
+    // Settlement on r2 (ONLINE): wrong amount -> 409 AMOUNT_MISMATCH, right -> 200, second -> 409 NOTHING_DUE
+    // (stage G: a round may be collected in parts; one fully collected has nothing left to collect).
     const wrongAmt = await adminCall(api, 'POST', `rounds/${r2.data.id}/settlement`, {
       cookie: manager,
       headers: { 'If-Match': '"1"' },
@@ -390,16 +391,16 @@ describe('admin operations: rounds, tickets, boards, visits, calls and feed', ()
       headers: { 'If-Match': '"2"' },
       body: { method: 'CASH', amountMinor: 18000 },
     });
-    // The settlement is checked before the amount: a settled round says so, whatever the amount.
+    // What is left is checked before the amount: a settled round says so, whatever the amount.
     expect(settledTwice.status).toBe(409);
-    expect(settledTwice.data.message).toBe('ALREADY_SETTLED');
+    expect(settledTwice.data.message).toBe('NOTHING_DUE');
     const settledTwiceOther = await adminCall(api, 'POST', `rounds/${r2.data.id}/settlement`, {
       cookie: manager,
       headers: { 'If-Match': '"2"' },
       body: { method: 'CASH', amountMinor: 1 },
     });
     expect(settledTwiceOther.status).toBe(409);
-    expect(settledTwiceOther.data.message).toBe('ALREADY_SETTLED');
+    expect(settledTwiceOther.data.message).toBe('NOTHING_DUE');
 
     // Station board shows live tickets; advance r1 ticket to IN_PROGRESS.
     const board = await adminCall(api, 'GET', `branches/${fx.branchId}/board`, { cookie: staff });

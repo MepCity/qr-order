@@ -269,3 +269,80 @@ Tasarım: [operasyon.md](operasyon.md) (işlev sözleşmesi "E1 sözleşmesi" b�
 - **Denetim:** `audited_tables` 10 tablo eklendi (`rounds`, `tickets`, `ticket_items`, `line_voids`, `round_settlements`, `service_calls`, `visits`, `stations`, `station_routes`, `branch_stock_outs`); toplam 27.
 - **Kilit sırası:** ziyaret → hiyerarşi → tur → fiş (kimlik sırasıyla) → kalemler; çağrı ziyaretten sonra; fiş üretiminde yönlendirme (`FOR SHARE`), yönlendirme yazımında istasyon (`FOR SHARE`); en son akış sayacı (şube sırasıyla, işlem sonunda), tur numarası onun altında.
 - **Örnek veri:** `TenantDefinition` şubelerine isteğe bağlı `stations: [{ name, routingKeys }]` eklendi; Luwi şubelerinde `BAR` anahtarı "Bar" istasyonuna gider ve işletme ayarı `ordering.staffApproval: true`'dur.
+
+## Uygulama notları ve sapmalar (G1)
+
+Tasarım: [tahsilat.md](tahsilat.md) (işlev sözleşmesi "G1 sözleşmesi" bölümünde). Geçişler `0011_payments.sql` (tablolar, kurallar, borç tanımları, köprüler) ve `0012_payments_api.sql` (işlevler, izinler). `0004`, `0006`, `0009` ve `0010` yerinde değiştirildi; henüz yayımlanmış veri yok.
+
+- **Şema `ledger` (yeni, sahibi `qr_ledger`):**
+  - `platform_settings`: platform anahtarları `live_enabled` ve `simulator_enabled` (varsayılan kapalı; `ledger.mode_enabled`, karar 58).
+  - `payment_accounts`:
+    - mühürlü `credential`, `key_version`, `fingerprint`, `version`, `disabled_at`, `credential_purged_at`;
+    - işletme başına tek etkin hesap (`payment_accounts_one_active`);
+    - `SIMULATOR` hesabı yalnız `TEST` kipinde olabilir.
+  - `payments`:
+    - kapsam (`OWN`, `TABLE`, `ROUND`; `scope_round_id`), `prepaid`;
+    - `request_key` (ziyaret başına tekil), harf ve rakamdan oluşan `order_code`, tahmin edilemez `return_code`;
+    - `buyer_sealed` (oturum açılınca silinir);
+    - `expires_at`, `claimed_until`, `attempts`;
+    - `captured_at` ve `captured_day` (tahsil anının iş günü; `captured_at` ödemenin oluşma anından önce ve şimdiden sonra olamaz);
+    - `captured_minor` ve `captured_currency`: sağlayıcının tahsil ettiği (karar 55); `amount_minor` istenen tutar olarak kalır; `unallocated_minor ≤ captured_minor`;
+    - `cancel_requested_at` (misafir `PENDING` ödemeden vazgeçmek istedi, karar 57), `outcome_event_id` (sonucun geldiği olay);
+    - `late`, `after_close`, `unallocated_minor`, `version`.
+  - `payment_holds`:
+    - sıra numaralı ayırmalar; `released_at` dolduğunda ayırma biter; bitiş + 5 dk sonra bırakılmamış ayırma da sayılmaz (karar 56);
+    - `visit_id` taşır; ödeme ve tur bileşik yabancı anahtarla aynı ziyarete bağlıdır;
+    - son durumdaki ödemede açık ayırma kalmaz (tetikleyici).
+  - `refunds`:
+    - `PROVIDER` iadesi ödemeye bağlıdır, `MANUAL` iadesi tura;
+    - `REQUESTED → SENDING → SUCCEEDED | FAILED | UNKNOWN`; `UNKNOWN` iade `SENDING`'e dönmez;
+    - ödeme başına tek açık iade;
+    - `reason_code`: `STAFF` ya da `UNALLOCATED`;
+    - başarısız otomatik iade yeniden istenir: `attempt_no` (1–5), `not_before`, `retry_of`; beşinciden sonra `REFUND_STUCK` bulgusu;
+    - para birimi tahsilinkidir (`^[A-Z]{3}$`).
+  - `refund_allocations`: tur başına pay; toplamı ve `unallocated_minor` iadenin tutarına eşittir; `visit_id` ile iade ve tur aynı ziyarete bağlıdır.
+  - `payment_events`:
+    - gövde özetiyle hesap başına tekil;
+    - mühürlü gövde 30 gün sonra silinir;
+    - yalnız izinli alanlar ayrıştırılıp saklanır;
+    - bir kez işlenir.
+  - `reconciliation_findings`: `dedupe_key` ile tekil; `details` yalnız izinli anahtarları taşır. Türler: `MISSING_PROVIDER`, `MISSING_LOCAL`, `AMOUNT_MISMATCH`, `CURRENCY_MISMATCH`, `STATE_MISMATCH`, `INVALID_EVENTS`, `REFERENCE_CONFLICT`, `REFUND_STUCK`.
+  - Hiçbir giriş rolünün bu tablolarda hakkı yoktur.
+- **Borç tanımları:**
+  - `round_due` = değer − tahsil satırları + başarılı ve sürmekte olan iadeler.
+  - `round_payable` ve `visit_payable` yenidir. `record_manual_settlement` ve ayırma yalnız `round_payable`'ı kullanır.
+  - `ledger.round_held`, `ledger.round_refunded` ve `ledger.visit_paying` `qr_ledger`'ın definer işlevleridir. Kiracı bağlamı olmayan oturumda 0 ya da false döner. `round_held` ve `visit_paying` yalnız bekleme sınırı içindeki ödemeleri sayar (`ledger.within_bound`).
+- **`round_settlements` (değişti):**
+  - Birincil anahtar `(tenant, id)`; tura birden çok kayıt yazılabilir.
+  - `method`'a `ONLINE` eklendi.
+  - `source` `MANUAL` ya da `PROVIDER` olur, `payment_id` ile birlikte (`round_settlements_source`). Ödeme başına tur başına tek kayıt.
+  - `business_day`: elle kayıtta kaydın günü, sağlayıcı payında tahsil anının günü.
+  - Tur ve ödeme bileşik yabancı anahtarla satırın ziyaretine bağlıdır (`round_settlements_in_visit`, `round_settlements_payment`; hedef `rounds_in_visit` ve `payments_in_visit` tekilleri).
+  - Denetim anahtarı `round_id` olarak kaldı (sapma: kayıt kimliği değil). Tur başına birden çok satır aynı `entity_id` altında görünür.
+  - `PROVIDER` satırını yalnız `qr_payments` oturumu yazabilir. Köprü bunu `session_user` ile denetler; `qr_owner` bile yazamaz.
+- **`rounds`:** `end_reason_code` eklendi (`PAYMENT_TIMEOUT`, `PAYMENT_FAILED`, `PAYMENT_CANCELLED`; `ROUND_END_REASON_CODES`). Sistem reddi kişisizdir. `rounds_in_visit` tekili `(tenant_id, visit_id, id)` ve bekleyen ön ödemeli turlar için kısmi dizin eklendi.
+- **`identity.audit_log`:** `actor_kind` eklendi (`STAFF`, `GUEST`, `SYSTEM`, `TOOL`; `identity.actor_kind()`). `SYSTEM` kaydı hiçbir kişiyi göstermez. Denetlenen tablo sayısı 27'den 30'a çıktı (`payments`, `refunds`, `payment_accounts`). Kimlik bilgisi, `buyer_sealed`, `redirect` ve `return_code` denetime yazılmaz.
+- **Akış:** `PAYMENT` türü eklendi. `pg_notify('qr_payments')` yalnız yeni satırda gönderilir.
+- **Roller:**
+  - `qr_ledger` (NOLOGIN) eklendi. Göç penceresinde `qr_owner` bu role `INHERIT TRUE, SET TRUE` ile üye olur.
+  - `qr_payments` ve `qr_hooks` giriş rolleri eklendi; parolaları `QR_PAYMENTS_PASSWORD` ve `QR_HOOKS_PASSWORD`.
+  - `qr_ledger` `identity` şemasında `staff_context`, `staff_tenant` ve `permits` işlevlerini çalıştırır.
+  - `qr_directory` yalnız `visit_paying` işlevini alır ve `public.ledger_waiting_rounds` köprüsünün sahibidir (kiracılar arası bekleyen ön ödemeli turlar; yalnız `qr_ledger` çalıştırır).
+- **Sapmalar:**
+  1. `CREATED` durumundan doğrudan `CAPTURED`, `FAILED` ya da `EXPIRED`'a geçilebilir. Oturum açıldığı yazılmadan önce sağlayıcı yanıt verebilir; süre dolmuş ve hiç açılmamış ödeme sorulmadan `EXPIRED` olur.
+  2. Vazgeçilen ön ödemenin turu `PAYMENT_CANCELLED` koduyla reddedilir. Tasarımda bu durum için yalnız `PAYMENT_TIMEOUT` ve `PAYMENT_FAILED` vardı.
+  3. Ödeme başına aynı anda tek açık iade olabilir (`refunds_one_open`). Böylece iade üst sınırı yarışsız hesaplanır.
+  4. `payment.online` çözümü, en az bir düzey açtığında ve hiçbir düzey kapatmadığında açıktır. Alt düzeyde yeniden açma E'deki `REOPENS_PARENT` koduyla reddedilir.
+  5. `minAmountMinor` varsayılanı 100 kuruş; sınırı 1 ile 10.000.000.
+  6. `payments.guest_id` için yabancı anahtar yok: misafir oturumu silinse de ödeme kalır.
+  7. Ön ödeme yalnız `ROUND` kapsamıyla yapılır; `OWN` ve `TABLE` kapsamına bekleyen tur girmez.
+  8. `force` ile ziyaret kapatma açık ödemesi olan ziyareti de kapatmaz. `visit_busy` her kapanışta uygulanır; sınırı ödemenin bitiş zamanı + 5 dakika.
+  9. Personel işlevinin adı `list_payment_accounts` oldu. `payment_accounts` tablo adıyla çakışıyordu.
+  10. `ledger.enter_tenant` işlev sonunda `qr.tenant` değerini geri yüklemez; değer işlem boyunca kalır.
+  11. Bağımsız inceleme sonrası (kararlar 55–58): eksik ya da başka para biriminde tahsil bekletilmez, `CAPTURED` yazılır ve farkı iade edilir; ödeme `PENDING` kalsa da bekleme bitiş + 5 dakikada biter ve bekleyen ön ödemeli tur `expire_prepaid_rounds` ile reddedilir (ön ödemeli turun kasada ödenmesi de bu süreyle sınırlıdır); `PENDING` ödemeden vazgeçme yalnız istektir; simülatör de platform anahtarı ister. `payments_provider_ref_mismatch` hatası kaldırıldı: referans çelişkisi artık işlemi geri almıyor, adlı sonuç (`REFERENCE_CONFLICT`, `REFERENCE_MISMATCH`) ve bulgu yazıyor.
+- **Kilit sırası:** ziyaret → hiyerarşi → ödemeler (kimlik sırasıyla) → turlar (kimlik sırasıyla) → fişler ve kalemler. Ayırmalar ziyaret kilidi altında değişir. Hizmetin `claim_*` çağrıları yalnız kendi satırlarını `SKIP LOCKED` ile alır.
+- **Dizinler:** büyük komşu kiracı varken sıcak sorgular sıralı tarama yapmaz (`payments-plans.test.ts`). Bunun için şu dizinler eklendi:
+  - `payments_to_open` (`CREATED`);
+  - `payments_to_ask` (`PENDING`, `expires_at`);
+  - `payments_to_cancel` (vazgeçme istenmiş `PENDING`), `payments_account_open` (kapalı hesapların açık işi), `rounds_awaiting_payment` (bekleyen ön ödemeli turlar);
+  - mutabakat için `payments_account_created`, `payments_account_captured`, `refunds_created`, `refunds_completed`.

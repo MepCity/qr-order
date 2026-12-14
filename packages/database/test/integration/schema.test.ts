@@ -141,7 +141,7 @@ async function tenantTables(): Promise<string[]> {
 }
 
 describe('roles', () => {
-  it('provisions non-superuser login roles for owner, runtime, worker, staff and mail, definer owners without', async () => {
+  it('provisions non-superuser login roles for owner, runtime, worker, staff, mail, payments and hooks, definer owners without', async () => {
     const { rows } = await owner.query(
       `SELECT rolname, rolsuper, rolbypassrls, rolcanlogin, rolcreaterole, rolcreatedb
        FROM pg_roles WHERE rolname LIKE 'qr\\_%' ORDER BY rolname`,
@@ -149,9 +149,12 @@ describe('roles', () => {
     expect(rows).toEqual(
       [
         'qr_directory',
+        'qr_hooks',
         'qr_identity',
+        'qr_ledger',
         'qr_mailer',
         'qr_owner',
+        'qr_payments',
         'qr_platform',
         'qr_runtime',
         'qr_staff',
@@ -160,22 +163,29 @@ describe('roles', () => {
         rolname,
         rolsuper: false,
         rolbypassrls: false,
-        rolcanlogin: !['qr_directory', 'qr_identity', 'qr_platform'].includes(rolname),
+        rolcanlogin: !['qr_directory', 'qr_identity', 'qr_ledger', 'qr_platform'].includes(rolname),
         rolcreaterole: false,
         rolcreatedb: false,
       })),
     );
-    // qr_owner owns all of schema public; schema identity is qr_identity's, everything in it.
+    // qr_owner owns all of schema public; schema identity is qr_identity's, schema ledger
+    // qr_ledger's, everything in them (functions included).
     const owners = await owner.query(
       `SELECT n.nspname AS schema, pg_get_userbyid(n.nspowner) AS schema_owner,
               array(SELECT DISTINCT pg_get_userbyid(c.relowner)::text FROM pg_class c
                     WHERE c.relnamespace = n.oid ORDER BY 1) AS relation_owners
-       FROM pg_namespace n WHERE n.nspname IN ('public', 'identity') ORDER BY 1`,
+       FROM pg_namespace n WHERE n.nspname IN ('public', 'identity', 'ledger') ORDER BY 1`,
     );
     expect(owners.rows).toEqual([
       { schema: 'identity', schema_owner: 'qr_identity', relation_owners: ['qr_identity'] },
+      { schema: 'ledger', schema_owner: 'qr_ledger', relation_owners: ['qr_ledger'] },
       { schema: 'public', schema_owner: 'pg_database_owner', relation_owners: ['qr_owner'] },
     ]);
+    const ledgerFunctions = await owner.query(
+      `SELECT DISTINCT pg_get_userbyid(p.proowner) AS owner FROM pg_proc p
+       WHERE p.pronamespace = 'ledger'::regnamespace`,
+    );
+    expect(ledgerFunctions.rows).toEqual([{ owner: 'qr_ledger' }]);
     const identityTables = await owner.query(
       `SELECT c.oid::regclass::text AS name FROM pg_class c
        WHERE c.relnamespace = 'identity'::regnamespace AND c.relkind = 'r' ORDER BY 1`,
@@ -341,9 +351,10 @@ describe('row-level security', () => {
                           AND NOT att.attisdropped) ORDER BY 1) AS extra
          FROM identity.audited_tables a ORDER BY 1`,
       );
-      // 15 public tables, identity.memberships and identity.invitations (0007), and the 10
-      // operations tables of 0009_operations.sql.
-      expect(rows).toHaveLength(27);
+      // 15 public tables, identity.memberships and identity.invitations (0007), the 10
+      // operations tables of 0009_operations.sql, and ledger.payments, ledger.refunds and
+      // ledger.payment_accounts (0011_payments.sql).
+      expect(rows).toHaveLength(30);
       for (const { table_name, missing, extra } of rows)
         expect({ table_name, missing, extra }).toEqual({ table_name, missing: [], extra: [] });
       // Every table with an audit trigger is listed, and the secret stays out of the trail.
@@ -360,6 +371,18 @@ describe('row-level security', () => {
         "SELECT audited FROM identity.audited_tables WHERE table_name = 'identity.invitations'",
       );
       expect(invitations.rows[0].audited).not.toContain('token_hash');
+      // Sealed secrets and buyer data never reach the trail (stage G).
+      const sealed = await su.query(
+        `SELECT table_name, audited FROM identity.audited_tables
+         WHERE table_name IN ('ledger.payment_accounts', 'ledger.payments') ORDER BY 1`,
+      );
+      expect(sealed.rows.map((r) => r.table_name)).toEqual([
+        'ledger.payment_accounts',
+        'ledger.payments',
+      ]);
+      for (const row of sealed.rows)
+        for (const column of ['credential', 'buyer_sealed', 'redirect', 'return_code'])
+          expect(row.audited).not.toContain(column);
     } finally {
       await su.end();
     }

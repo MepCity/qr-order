@@ -14,10 +14,21 @@ export interface RolePasswords {
   readonly worker: string;
   readonly staff: string;
   readonly mailer: string;
+  readonly payments: string;
+  readonly hooks: string;
 }
 
-/** NOLOGIN roles that own SECURITY DEFINER functions (and, for qr_identity, the identity tables). */
-const DEFINER_ROLES = ['qr_directory', 'qr_identity'] as const;
+/**
+ * NOLOGIN roles that own SECURITY DEFINER functions (and, for qr_identity and qr_ledger, the
+ * tables of their schema).
+ */
+const DEFINER_ROLES = ['qr_directory', 'qr_identity', 'qr_ledger'] as const;
+
+/** Schemas whose every object must belong to one definer role once the window closes. */
+const OWNED_SCHEMAS = [
+  ['identity', 'qr_identity'],
+  ['ledger', 'qr_ledger'],
+] as const;
 
 async function exec(client: ClientBase, template: string, ...args: string[]): Promise<void> {
   // DDL takes no bind parameters; format() quotes identifiers (%I) and literals (%L) server-side.
@@ -55,9 +66,16 @@ async function ensureRole(client: ClientBase, name: string, attributes: string, 
  * - qr_mailer: staff mail delivery (apps/worker, mail command). Login, no BYPASSRLS; may only
  *   claim, mark and purge rows of identity.mail_outbox through three identity functions. It is the
  *   only login role that ever reads an invitation or reset token. Parameters never logged either.
+ * - qr_payments: the payments service (stage G). Login, no BYPASSRLS; verifies and advances
+ *   payments and refunds in every tenant through the functions of schema ledger, and is the only
+ *   login role that reads sealed provider credentials and buyer data. Parameters never logged.
+ * - qr_hooks: the provider notification endpoint. Login, no BYPASSRLS; may only learn whether a
+ *   payment account exists and store a raw (sealed) notification. Parameters never logged.
  * - qr_directory: NOLOGIN owner of the guest API's definer functions in schema public.
  * - qr_identity: NOLOGIN owner of schema identity and of everything in it (tables, functions,
  *   trigger functions). qr_owner holds either only while the migration window is open (below).
+ * - qr_ledger: NOLOGIN owner of schema ledger (payments) and of everything in it, like
+ *   qr_identity; qr_owner holds it only while the migration window is open.
  * - qr_platform: NOLOGIN, no table rights; holds the platform tooling qr_owner may execute of
  *   schema identity (create_first_owner, disable_staff_user). qr_owner inherits it permanently but
  *   may not SET ROLE to it.
@@ -69,6 +87,8 @@ export async function provisionRoles(client: ClientBase, passwords: RolePassword
     passwords.worker,
     passwords.staff,
     passwords.mailer,
+    passwords.payments,
+    passwords.hooks,
   ])
     if (!SECRET.test(secret)) throw new Error('Role passwords must be 32–128 letters or digits');
   const locked = 'NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS';
@@ -77,12 +97,14 @@ export async function provisionRoles(client: ClientBase, passwords: RolePassword
   await ensureRole(client, 'qr_worker', 'LOGIN ' + locked, passwords.worker);
   await ensureRole(client, 'qr_staff', 'LOGIN ' + locked, passwords.staff);
   await ensureRole(client, 'qr_mailer', 'LOGIN ' + locked, passwords.mailer);
+  await ensureRole(client, 'qr_payments', 'LOGIN ' + locked, passwords.payments);
+  await ensureRole(client, 'qr_hooks', 'LOGIN ' + locked, passwords.hooks);
   for (const name of [...DEFINER_ROLES, 'qr_platform'])
     await ensureRole(client, name, 'NOLOGIN ' + locked);
   await client.query('GRANT qr_platform TO qr_owner WITH INHERIT TRUE, SET FALSE');
   // Role-level settings override the server and database configuration for these sessions.
   for (const setting of ['log_parameter_max_length', 'log_parameter_max_length_on_error'])
-    for (const role of ['qr_staff', 'qr_mailer'])
+    for (const role of ['qr_staff', 'qr_mailer', 'qr_payments', 'qr_hooks'])
       await exec(client, 'ALTER ROLE %I SET %I = 0', role, setting);
   await openMigrationWindow(client);
 }
@@ -93,6 +115,7 @@ export async function provisionRoles(client: ClientBase, passwords: RolePassword
  * - qr_identity WITH INHERIT TRUE, SET TRUE: a migration creates, replaces and alters objects of
  *   schema identity (owned by qr_identity) and hands new ones over (ALTER … OWNER needs SET).
  *   While the window is open qr_owner has every right of qr_identity, its row policies included.
+ * - qr_ledger WITH INHERIT TRUE, SET TRUE: the same for schema ledger (0011_payments.sql).
  * - qr_directory WITH INHERIT FALSE, SET TRUE: only the hand-over of definer functions; its
  *   cross-tenant policies never apply to qr_owner.
  *
@@ -101,6 +124,7 @@ export async function provisionRoles(client: ClientBase, passwords: RolePassword
  */
 export async function openMigrationWindow(client: ClientBase): Promise<void> {
   await client.query('GRANT qr_identity TO qr_owner WITH INHERIT TRUE, SET TRUE');
+  await client.query('GRANT qr_ledger TO qr_owner WITH INHERIT TRUE, SET TRUE');
   await client.query('GRANT qr_directory TO qr_owner WITH INHERIT FALSE, SET TRUE');
 }
 
@@ -110,7 +134,7 @@ export async function migrationWindowOpen(client: ClientBase): Promise<boolean> 
     `SELECT EXISTS (
        SELECT 1 FROM pg_auth_members AS m
        WHERE m.member = 'qr_owner'::regrole
-         AND m.roleid IN ('qr_identity'::regrole, 'qr_directory'::regrole)
+         AND m.roleid IN ('qr_identity'::regrole, 'qr_directory'::regrole, 'qr_ledger'::regrole)
      ) AS open`,
   );
   return rows[0]?.open === true;
@@ -118,7 +142,7 @@ export async function migrationWindowOpen(client: ClientBase): Promise<boolean> 
 
 export class MigrationWindowError extends Error {
   constructor(readonly strays: readonly string[]) {
-    super('Objects of schema identity not owned by qr_identity: ' + strays.join(', '));
+    super('Objects of schemas identity and ledger not owned by their role: ' + strays.join(', '));
     this.name = 'MigrationWindowError';
   }
 }
@@ -126,27 +150,30 @@ export class MigrationWindowError extends Error {
 /**
  * Takes the definer roles away from qr_owner after the migrations ran (debt item Q2). Always
  * revokes first; then refuses (MigrationWindowError) when a migration left an object in schema
- * identity that qr_identity does not own, since qr_owner could still change it. Run while
- * connected to the migrated database.
+ * identity that qr_identity does not own, or in schema ledger that qr_ledger does not own, since
+ * qr_owner could still change it. Run while connected to the migrated database.
  */
 export async function closeMigrationWindow(client: ClientBase): Promise<void> {
   await client.query(`REVOKE ${DEFINER_ROLES.join(', ')} FROM qr_owner`);
   const { rows } = await client.query<{ name: string }>(
     `SELECT format('%s %s', kind, name) AS name FROM (
-       SELECT 'schema' AS kind, n.nspname::text AS name, n.nspowner AS owner
-       FROM pg_namespace AS n WHERE n.nspname = 'identity'
+       SELECT 'schema' AS kind, n.nspname::text AS name, n.nspowner AS owner, n.nspname AS home
+       FROM pg_namespace AS n WHERE n.nspname = ANY ($1::text[])
        UNION ALL
-       SELECT 'relation', c.oid::regclass::text, c.relowner FROM pg_class AS c
-       WHERE c.relnamespace = to_regnamespace('identity')
+       SELECT 'relation', c.oid::regclass::text, c.relowner, c.relnamespace::regnamespace::text
+       FROM pg_class AS c WHERE c.relnamespace::regnamespace::text = ANY ($1::text[])
        UNION ALL
-       SELECT 'function', p.oid::regprocedure::text, p.proowner FROM pg_proc AS p
-       WHERE p.pronamespace = to_regnamespace('identity')
+       SELECT 'function', p.oid::regprocedure::text, p.proowner,
+              p.pronamespace::regnamespace::text
+       FROM pg_proc AS p WHERE p.pronamespace::regnamespace::text = ANY ($1::text[])
        UNION ALL
-       SELECT 'type', t.oid::regtype::text, t.typowner FROM pg_type AS t
-       WHERE t.typnamespace = to_regnamespace('identity')
+       SELECT 'type', t.oid::regtype::text, t.typowner, t.typnamespace::regnamespace::text
+       FROM pg_type AS t WHERE t.typnamespace::regnamespace::text = ANY ($1::text[])
      ) AS o
-     WHERE o.owner <> 'qr_identity'::regrole
+     JOIN unnest($1::text[], $2::text[]) AS s (schema_name, role_name) ON s.schema_name = o.home
+     WHERE o.owner <> s.role_name::regrole
      ORDER BY 1`,
+    [OWNED_SCHEMAS.map(([schema]) => schema), OWNED_SCHEMAS.map(([, role]) => role)],
   );
   if (rows.length > 0) throw new MigrationWindowError(rows.map((row) => row.name));
 }
@@ -160,7 +187,8 @@ export async function provisionDatabase(client: ClientBase, database: string): P
   await exec(client, 'REVOKE ALL ON DATABASE %I FROM PUBLIC', database);
   await exec(
     client,
-    'GRANT CONNECT ON DATABASE %I TO qr_runtime, qr_worker, qr_staff, qr_mailer',
+    'GRANT CONNECT ON DATABASE %I TO qr_runtime, qr_worker, qr_staff, qr_mailer, qr_payments, ' +
+      'qr_hooks',
     database,
   );
   await client.query('REVOKE CREATE ON SCHEMA public FROM PUBLIC');

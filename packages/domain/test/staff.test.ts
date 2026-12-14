@@ -22,7 +22,14 @@ describe('can', () => {
       'structure.write',
       'settings.write',
       'menu.write',
+      // Stage G (docs/tahsilat.md "Yetkiler"): managers read payments and refund; only the owner
+      // configures the payment account.
+      'payments.read',
+      'payments.refund',
     ]);
+    expect(can('MANAGER', 'payments.configure')).toBe(false);
+    expect(can('OWNER', 'payments.configure')).toBe(true);
+    expect(can('STAFF', 'payments.read')).toBe(false);
     // Stage E (docs/operasyon.md): staff accept, move tickets and answer calls; voids, money and
     // station setup stay with managers.
     expect(permissionsOf('STAFF')).toEqual(['catalog.read', 'orders.read', 'orders.manage']);

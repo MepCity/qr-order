@@ -150,6 +150,11 @@ CREATE TABLE identity.audit_log (
   id bigint GENERATED ALWAYS AS IDENTITY,
   -- The staff user of the live session, else what owner tooling stated (qr.actor).
   actor_id uuid,
+  -- Who acted, when there is no person (identity.actor_kind): STAFF a live staff session, GUEST
+  -- the guest API, SYSTEM a service of the platform (the payments service rejecting a round
+  -- whose payment failed, stage G; the cleanup job), TOOL owner tooling and everything else.
+  -- A SYSTEM entry never names a person, whatever qr.actor says.
+  actor_kind text NOT NULL CHECK (actor_kind IN ('STAFF', 'GUEST', 'SYSTEM', 'TOOL')),
   session_id uuid,
   action text NOT NULL CHECK (action IN ('INSERT', 'UPDATE', 'DELETE')),
   entity text NOT NULL CHECK (entity ~ '^[a-z][a-z_]{0,62}$'),
@@ -1089,6 +1094,20 @@ $$;
 -- Audit trail: one row per changed row of an audited table, whoever writes it. Records only the
 -- columns identity.audited_tables lists as audited; an UPDATE records the changed ones.
 
+-- The kind of actor of this statement (audit_log.actor_kind), from the live staff session and
+-- the login role, never from a setting the caller could choose.
+CREATE FUNCTION identity.actor_kind(staff uuid) RETURNS text
+LANGUAGE sql STABLE PARALLEL RESTRICTED SET search_path = pg_catalog, pg_temp
+AS $$
+  SELECT CASE
+    WHEN staff IS NOT NULL THEN 'STAFF'
+    WHEN session_user = 'qr_runtime' THEN 'GUEST'
+    WHEN session_user IN ('qr_payments', 'qr_hooks', 'qr_worker', 'qr_mailer') THEN 'SYSTEM'
+    ELSE 'TOOL' END
+$$;
+
+-- Tables of schema public are listed by name, those of schema ledger (stage G,
+-- 0011_payments.sql) as `ledger.<table>`; the entity is the table name either way.
 CREATE FUNCTION identity.audit_change() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
@@ -1100,9 +1119,11 @@ DECLARE
   shown text[];
   key text;
   actor uuid;
+  kind text;
 BEGIN
   SELECT * INTO config FROM identity.audited_tables AS a
-  WHERE a.table_name = TG_TABLE_NAME AND TG_TABLE_SCHEMA = 'public';
+  WHERE a.table_name = CASE TG_TABLE_SCHEMA WHEN 'public' THEN TG_TABLE_NAME
+                                            WHEN 'ledger' THEN 'ledger.' || TG_TABLE_NAME END;
   IF NOT FOUND THEN
     RAISE EXCEPTION '%.% is not an audited table', TG_TABLE_SCHEMA, TG_TABLE_NAME;
   END IF;
@@ -1126,12 +1147,13 @@ BEGIN
   new_row := (SELECT coalesce(jsonb_object_agg(k, new_row -> k), '{}')
               FROM unnest(shown) AS k WHERE new_row ? k);
   actor := identity.current_staff();
-  IF actor IS NULL AND session_user <> 'qr_staff' THEN
+  kind := identity.actor_kind(actor);
+  IF actor IS NULL AND session_user <> 'qr_staff' AND kind <> 'SYSTEM' THEN
     actor := NULLIF(current_setting('qr.actor', true), '')::uuid;
   END IF;
-  INSERT INTO identity.audit_log
-    (tenant_id, actor_id, session_id, action, entity, entity_id, before, after, correlation_id)
-  VALUES ((subject ->> 'tenant_id')::uuid, actor, identity.current_session(), TG_OP,
+  INSERT INTO identity.audit_log (tenant_id, actor_id, actor_kind, session_id, action, entity,
+    entity_id, before, after, correlation_id)
+  VALUES ((subject ->> 'tenant_id')::uuid, actor, kind, identity.current_session(), TG_OP,
           TG_TABLE_NAME, key,
           CASE WHEN TG_OP = 'INSERT' THEN NULL ELSE old_row END,
           CASE WHEN TG_OP = 'DELETE' THEN NULL ELSE new_row END,
@@ -1188,10 +1210,11 @@ BEGIN
   ELSE
     shown := config.audited;
   END IF;
-  INSERT INTO identity.audit_log
-    (tenant_id, actor_id, session_id, action, entity, entity_id, before, after, correlation_id)
+  INSERT INTO identity.audit_log (tenant_id, actor_id, actor_kind, session_id, action, entity,
+    entity_id, before, after, correlation_id)
   VALUES ((subject ->> 'tenant_id')::uuid, identity.current_staff(),
-          identity.current_session(), TG_OP, TG_TABLE_NAME, key,
+          identity.actor_kind(identity.current_staff()), identity.current_session(), TG_OP,
+          TG_TABLE_NAME, key,
           CASE WHEN TG_OP = 'INSERT' THEN NULL ELSE
             (SELECT coalesce(jsonb_object_agg(k, old_row -> k), '{}') FROM unnest(shown) AS k) END,
           CASE WHEN TG_OP = 'DELETE' THEN NULL ELSE

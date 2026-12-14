@@ -17,6 +17,9 @@ if (new URL(url).hostname !== '127.0.0.1') {
 const client = new pg.Client({ connectionString: url });
 await client.connect();
 try {
+  // The local lab (test, e2e, demo) pays with the simulator: its platform switch is off by
+  // default and only qr_platform (inherited by qr_owner) turns it on (decision 58). LIVE stays off.
+  await client.query("SELECT ledger.set_platform_switch('payments.simulatorEnabled', true)");
   const record = await seedSampleData(client);
   const path = resolve(output);
   await mkdir(dirname(path), { recursive: true });

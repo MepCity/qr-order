@@ -30,6 +30,12 @@ export const STAFF_ACTIONS = [
   'staff.manage',
   // The tenant's audit log.
   'audit.read',
+  // Online payments, refunds, the day-end report and reconciliation findings (docs/tahsilat.md).
+  'payments.read',
+  // Request a refund through the provider, record one given back at the till.
+  'payments.refund',
+  // The tenant's payment account at a provider.
+  'payments.configure',
 ] as const;
 export type StaffAction = (typeof STAFF_ACTIONS)[number];
 
@@ -45,6 +51,8 @@ const PERMISSIONS: Readonly<Record<StaffRole, ReadonlySet<StaffAction>>> = Objec
     'structure.write',
     'settings.write',
     'menu.write',
+    'payments.read',
+    'payments.refund',
   ]),
   // Staff run the floor (orders.manage); voids, money and setup stay with managers.
   STAFF: new Set<StaffAction>(['catalog.read', 'orders.read', 'orders.manage']),

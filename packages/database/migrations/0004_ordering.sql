@@ -262,18 +262,30 @@ CREATE TABLE rounds (
   ended_by uuid,
   end_reason text CONSTRAINT rounds_end_reason
     CHECK (btrim(end_reason) <> '' AND char_length(end_reason) <= 200),
+  -- Why the database itself rejected a round waiting for payment (stage G, docs/tahsilat.md):
+  -- its online payment failed, expired or was given up. Such a rejection has no person and no
+  -- free-text reason; mirrors ROUND_END_REASON_CODES in @qr/domain.
+  end_reason_code text CONSTRAINT rounds_end_reason_code
+    CHECK (end_reason_code IN ('PAYMENT_TIMEOUT', 'PAYMENT_FAILED', 'PAYMENT_CANCELLED')),
   PRIMARY KEY (tenant_id, id),
   -- Idempotency is scoped to the visit, not the session: tabs of one browser that copied the
   -- same draft open separate sessions but send its one key (docs/kararlar.md 13).
   CONSTRAINT rounds_request_key_per_visit UNIQUE (tenant_id, visit_id, request_key),
+  -- The target of foreign keys that tie a row to a round of one visit (stage G: what a payment
+  -- holds of a round, a refund's allocation, a collection; 0011_payments.sql).
+  CONSTRAINT rounds_in_visit UNIQUE (tenant_id, visit_id, id),
   CONSTRAINT rounds_number_per_day UNIQUE (tenant_id, branch_id, business_day, number),
   -- Each stamp belongs to the states that went through its transition. A rejection or
-  -- cancellation always says why; a withdrawal by the guest never does.
+  -- cancellation always says why, a person in words, the database with a code (a rejection
+  -- nobody made); a withdrawal by the guest never does.
   CONSTRAINT rounds_stamps CHECK (
     (accepted_at IS NOT NULL) = (state IN ('ACCEPTED', 'COMPLETED', 'CANCELLED'))
     AND (completed_at IS NOT NULL) = (state = 'COMPLETED')
     AND (ended_at IS NOT NULL) = (state IN ('REJECTED', 'CANCELLED', 'WITHDRAWN'))
-    AND (end_reason IS NOT NULL) = (state IN ('REJECTED', 'CANCELLED'))
+    AND (end_reason IS NOT NULL OR end_reason_code IS NOT NULL)
+      = (state IN ('REJECTED', 'CANCELLED'))
+    AND (end_reason_code IS NULL
+      OR (state = 'REJECTED' AND end_reason IS NULL AND ended_by IS NULL))
     AND (accepted_by IS NULL OR accepted_at IS NOT NULL)
     AND (ended_by IS NULL OR ended_at IS NOT NULL)),
   FOREIGN KEY (tenant_id, visit_id, guest_id) REFERENCES guests (tenant_id, visit_id, id),
@@ -316,6 +328,7 @@ BEGIN
   NEW.ended_at := NULL;
   NEW.ended_by := NULL;
   NEW.end_reason := NULL;
+  NEW.end_reason_code := NULL;
   RETURN NEW;
 END
 $$;

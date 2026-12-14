@@ -201,6 +201,8 @@ function bootstrap(superuser, owner, passwords, seedFile, env) {
     QR_WORKER_PASSWORD: passwords.worker,
     QR_STAFF_PASSWORD: passwords.staff,
     QR_MAILER_PASSWORD: passwords.mailer,
+    QR_PAYMENTS_PASSWORD: passwords.payments,
+    QR_HOOKS_PASSWORD: passwords.hooks,
   });
   node('packages/database/dist/cli/migrate.js', { QR_MIGRATE_DATABASE: owner });
   // Migrations done: qr_owner can no longer become the definer roles (debt Q2).
@@ -387,6 +389,8 @@ async function runLocked(mode, e2e) {
     workerSecret = secret(),
     staffSecret = secret(),
     mailerSecret = secret(),
+    paymentsSecret = secret(),
+    hooksSecret = secret(),
     proxySecret = secret(),
     runId = randomBytes(6).toString('hex');
   const seedFile = resolve(SEED_DIR, (mode === 'demo' ? 'demo' : mode + '-' + runId) + '.json');
@@ -465,6 +469,8 @@ async function runLocked(mode, e2e) {
     };
     const worker = 'postgresql://qr_worker:' + workerSecret + endpoint;
     const mailer = 'postgresql://qr_mailer:' + mailerSecret + endpoint;
+    const payments = 'postgresql://qr_payments:' + paymentsSecret + endpoint;
+    const hooks = 'postgresql://qr_hooks:' + hooksSecret + endpoint;
     const superuser = 'postgresql://postgres:' + root + endpoint;
     const owner = 'postgresql://qr_owner:' + ownerSecret + endpoint;
     for (let i = 0; i < 90; i++) {
@@ -490,6 +496,8 @@ async function runLocked(mode, e2e) {
         worker: workerSecret,
         staff: staffSecret,
         mailer: mailerSecret,
+        payments: paymentsSecret,
+        hooks: hooksSecret,
       },
       seedFile,
       env,
@@ -514,9 +522,17 @@ async function runLocked(mode, e2e) {
       const track = (proc) => (tests = proc);
       const suites = [
         // The container's log is read by the statement logging test (D3).
+        // The payment tests act as the payments service, the hooks endpoint and the cleanup job.
         [
           '@qr/database',
-          { ...testEnv, QR_TEST_SUPERUSER: superuser, QR_TEST_POSTGRES_CONTAINER: id },
+          {
+            ...testEnv,
+            QR_TEST_SUPERUSER: superuser,
+            QR_TEST_POSTGRES_CONTAINER: id,
+            QR_PAYMENTS_DATABASE: payments,
+            QR_HOOKS_DATABASE: hooks,
+            QR_WORKER_DATABASE: worker,
+          },
         ],
         // The admin tests also add memberships directly, and read staff mail as qr_mailer.
         ['@qr/api', { ...testEnv, QR_TEST_SUPERUSER: superuser }],

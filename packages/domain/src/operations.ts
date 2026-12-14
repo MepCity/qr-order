@@ -77,6 +77,17 @@ export const CALL_TRANSITIONS: Readonly<Record<CallState, readonly CallState[]>>
 export const SETTLEMENT_METHODS = Object.freeze(['CASH', 'CARD_TERMINAL', 'OTHER'] as const);
 export type SettlementMethod = (typeof SETTLEMENT_METHODS)[number];
 
+/**
+ * Why a round waiting for payment was rejected by nobody (rounds.end_reason_code): its online
+ * payment expired, failed or was given up (docs/tahsilat.md "Çakışmalar").
+ */
+export const ROUND_END_REASON_CODES = Object.freeze([
+  'PAYMENT_TIMEOUT',
+  'PAYMENT_FAILED',
+  'PAYMENT_CANCELLED',
+] as const);
+export type RoundEndReasonCode = (typeof ROUND_END_REASON_CODES)[number];
+
 /** What a row of the branch change feed is about. */
 export const FEED_KINDS = Object.freeze([
   'ROUND',
@@ -85,6 +96,8 @@ export const FEED_KINDS = Object.freeze([
   'VISIT',
   'STATION',
   'STOCK',
+  // An online payment or a refund changed state (stage G, 0011_payments.sql).
+  'PAYMENT',
 ] as const);
 export type FeedKind = (typeof FEED_KINDS)[number];
 
