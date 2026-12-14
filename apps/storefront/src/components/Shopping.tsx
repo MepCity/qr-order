@@ -10,12 +10,15 @@ import {
 } from 'react';
 import type { I18n } from '../i18n';
 import type { MenuData, Product } from '../types';
+import BillPanel from './BillPanel';
 import * as cartStore from './cart';
 import CartPanel from './CartPanel';
 import GuestOrdersPanel from './GuestOrdersPanel';
 import { GuestServiceBar } from './GuestServiceBar';
 import { lineState } from './lineState';
 import { missingGroups, prunePicks, requiresChoice, toSelections } from './options';
+import { OrdersDock } from './OrdersDock';
+import { restorePrompted } from './payStorage';
 import { adoptPending, readPending } from './pending';
 import ProductPanel from './ProductPanel';
 import ReceiptPanel from './ReceiptPanel';
@@ -23,12 +26,15 @@ import { AddedFeedback } from './ShoppingParts';
 import * as uiState from './shoppingState';
 import { withoutToken } from './submission';
 import { keepAsDraft, submitCart, type SubmitContext } from './submitFlow';
+import { useShoppingPay, type GuestRuntime } from './useShoppingPay';
 import { useGuestRounds } from './useGuestRounds';
 import { useWaiterCall } from './useWaiterCall';
 import ops from './GuestOps.module.css';
 import s from '@qr/guest-theme/Shopping.module.css';
 
-export interface Props {
+export type { GuestRuntime };
+
+export interface Props extends Partial<GuestRuntime> {
   data: MenuData;
   code: string;
   /** Storage key of the point (storageSlot.ts). */
@@ -63,6 +69,7 @@ function ShoppingAtPoint({
   refreshMenu,
   onTableBusy,
   pollMs,
+  localMode = false,
   children,
 }: Props) {
   const products = useMemo(() => new Map(data.items.map((p) => [p.id, p])), [data.items]);
@@ -107,6 +114,7 @@ function ShoppingAtPoint({
     if (restored !== own) cartStore.saveCart(slot, restored);
     if (restored.pending)
       dispatch({ type: 'RESTORE_PENDING', problem: adopted === own ? 'retry' : 'shared' });
+    else if (restorePrompted(slot, restored.receipt?.id)) dispatch({ type: 'OPEN_RECEIPT' });
   }, [slot]);
 
   // Choices the server refused stay refused only while the menu does not offer them again.
@@ -185,6 +193,11 @@ function ShoppingAtPoint({
     onLocalChange: guestRounds.noteLocalChange,
   });
 
+  const pay = useShoppingPay(
+    { code, slot, localMode, cart, dispatch },
+    { guestRounds, ui, latest, persist, onSessionEnded: handleSessionEnded },
+  );
+
   const receiptId = cart.receipt?.id;
   const refreshRoundsNow = guestRounds.refreshNow;
   useEffect(() => {
@@ -199,7 +212,6 @@ function ShoppingAtPoint({
     () => (cart.receipt ? guestRounds.rounds.find((r) => r.id === cart.receipt?.id) : undefined),
     [cart.receipt, guestRounds.rounds],
   );
-  const latestRound = guestRounds.rounds[guestRounds.rounds.length - 1];
   const flow = (): SubmitContext => ({
     slot,
     code,
@@ -214,6 +226,7 @@ function ShoppingAtPoint({
   const close = () => {
     if (!lock.current) dispatch({ type: 'CLOSE_PANEL' });
   };
+  const sheet = { data, i18n, busy: ui.busy, headingRef: heading, onClose: close };
   const openCart = () =>
     dispatch({ type: 'OPEN_CART', hasLines: lines.length > 0, hasReceipt: !!cart.receipt });
 
@@ -285,25 +298,7 @@ function ShoppingAtPoint({
       <span className={ops.sr} role="status" aria-live="polite" data-testid="order-status-live">
         {guestRounds.announcement}
       </span>
-      {latestRound && !ui.panel && (
-        <div
-          className={`${ops.ordersDock ?? ''} ${count > 0 ? (ops.ordersDockRaised ?? '') : ''}`}
-          lang={i18n.ui}
-        >
-          <button
-            type="button"
-            className={ops.ordersPill}
-            onClick={() => dispatch({ type: 'OPEN_ORDERS' })}
-            data-testid="orders-pill"
-            data-latest-status={latestRound.status}
-          >
-            {i18n.t('orders.pill', {
-              count: guestRounds.rounds.length,
-              status: i18n.t(`orders.status.${latestRound.status}`),
-            })}
-          </button>
-        </div>
-      )}
+      {!ui.panel && <OrdersDock {...pay.dock} raised={count > 0} i18n={i18n} />}
       <AddedFeedback
         added={ui.added}
         product={ui.added && products.get(ui.added.line.productId)}
@@ -370,6 +365,7 @@ function ShoppingAtPoint({
               <ReceiptPanel
                 receipt={cart.receipt}
                 liveRound={liveRound}
+                {...pay.receipt}
                 roundCount={guestRounds.rounds.length}
                 withdrawBusy={guestRounds.withdrawBusyId === cart.receipt.id}
                 withdrawMessage={guestRounds.withdrawMessage}
@@ -388,6 +384,7 @@ function ShoppingAtPoint({
             {ui.panel === 'orders' && (
               <GuestOrdersPanel
                 rounds={guestRounds.rounds}
+                {...pay.orders}
                 data={data}
                 busy={ui.busy}
                 withdrawBusyId={guestRounds.withdrawBusyId}
@@ -398,6 +395,7 @@ function ShoppingAtPoint({
                 onWithdraw={guestRounds.withdraw}
               />
             )}
+            {ui.panel === 'bill' && <BillPanel {...pay.bill} {...sheet} />}
           </div>
         )}
       </dialog>

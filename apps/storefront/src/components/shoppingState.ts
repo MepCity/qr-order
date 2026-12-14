@@ -4,7 +4,7 @@ import type { LineState } from './lineState';
 import { picksFrom, type Picks, type Selection } from './options';
 import { issuesByLine, type LineIssue, type Problem } from './submission';
 
-export type Panel = 'cart' | 'product' | 'receipt' | 'orders' | null;
+export type Panel = 'cart' | 'product' | 'receipt' | 'orders' | 'bill' | null;
 
 export type RefusedChoices = Readonly<Record<string, readonly string[]>>;
 
@@ -34,6 +34,7 @@ export type ShoppingAction =
   | { type: 'OPEN_CART'; hasLines: boolean; hasReceipt: boolean }
   | { type: 'OPEN_RECEIPT' }
   | { type: 'OPEN_ORDERS' }
+  | { type: 'OPEN_BILL' }
   | {
       type: 'OPEN_PRODUCT';
       product: Product;
@@ -166,6 +167,9 @@ export function shoppingReducer(state: ShoppingState, action: ShoppingAction): S
 
     case 'OPEN_ORDERS':
       return state.busy ? state : { ...state, panel: 'orders' };
+
+    case 'OPEN_BILL':
+      return state.busy ? state : { ...state, panel: 'bill' };
 
     case 'OPEN_PRODUCT': {
       if (state.busy) return state;

@@ -119,9 +119,18 @@ export function PanelShell({ initialMe, children }: { initialMe: Me; children: R
     const add = (href: string, key: Parameters<typeof i18n.t>[0]) =>
       items.push({ href, label: i18n.t(key), match: (p) => p.startsWith(href) });
     if (hasPermission('orders.read')) add('/operasyon', 'nav.operations');
+    if (hasPermission('payments.read')) {
+      add('/odemeler', 'nav.payments');
+      add('/gun-sonu', 'nav.dayEnd');
+    }
     add('/yapi', 'nav.structure');
     add('/menu', 'nav.menu');
-    add('/ayarlar', 'nav.settings');
+    items.push({
+      href: '/ayarlar',
+      label: i18n.t('nav.settings'),
+      match: (p) => p === '/ayarlar',
+    });
+    if (hasPermission('payments.configure')) add('/ayarlar/odeme', 'nav.paymentAccount');
     if (hasPermission('staff.manage')) add('/personel', 'nav.staff');
     if (hasPermission('audit.read')) add('/denetim', 'nav.audit');
     add('/hesap', 'nav.account');

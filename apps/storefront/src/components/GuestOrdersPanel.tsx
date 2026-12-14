@@ -1,131 +1,21 @@
 'use client';
 
 import { ChevronRight, MapPin } from 'lucide-react';
-import { useState, type RefObject } from 'react';
+import type { RefObject } from 'react';
 import type { I18n } from '../i18n';
 import type { MenuData } from '../types';
 import type { GuestRoundDto } from './guestApi';
-import { isWithdrawableState } from './roundPolling';
+import type { GuestBillDto } from './guestPayApi';
+import { GuestRoundCard } from './GuestRoundCard';
 import { CloseSheetButton } from './ShoppingParts';
 import ops from './GuestOps.module.css';
 import s from '@qr/guest-theme/Shopping.module.css';
 
-function badgeTone(status: GuestRoundDto['status']): string {
-  if (status === 'READY' || status === 'SERVED') return ops.statusReady ?? '';
-  if (status === 'REJECTED' || status === 'CANCELLED') return ops.statusBad ?? '';
-  return '';
-}
-
-export function GuestRoundCard({
-  round,
-  i18n,
-  withdrawBusy,
-  onWithdraw,
-}: {
-  readonly round: GuestRoundDto;
-  readonly i18n: I18n;
-  readonly withdrawBusy: boolean;
-  readonly onWithdraw: (roundId: string) => Promise<void>;
-}) {
-  const { t, money } = i18n;
-  const [confirming, setConfirming] = useState(false);
-  const netMinor = Math.max(0, round.totalMinor - round.voidedMinor);
-  const roundLabel =
-    round.number !== null
-      ? t('orders.roundNumber', { number: round.number })
-      : t('orders.roundFallback');
-
-  return (
-    <article
-      className={ops.roundCard}
-      data-testid={`guest-round-${round.id}`}
-      data-round-status={round.status}
-    >
-      <div className={ops.roundTop}>
-        <strong>{roundLabel}</strong>
-        <span
-          className={`${ops.statusBadge} ${badgeTone(round.status)}`}
-          data-testid={`guest-round-status-${round.id}`}
-        >
-          {t(`orders.status.${round.status}`)}
-        </span>
-      </div>
-
-      {round.reason && (
-        <p className={ops.reasonText} data-testid={`guest-round-reason-${round.id}`}>
-          {t('orders.reason', { reason: round.reason })}
-        </p>
-      )}
-
-      <ul className={ops.lineList}>
-        {round.lines.map((line) => (
-          <li key={line.position} className={ops.lineRow}>
-            <span className={line.voided ? ops.voidedLine : undefined}>
-              {i18n.number(line.quantity)} × {line.name}
-              {line.voided ? ` (${t('orders.voidedLine')})` : ''}
-            </span>
-            <span className={line.voided ? ops.voidedLine : undefined}>
-              {money(line.quantity * line.unitMinor, round.currency)}
-            </span>
-          </li>
-        ))}
-      </ul>
-
-      <div className={ops.roundTop}>
-        <strong>{round.voidedMinor > 0 ? t('orders.netTotal') : t('receipt.total')}</strong>
-        <strong data-testid={`guest-round-total-${round.id}`}>
-          {money(netMinor, round.currency)}
-        </strong>
-      </div>
-
-      {isWithdrawableState(round.state) && !confirming && (
-        <div>
-          <button
-            type="button"
-            className={ops.secondaryBtn}
-            disabled={withdrawBusy}
-            onClick={() => setConfirming(true)}
-            data-testid={`withdraw-round-${round.id}`}
-          >
-            {t('orders.withdraw')}
-          </button>
-        </div>
-      )}
-
-      {isWithdrawableState(round.state) && confirming && (
-        <div className={ops.confirmBox} role="alertdialog" data-testid="withdraw-confirm-box">
-          <span>{t('orders.withdrawConfirm')}</span>
-          <div className={ops.actionRow}>
-            <button
-              type="button"
-              className={ops.dangerBtn}
-              disabled={withdrawBusy}
-              onClick={() => {
-                setConfirming(false);
-                void onWithdraw(round.id);
-              }}
-              data-testid="withdraw-confirm-accept"
-            >
-              {withdrawBusy ? t('orders.withdrawBusy') : t('orders.withdrawAccept')}
-            </button>
-            <button
-              type="button"
-              className={ops.secondaryBtn}
-              disabled={withdrawBusy}
-              onClick={() => setConfirming(false)}
-              data-testid="withdraw-confirm-cancel"
-            >
-              {t('orders.withdrawKeep')}
-            </button>
-          </div>
-        </div>
-      )}
-    </article>
-  );
-}
-
 export default function GuestOrdersPanel({
   rounds,
+  bill,
+  restorableReceiptId,
+  cartHasLines,
   data,
   busy,
   withdrawBusyId,
@@ -134,8 +24,13 @@ export default function GuestOrdersPanel({
   headingRef,
   onClose,
   onWithdraw,
+  onOpenBill,
+  onRestoreCart,
 }: {
   readonly rounds: readonly GuestRoundDto[];
+  readonly bill?: GuestBillDto | null | undefined;
+  readonly restorableReceiptId?: string | undefined;
+  readonly cartHasLines?: boolean | undefined;
   readonly data: Pick<MenuData, 'point'>;
   readonly busy: boolean;
   readonly withdrawBusyId: string | null;
@@ -144,9 +39,14 @@ export default function GuestOrdersPanel({
   readonly headingRef: RefObject<HTMLHeadingElement | null>;
   readonly onClose: () => void;
   readonly onWithdraw: (roundId: string) => Promise<void>;
+  readonly onOpenBill?: (() => void) | undefined;
+  readonly onRestoreCart?: (() => void) | undefined;
 }) {
   const { t } = i18n;
   const ordered = [...rounds].reverse();
+  const billRoundById = new Map((bill?.own ?? []).map((r) => [r.roundId, r]));
+  const canPayBill = !!bill && bill.online && bill.tablePayableMinor > 0;
+  const canViewBill = !!bill && !canPayBill && (bill.payments.length > 0 || bill.own.length > 0);
 
   return (
     <>
@@ -173,14 +73,38 @@ export default function GuestOrdersPanel({
             <GuestRoundCard
               key={round.id}
               round={round}
+              billRound={billRoundById.get(round.id)}
+              canRestoreCart={restorableReceiptId === round.id}
+              cartHasLines={cartHasLines}
               i18n={i18n}
               withdrawBusy={withdrawBusyId === round.id}
               onWithdraw={onWithdraw}
+              onRestoreCart={onRestoreCart}
             />
           ))
         )}
       </div>
       <div className={s.footer}>
+        {onOpenBill && canPayBill && (
+          <button
+            type="button"
+            className={ops.payDockBtn}
+            onClick={onOpenBill}
+            data-testid="orders-pay-bill-btn"
+          >
+            {t('bill.openButton')}
+          </button>
+        )}
+        {onOpenBill && canViewBill && (
+          <button
+            type="button"
+            className={ops.secondaryBtn}
+            onClick={onOpenBill}
+            data-testid="orders-view-bill-btn"
+          >
+            {t('bill.viewButton')}
+          </button>
+        )}
         <button type="button" className={s.primary} data-testid="back-to-menu" onClick={onClose}>
           {t('bag.backToMenu')}
           <ChevronRight size={17} />

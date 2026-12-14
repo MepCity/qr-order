@@ -57,8 +57,13 @@ export async function proxy(request: NextRequest) {
   if (pathname.startsWith(API_PREFIX)) {
     if (await bodyOverLimit(request)) return tooLarge();
     const target = new URL('/v1/' + pathname.slice(API_PREFIX.length) + search, apiOrigin());
+    const forwarded = apiRequestHeaders(request.headers);
+    if (pathname.startsWith('/api/v1/pay/')) {
+      const qrToken = request.headers.get('x-qr-token');
+      if (qrToken) forwarded.set('x-qr-token', qrToken);
+    }
     return NextResponse.rewrite(target, {
-      request: { headers: apiRequestHeaders(request.headers) },
+      request: { headers: forwarded },
     });
   }
   const nonce = btoa(crypto.randomUUID());

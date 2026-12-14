@@ -160,6 +160,24 @@ describe('admin proxy route: responses', () => {
     expect(await response.json()).toEqual({ ok: true });
   });
 
+  it('forwards Content-Disposition for CSV downloads', async () => {
+    reply = () =>
+      new Response('\uFEFFsection;key\r\n', {
+        status: 200,
+        headers: {
+          'content-type': 'text/csv; charset=utf-8',
+          'content-disposition': 'attachment; filename="day-report-atasehir-2026-12-14.csv"',
+        },
+      });
+    const response = await GET(
+      request('/api/admin/branches/b1/day-report.csv?day=2026-12-14&locale=tr'),
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-disposition')).toBe(
+      'attachment; filename="day-report-atasehir-2026-12-14.csv"',
+    );
+  });
+
   it('answers 502 when the API is unreachable', async () => {
     reply = () => {
       throw new TypeError('fetch failed');

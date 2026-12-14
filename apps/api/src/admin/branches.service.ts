@@ -21,6 +21,8 @@ export interface BranchDto {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly archivedAt: string | null;
+  /** The branch's business day now (05:00 rule in its time zone, public.business_day). */
+  readonly currentBusinessDay: string;
 }
 
 interface BranchRow extends StructureRow {
@@ -31,6 +33,7 @@ interface BranchRow extends StructureRow {
   time_zone: string;
   locales: string[];
   default_locale: string;
+  current_business_day: string;
 }
 
 const COLS = columnsOf('branches');
@@ -55,6 +58,7 @@ const toDto = (row: BranchRow): BranchDto => ({
   createdAt: row.created_at.toISOString(),
   updatedAt: row.updated_at.toISOString(),
   archivedAt: row.archived_at ? row.archived_at.toISOString() : null,
+  currentBusinessDay: row.current_business_day,
 });
 
 type Updatable = 'name' | 'currency' | 'time_zone' | 'locales' | 'default_locale';

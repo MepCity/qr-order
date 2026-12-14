@@ -25,3 +25,15 @@ export function guestPollMs(env) {
     );
   return ms;
 }
+
+/**
+ * What the guest page needs from the server's environment: the lab poll interval and whether
+ * the server runs in local mode (QR_MODE=local), where the lab payment simulator's http loopback
+ * address may be opened (src/components/payNavigation.ts). Outside local mode only https.
+ *
+ * @param {Readonly<Record<string, string | undefined>>} env
+ * @returns {{ pollMs: number | undefined, localMode: boolean }}
+ */
+export function guestRuntime(env) {
+  return { pollMs: guestPollMs(env), localMode: env.QR_MODE === 'local' };
+}

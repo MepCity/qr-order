@@ -5,6 +5,7 @@ import type {
   FeedKind,
   LocalizedText,
   PaymentMethod,
+  RoundEndReasonCode,
   RoundState,
   SettlementMethod,
   TicketItemStatus,
@@ -141,6 +142,7 @@ export interface RoundDto {
   readonly endedAt: string | null;
   readonly endedBy: string | null;
   readonly endReason: string | null;
+  readonly endReasonCode?: RoundEndReasonCode | null;
 }
 
 export interface InboxRoundDto extends RoundDto {
@@ -154,10 +156,12 @@ export interface InboxDto {
 }
 
 export interface RoundSettlementDto {
+  readonly id?: string;
   readonly method: SettlementMethod;
   readonly amountMinor: number;
   readonly reference: string | null;
   readonly source: string;
+  readonly paymentId?: string | null;
   readonly afterClose: boolean;
   readonly recordedBy: string | null;
   readonly recordedAt: string;
@@ -167,10 +171,17 @@ export interface RoundSettlementDto {
 
 export interface RoundDetailDto extends RoundDto {
   readonly dueMinor: number;
+  /** What a settlement can record now (the server's round_payable). */
+  readonly payableMinor: number;
+  /** Held by online payments under way (ledger.round_held). */
+  readonly heldMinor: number;
+  /** What the round owes back to guests: max(-due, 0), as the day-end report counts it. */
+  readonly refundDebtMinor: number;
   readonly roomChargeMinor: number;
   readonly lines: readonly RoundLineDto[];
   readonly tickets: readonly TicketDto[];
   readonly settlement: RoundSettlementDto | null;
+  readonly settlements: readonly RoundSettlementDto[];
 }
 
 export interface VisitDto {
@@ -209,6 +220,9 @@ export interface VisitDetailDto {
   readonly visit: VisitDto;
   readonly spendMinor: number;
   readonly dueMinor: number;
+  readonly payableMinor: number;
+  /** The rounds' refund debts summed by the server. */
+  readonly refundDebtMinor: number;
   readonly roomChargeMinor: number;
   readonly rounds: readonly RoundDetailDto[];
   readonly guests: readonly {

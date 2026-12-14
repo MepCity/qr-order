@@ -147,7 +147,8 @@ AS $$
       WHERE (a.tenant_id, a.refund_id) = (f.tenant_id, f.id)), '[]'))
 $$;
 
--- What staff see of a payment; `holds` are its scope (released once it ended).
+-- What staff see of a payment; `holds` are its scope (released once it ended); `inProgress`:
+-- still under way within its bound (ledger.within_bound), what holds and visit_paying count.
 CREATE FUNCTION ledger.payment_json(p ledger.payments) RETURNS jsonb
 LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp
 AS $$
@@ -161,6 +162,7 @@ AS $$
     'capturedMinor', p.captured_minor, 'capturedCurrency', p.captured_currency,
     'unallocatedMinor', p.unallocated_minor, 'cancelRequestedAt', p.cancel_requested_at,
     'outcomeEventId', p.outcome_event_id,
+    'inProgress', p.state IN ('CREATED', 'PENDING') AND ledger.within_bound(p.expires_at),
     'refundedMinor', (SELECT coalesce(sum(f.amount_minor), 0) FROM ledger.refunds AS f
       WHERE (f.tenant_id, f.payment_id) = (p.tenant_id, p.id) AND f.state = 'SUCCEEDED'),
     'refundingMinor', (SELECT coalesce(sum(f.amount_minor), 0) FROM ledger.refunds AS f
@@ -191,6 +193,16 @@ AS $$
       WHERE r.account_id = a.id),
     'unusableAt', (SELECT max(f.created_at) FROM ledger.reconciliation_findings AS f
       WHERE (f.tenant_id, f.account_id) = (a.tenant_id, a.id) AND f.kind = 'ACCOUNT_UNUSABLE'))
+$$;
+
+-- What staff see of a reconciliation finding (list_findings, payment_detail).
+CREATE FUNCTION ledger.finding_json(f ledger.reconciliation_findings) RETURNS jsonb
+LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp
+AS $$
+  SELECT jsonb_build_object('id', f.id, 'kind', f.kind, 'accountId', f.account_id,
+    'paymentId', f.payment_id, 'refundId', f.refund_id, 'branchId', f.branch_id,
+    'providerRef', f.provider_ref, 'businessDay', f.business_day, 'details', f.details,
+    'createdAt', f.created_at)
 $$;
 
 -- What the payments service needs back from a write.
@@ -276,10 +288,13 @@ $$;
 -- shown in guest_bill: required then, payments_buyer_required). Writes the payment (CREATED) and
 -- its holds; the payments service opens the provider session (notify qr_payments).
 -- The same request key returns the same payment (a different request with it: REQUEST_KEY_
--- REUSED). Errors: see the contract.
+-- REUSED). `exact`: `amount` is what the guest was shown as the scope's whole available amount
+-- (guest_bill: ownAvailableMinor, tableAvailableMinor, a round's availableMinor); refused with
+-- payments_amount_changed when that is no longer exactly what the scope may be paid, so a guest
+-- never pays another amount than the one shown. Errors: see the contract.
 CREATE FUNCTION ledger.guest_start_payment(session_hash text, request_key uuid, pay_scope text,
   round uuid DEFAULT NULL, amount bigint DEFAULT NULL, buyer bytea DEFAULT NULL,
-  buyer_key_version integer DEFAULT NULL) RETURNS jsonb
+  buyer_key_version integer DEFAULT NULL, exact boolean DEFAULT false) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
@@ -316,7 +331,12 @@ BEGIN
     PERFORM ledger.fail('payments_buyer_data', 'sealed buyer data come with their key version',
       'invalid_parameter_value');
   END IF;
-  fp := md5(concat_ws('|', pay_scope, round::text, amount::text));
+  IF exact IS NULL OR (exact AND amount IS NULL) THEN
+    PERFORM ledger.fail('payments_scope', 'an exact payment names its amount',
+      'invalid_parameter_value');
+  END IF;
+  fp := md5(concat_ws('|', pay_scope, round::text, amount::text)
+    || CASE WHEN exact THEN '|exact' ELSE '' END);
   -- Lock order: the visit first; every start and every change of holds of the visit queues here.
   SELECT * INTO vis FROM public.ledger_visit(me.tenant_id, me.visit_id, true);
   IF vis.closed_at IS NOT NULL THEN
@@ -368,6 +388,10 @@ BEGIN
   END LOOP;
   IF total <= 0 THEN
     PERFORM ledger.fail('payments_nothing_due', 'nothing left to pay in this scope');
+  END IF;
+  IF exact AND amount <> total THEN
+    PERFORM ledger.fail('payments_amount_changed',
+      'the amount shown is no longer what this scope may be paid');
   END IF;
   wanted := coalesce(amount, total);
   IF wanted <= 0 OR wanted > total OR (wanted < cfg.min_amount_minor AND wanted <> total)
@@ -560,7 +584,10 @@ $$;
 
 -- The bill as the guest sees it (decision 50): its own rounds one by one, the rest of the table
 -- as one total, what payments under way hold, whether online payment is available here and its
--- minimum, and the session's own payments. NULL for a session that cannot be used.
+-- minimum, and the session's own payments. What each choice may be paid right now comes from
+-- scope_rounds, the code guest_start_payment uses: ownAvailableMinor (OWN), tableAvailableMinor
+-- (TABLE), and for a part of the table customMinMinor..customMaxMinor (at least the minimum
+-- unless it pays everything). NULL for a session that cannot be used.
 CREATE FUNCTION ledger.guest_bill(session_hash text) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
@@ -568,6 +595,8 @@ DECLARE
   me record;
   vis record;
   cfg record;
+  own_available bigint;
+  table_available bigint;
 BEGIN
   SELECT * INTO me FROM public.ledger_guest(session_hash, true);
   IF NOT FOUND THEN
@@ -575,6 +604,10 @@ BEGIN
   END IF;
   SELECT * INTO vis FROM public.ledger_visit(me.tenant_id, me.visit_id, false);
   SELECT * INTO cfg FROM public.ledger_point_payment(me.tenant_id, vis.point_id);
+  SELECT coalesce(sum(x.available_minor), 0) INTO own_available
+  FROM ledger.scope_rounds(me.tenant_id, me.visit_id, me.guest_id, 'OWN', NULL, false) AS x;
+  SELECT coalesce(sum(x.available_minor), 0) INTO table_available
+  FROM ledger.scope_rounds(me.tenant_id, me.visit_id, me.guest_id, 'TABLE', NULL, false) AS x;
   RETURN (
     WITH r AS (
       SELECT x.*, ledger.round_held(me.tenant_id, x.id) AS held_minor,
@@ -592,7 +625,8 @@ BEGIN
       'minAmountMinor', cfg.min_amount_minor,
       'own', coalesce((SELECT jsonb_agg(jsonb_build_object('roundId', r.id, 'number', r.number,
           'state', r.state, 'totalMinor', r.total_minor, 'payableMinor', r.payable_minor,
-          'availableMinor', greatest(r.payable_minor - r.held_minor, 0))
+          'availableMinor', greatest(r.payable_minor - r.held_minor, 0),
+          'refundedMinor', ledger.round_refunded(me.tenant_id, r.id))
           ORDER BY r.created_at, r.id)
         FROM r WHERE r.own AND r.state IN ('AWAITING_PAYMENT', 'ACCEPTED', 'COMPLETED')), '[]'),
       'ownPayableMinor', coalesce((SELECT sum(r.payable_minor) FROM r
@@ -601,10 +635,16 @@ BEGIN
         WHERE NOT r.own AND r.state IN ('ACCEPTED', 'COMPLETED')), 0),
       'tablePayableMinor', coalesce((SELECT sum(r.payable_minor) FROM r
         WHERE r.state IN ('ACCEPTED', 'COMPLETED')), 0),
-      'tableAvailableMinor', coalesce((SELECT sum(greatest(r.payable_minor - r.held_minor, 0))
-        FROM r WHERE r.state IN ('ACCEPTED', 'COMPLETED')), 0),
+      'ownAvailableMinor', own_available,
+      'tableAvailableMinor', table_available,
+      'customMinMinor', least(cfg.min_amount_minor, table_available),
+      'customMaxMinor', table_available,
       'heldMinor', coalesce((SELECT sum(r.held_minor) FROM r), 0),
       'payments', coalesce((SELECT jsonb_agg(ledger.guest_payment_json(p)
+          || jsonb_build_object('refundedMinor', (SELECT coalesce(sum(f.amount_minor), 0)
+               FROM ledger.refunds AS f
+               WHERE (f.tenant_id, f.payment_id) = (p.tenant_id, p.id)
+                 AND f.state = 'SUCCEEDED'))
           ORDER BY p.created_at, p.id)
         FROM ledger.payments AS p
         WHERE (p.tenant_id, p.visit_id, p.guest_id) = (me.tenant_id, me.visit_id, me.guest_id)),
@@ -616,12 +656,16 @@ $$;
 -- Staff functions (qr_staff)
 
 -- A branch's payments, newest first, `page_size` (1–100) at a time after the cursor (the last
--- row's createdAt and id), of one business day (the day they started) or all, in any state or in
+-- row's createdAt and id), of one business day (the day they started; NULL: the branch's
+-- business day now) or, for one `visit`, of every day unless a day is given, in any state or in
 -- the given `states` (PAYMENT_STATES; an empty list or an unknown state is payments_page)
--- (payments.read). The cursor is the same with or without the filter.
+-- (payments.read). The cursor is the same with or without the filters. With the page come, from
+-- the same snapshot, the branch's feed position (`seq`: a live screen continues from it), its
+-- business day now (`currentBusinessDay`) and the day applied (`day`, NULL for none). NULL for a
+-- branch of another tenant.
 CREATE FUNCTION ledger.list_payments(branch uuid, day date DEFAULT NULL,
   before_at timestamptz DEFAULT NULL, before_id uuid DEFAULT NULL, page_size integer DEFAULT 50,
-  states text[] DEFAULT NULL)
+  states text[] DEFAULT NULL, visit uuid DEFAULT NULL)
 RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
@@ -630,6 +674,8 @@ DECLARE
   lim integer := ledger.page_size(page_size);
   tenant uuid := ledger.current_tenant();
   page ledger.payments[];
+  here record;
+  shown date;
 BEGIN
   IF (before_at IS NULL) <> (before_id IS NULL) THEN
     PERFORM ledger.fail('payments_page', 'a cursor has a time and an id',
@@ -642,10 +688,16 @@ BEGIN
     PERFORM ledger.fail('payments_page', 'states are 1 to 6 known payment states',
       'invalid_parameter_value');
   END IF;
+  SELECT * INTO here FROM public.ledger_branch_now(tenant, branch);
+  IF NOT FOUND THEN
+    RETURN NULL;
+  END IF;
+  shown := CASE WHEN day IS NOT NULL THEN day WHEN visit IS NULL THEN here.business_day END;
   page := ARRAY(
     SELECT p FROM ledger.payments AS p
     WHERE (p.tenant_id, p.branch_id) = (tenant, branch)
-      AND (day IS NULL OR p.business_day = day)
+      AND (shown IS NULL OR p.business_day = shown)
+      AND (visit IS NULL OR p.visit_id = visit)
       AND (states IS NULL OR p.state = ANY (states))
       AND (before_at IS NULL OR (p.created_at, p.id) < (before_at, before_id))
     ORDER BY p.created_at DESC, p.id DESC LIMIT lim + 1);
@@ -653,11 +705,15 @@ BEGIN
     'items', coalesce((SELECT jsonb_agg(ledger.payment_json(page[n]) ORDER BY n)
       FROM generate_subscripts(page, 1) AS n WHERE n <= lim), '[]'),
     'next', CASE WHEN cardinality(page) > lim THEN jsonb_build_object(
-      'createdAt', (page[lim]).created_at, 'id', (page[lim]).id) END);
+      'createdAt', (page[lim]).created_at, 'id', (page[lim]).id) END,
+    'seq', here.seq, 'currentBusinessDay', here.business_day, 'day', shown);
 END
 $$;
 
--- One payment with its refunds (payments.read); NULL when there is none.
+-- One payment with its refunds (payments.read); NULL when there is none. With it: the label of
+-- its point, what a refund of it may be now and how it would be spread (refundable_parts, the
+-- bound request_refund enforces; 0 and none unless captured), why a refund would be refused now
+-- whatever the amount (refund_blocked) and all its reconciliation findings, newest first.
 CREATE FUNCTION ledger.payment_detail(payment uuid) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
@@ -665,6 +721,19 @@ DECLARE
   actor uuid := ledger.staff_actor('payments.read');
 BEGIN
   RETURN (SELECT ledger.payment_json(p) || jsonb_build_object(
+      'pointLabel', (SELECT public.ledger_point_label(p.tenant_id, v.point_id)
+        FROM public.ledger_visit(p.tenant_id, p.visit_id, false) AS v),
+      'refundableMinor', CASE WHEN p.state = 'CAPTURED' THEN coalesce((SELECT sum(x.cap)
+        FROM ledger.refundable_parts(p.tenant_id, p) AS x), 0) ELSE 0 END,
+      'refundParts', CASE WHEN p.state = 'CAPTURED' THEN coalesce((SELECT jsonb_agg(
+          jsonb_build_object('roundId', x.round_id, 'amountMinor', x.cap) ORDER BY x.n)
+        FROM ledger.refundable_parts(p.tenant_id, p) WITH ORDINALITY AS x(round_id, cap, n)),
+        '[]') ELSE '[]' END,
+      'refundBlocked', ledger.refund_blocked(p.tenant_id, p),
+      'findings', coalesce((SELECT jsonb_agg(ledger.finding_json(f)
+          ORDER BY f.created_at DESC, f.id DESC)
+        FROM ledger.reconciliation_findings AS f
+        WHERE (f.tenant_id, f.payment_id) = (p.tenant_id, p.id)), '[]'),
       'shares', coalesce((SELECT jsonb_agg(jsonb_build_object('roundId', s.round_id,
           'amountMinor', s.amount_minor) ORDER BY s.round_id)
         FROM public.ledger_payment_shares(p.tenant_id, p.id) AS s), '[]'),
@@ -738,6 +807,47 @@ AS $$
   ORDER BY y.created_at DESC, y.round_id DESC
 $$;
 
+-- The bound of a refund of a payment, part by part, in the order a refund consumes it: first
+-- the part the distribution left unallocated and not yet refunded (round_id NULL), then
+-- refund_parts (rounds newest first). The one definition request_refund enforces and
+-- payment_detail shows (refundableMinor, refundParts). Only parts with something to refund.
+CREATE FUNCTION ledger.refundable_parts(tenant uuid, pay ledger.payments)
+RETURNS TABLE (round_id uuid, cap bigint)
+LANGUAGE plpgsql STABLE SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+  loose bigint;
+BEGIN
+  loose := pay.unallocated_minor - coalesce((SELECT sum(f.unallocated_minor)
+    FROM ledger.refunds AS f
+    WHERE (f.tenant_id, f.payment_id) = (tenant, pay.id) AND f.state <> 'FAILED'), 0);
+  IF loose > 0 THEN
+    round_id := NULL;
+    cap := loose;
+    RETURN NEXT;
+  END IF;
+  RETURN QUERY SELECT x.round_id, x.cap FROM ledger.refund_parts(tenant, pay.id, pay.visit_id) AS x;
+END
+$$;
+
+-- Why request_refund would refuse a refund of the payment now whatever the amount, NULL when it
+-- would not: NOT_CAPTURED, ACCOUNT_UNAVAILABLE (refunds_account_unavailable) or
+-- REFUND_IN_PROGRESS (refunds_one_open), checked in request_refund's order.
+CREATE FUNCTION ledger.refund_blocked(tenant uuid, pay ledger.payments) RETURNS text
+LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp
+AS $$
+  SELECT CASE
+    WHEN pay.state <> 'CAPTURED' THEN 'NOT_CAPTURED'
+    WHEN NOT EXISTS (SELECT 1 FROM ledger.payment_accounts AS a
+                     WHERE (a.tenant_id, a.id) = (tenant, pay.account_id)
+                       AND a.disabled_at IS NULL AND a.credential IS NOT NULL
+                       AND ledger.mode_enabled(a.provider, a.mode)) THEN 'ACCOUNT_UNAVAILABLE'
+    WHEN EXISTS (SELECT 1 FROM ledger.refunds AS f
+                 WHERE (f.tenant_id, f.payment_id) = (tenant, pay.id)
+                   AND f.state IN ('REQUESTED', 'SENDING', 'UNKNOWN')) THEN 'REFUND_IN_PROGRESS'
+  END
+$$;
+
 -- Refunds part of a captured payment through the provider (payments.refund), with a reason.
 -- At most what is still refundable: the part the distribution left unallocated and not yet
 -- refunded, plus for each round the payment paid the smaller of the round's refund debt
@@ -765,7 +875,6 @@ DECLARE
   remaining bigint;
   share bigint;
   available bigint;
-  acct ledger.payment_accounts%ROWTYPE;
 BEGIN
   PERFORM ledger.write_check();
   IF expected_version IS NULL THEN
@@ -782,29 +891,22 @@ BEGIN
   IF pay.version <> expected_version THEN
     PERFORM ledger.fail('payments_version', 'the payment changed meanwhile');
   END IF;
-  IF pay.state <> 'CAPTURED' THEN
-    PERFORM ledger.fail('refunds_not_captured', 'only a captured payment is refunded');
-  END IF;
-  SELECT * INTO acct FROM ledger.payment_accounts AS a
-  WHERE (a.tenant_id, a.id) = (tenant, pay.account_id);
-  IF acct.disabled_at IS NOT NULL OR acct.credential IS NULL
-     OR NOT ledger.mode_enabled(acct.provider, acct.mode) THEN
-    PERFORM ledger.fail('refunds_account_unavailable',
-      'the payment account can no longer refund; refund at the till');
-  END IF;
-  IF EXISTS (SELECT 1 FROM ledger.refunds AS f
-             WHERE (f.tenant_id, f.payment_id) = (tenant, pay.id)
-               AND f.state IN ('REQUESTED', 'SENDING', 'UNKNOWN')) THEN
-    -- The same answer as the unique index gives a racing request.
-    PERFORM ledger.fail('refunds_one_open', 'a refund of this payment is under way',
-      'unique_violation');
-  END IF;
+  CASE ledger.refund_blocked(tenant, pay)
+    WHEN 'NOT_CAPTURED' THEN
+      PERFORM ledger.fail('refunds_not_captured', 'only a captured payment is refunded');
+    WHEN 'ACCOUNT_UNAVAILABLE' THEN
+      PERFORM ledger.fail('refunds_account_unavailable',
+        'the payment account can no longer refund; refund at the till');
+    WHEN 'REFUND_IN_PROGRESS' THEN
+      -- The same answer as the unique index gives a racing request.
+      PERFORM ledger.fail('refunds_one_open', 'a refund of this payment is under way',
+        'unique_violation');
+    ELSE NULL;
+  END CASE;
   PERFORM 1 FROM public.ledger_rounds(tenant, pay.visit_id, true);
-  loose := pay.unallocated_minor - coalesce((SELECT sum(f.unallocated_minor)
-    FROM ledger.refunds AS f
-    WHERE (f.tenant_id, f.payment_id) = (tenant, pay.id) AND f.state <> 'FAILED'), 0);
-  available := loose + coalesce((SELECT sum(x.cap)
-    FROM ledger.refund_parts(tenant, pay.id, pay.visit_id) AS x), 0);
+  loose := coalesce((SELECT x.cap FROM ledger.refundable_parts(tenant, pay) AS x
+    WHERE x.round_id IS NULL), 0);
+  available := coalesce((SELECT sum(x.cap) FROM ledger.refundable_parts(tenant, pay) AS x), 0);
   IF amount IS NULL OR amount <= 0 OR amount > available THEN
     PERFORM ledger.fail('refunds_amount',
       format('a refund of this payment is at most %s', available));
@@ -818,7 +920,8 @@ BEGIN
     ledger.business_day(now(), vis.time_zone))
   RETURNING * INTO refund;
   remaining := amount - first_part;
-  FOR part IN SELECT * FROM ledger.refund_parts(tenant, pay.id, pay.visit_id) LOOP
+  FOR part IN SELECT * FROM ledger.refundable_parts(tenant, pay) AS x
+               WHERE x.round_id IS NOT NULL LOOP
     EXIT WHEN remaining = 0;
     share := least(remaining, part.cap);
     INSERT INTO ledger.refund_allocations (tenant_id, refund_id, visit_id, round_id, amount_minor)
@@ -896,24 +999,29 @@ $$;
 -- currency; captures in another currency are counted apart, decision 55), refunds completed
 -- that day by source, method and currency, what the day's rounds may still be paid and their
 -- refund debt, and now: payments and refunds under way, unallocated money not yet refunded and
--- automatic refunds that failed their last attempt (stuckRefunds). NULL for a branch of another
+-- automatic refunds that failed their last attempt (stuckRefunds). `day` NULL: the branch's
+-- business day now; `currentBusinessDay` says which day that is. NULL for a branch of another
 -- tenant.
-CREATE FUNCTION ledger.day_report(branch uuid, day date) RETURNS jsonb
+CREATE FUNCTION ledger.day_report(branch uuid, day date DEFAULT NULL) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
   actor uuid := ledger.staff_actor('payments.read');
   tenant uuid := ledger.current_tenant();
   orders jsonb;
+  here record;
 BEGIN
-  IF day IS NULL THEN
-    PERFORM ledger.fail('payments_page', 'a business day is required', 'invalid_parameter_value');
+  SELECT * INTO here FROM public.ledger_branch_now(tenant, branch);
+  IF NOT FOUND THEN
+    RETURN NULL;
   END IF;
+  day := coalesce(day, here.business_day);
   orders := public.ledger_day_orders(tenant, branch, day);
   IF orders IS NULL THEN
     RETURN NULL;
   END IF;
   RETURN jsonb_build_object('branchId', branch, 'businessDay', day,
+    'currentBusinessDay', here.business_day,
     'settlements', orders -> 'settlements',
     'payableMinor', orders -> 'payableMinor',
     'refundDebtMinor', orders -> 'refundDebtMinor',
@@ -1111,9 +1219,12 @@ BEGIN
 END
 $$;
 
--- Reconciliation findings of the tenant, newest first (payments.read).
+-- Reconciliation findings of the tenant, newest first (payments.read), optionally of one
+-- payment, of one branch (its payment's or refund's, reconciliation_findings_branch) and of one
+-- business day; the cursor is the same with or without the filters.
 CREATE FUNCTION ledger.list_findings(before_at timestamptz DEFAULT NULL,
-  before_id uuid DEFAULT NULL, page_size integer DEFAULT 50) RETURNS jsonb
+  before_id uuid DEFAULT NULL, page_size integer DEFAULT 50, payment uuid DEFAULT NULL,
+  branch uuid DEFAULT NULL, day date DEFAULT NULL) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
@@ -1128,14 +1239,13 @@ BEGIN
   page := ARRAY(
     SELECT f FROM ledger.reconciliation_findings AS f
     WHERE f.tenant_id = ledger.current_tenant()
+      AND (payment IS NULL OR f.payment_id = payment)
+      AND (branch IS NULL OR f.branch_id = branch)
+      AND (day IS NULL OR f.business_day = day)
       AND (before_at IS NULL OR (f.created_at, f.id) < (before_at, before_id))
     ORDER BY f.created_at DESC, f.id DESC LIMIT lim + 1);
   RETURN jsonb_build_object(
-    'items', coalesce((SELECT jsonb_agg(jsonb_build_object('id', (page[n]).id,
-        'kind', (page[n]).kind, 'accountId', (page[n]).account_id,
-        'paymentId', (page[n]).payment_id, 'refundId', (page[n]).refund_id,
-        'providerRef', (page[n]).provider_ref, 'businessDay', (page[n]).business_day,
-        'details', (page[n]).details, 'createdAt', (page[n]).created_at) ORDER BY n)
+    'items', coalesce((SELECT jsonb_agg(ledger.finding_json(page[n]) ORDER BY n)
       FROM generate_subscripts(page, 1) AS n WHERE n <= lim), '[]'),
     'next', CASE WHEN cardinality(page) > lim THEN jsonb_build_object(
       'createdAt', (page[lim]).created_at, 'id', (page[lim]).id) END);
@@ -2338,13 +2448,13 @@ GRANT EXECUTE ON FUNCTION ledger.round_refunded(uuid, uuid), ledger.round_held(u
 GRANT EXECUTE ON FUNCTION ledger.visit_paying(uuid, uuid) TO qr_directory;
 -- qr_runtime: the guest API.
 GRANT EXECUTE ON FUNCTION
-  ledger.guest_start_payment(text, uuid, text, uuid, bigint, bytea, integer),
+  ledger.guest_start_payment(text, uuid, text, uuid, bigint, bytea, integer, boolean),
   ledger.guest_payment(text, uuid), ledger.guest_payment_by_return(text, text),
   ledger.guest_cancel_payment(text, uuid), ledger.guest_check_payment(text, text),
   ledger.guest_bill(text), ledger.payment_by_return(text) TO qr_runtime;
 -- qr_staff: the admin API.
 GRANT EXECUTE ON FUNCTION
-  ledger.list_payments(uuid, date, timestamptz, uuid, integer, text[]),
+  ledger.list_payments(uuid, date, timestamptz, uuid, integer, text[], uuid),
   ledger.payment_detail(uuid), ledger.refund_detail(uuid),
   ledger.list_refunds(uuid, date, timestamptz, uuid, integer),
   ledger.request_refund(uuid, integer, bigint, text),
@@ -2353,7 +2463,10 @@ GRANT EXECUTE ON FUNCTION
   ledger.day_report(uuid, date), ledger.list_payment_accounts(),
   ledger.set_payment_account(text, text, bytea, integer, text, integer, text[]),
   ledger.disable_payment_account(uuid, integer),
-  ledger.list_findings(timestamptz, uuid, integer) TO qr_staff;
+  ledger.list_findings(timestamptz, uuid, integer, uuid, uuid, date) TO qr_staff;
+-- The 05:00 rule itself, so the admin API's branch answers carry the branch's business day now
+-- (currentBusinessDay) from the one definition rather than a copy (0009_operations.sql).
+GRANT EXECUTE ON FUNCTION public.business_day(timestamptz, text) TO qr_staff;
 -- qr_payments: the payments service.
 GRANT EXECUTE ON FUNCTION ledger.claim_payments(integer, integer),
   ledger.mark_session_opened(uuid, text, jsonb, uuid),

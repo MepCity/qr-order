@@ -122,10 +122,11 @@ beforeAll(async () => {
   );
   await su.query(
     `INSERT INTO ledger.reconciliation_findings (tenant_id, account_id, kind, dedupe_key,
-       created_at)
-     SELECT $1, $2, 'MISSING_LOCAL', 'n' || g, now() - make_interval(mins => g)
+       created_at, branch_id, business_day)
+     SELECT $1, $2, 'MISSING_LOCAL', 'n' || g, now() - make_interval(mins => g), $4,
+       current_date - (g % 30)
      FROM generate_series(1, $3::int) AS g`,
-    [noise.tenantId, account, N],
+    [noise.tenantId, account, N, branch],
   );
   await su.query("SET session_replication_role = 'origin'");
   await su.query(`ANALYZE ${LARGE.join(', ')}`);
@@ -177,10 +178,15 @@ describe('payment functions on a large neighbour', () => {
       ['ledger.list_payments($1, current_date)', [g.branch]],
       ["ledger.list_payments($1, NULL, NULL, NULL, 50, ARRAY['CAPTURED'])", [g.branch]],
       ["ledger.list_payments($1, NULL, NULL, NULL, 50, ARRAY['CREATED', 'PENDING'])", [g.branch]],
+      ['ledger.list_payments($1, NULL, NULL, NULL, 50, NULL, $2)', [g.branch, g.visit]],
       ['ledger.payment_detail($1)', [paid.id]],
       ['ledger.list_refunds($1)', [g.branch]],
       ['ledger.day_report($1, $2::date)', [g.branch, paid.captured_day]],
+      ['ledger.day_report($1)', [g.branch]],
       ['ledger.list_findings()', []],
+      ['ledger.list_findings(NULL, NULL, 50, $1)', [paid.id]],
+      ['ledger.list_findings(NULL, NULL, 50, NULL, $1)', [g.branch]],
+      ['ledger.list_findings(NULL, NULL, 50, NULL, $1, current_date)', [g.branch]],
       ['ledger.list_payment_accounts()', []],
       ['visit_detail($1)', [g.visit]],
     ];

@@ -5,28 +5,38 @@ import type { RoundDetailDto } from '../../lib/ops-types';
 import ui from '../ui.module.css';
 import styles from './Operations.module.css';
 
+/** The element id of a round's settle button (dialogs give focus back to it). */
+export const settleButtonId = (roundId: string) => `settle-round-${roundId}`;
+
 export function VisitRoundCard({
   round,
   canSettle,
   canVoid,
+  canRefund,
   busy,
   onSettle,
   onCancel,
+  onManualRefund,
 }: {
   readonly round: RoundDetailDto;
   readonly canSettle: boolean;
   readonly canVoid: boolean;
+  readonly canRefund: boolean;
   readonly busy: boolean;
   readonly onSettle: (round: RoundDetailDto) => void;
   readonly onCancel: (round: RoundDetailDto) => void;
+  readonly onManualRefund: (round: RoundDetailDto) => void;
 }) {
   const { i18n } = useI18n();
+  const { payableMinor, heldMinor, settlements } = round;
+  const hasManualSettlement = settlements.some((s) => s.source === 'MANUAL');
   const canManualSettle =
     canSettle &&
-    !round.settlement &&
+    !hasManualSettlement &&
     round.paymentMethod !== 'ROOM_CHARGE' &&
     (round.state === 'ACCEPTED' || round.state === 'COMPLETED') &&
-    round.dueMinor > 0;
+    payableMinor > 0;
+  const refundDebtMinor = round.refundDebtMinor;
 
   return (
     <article className={styles.ticketCard} data-testid={`visit-round-${round.id}`}>
@@ -39,6 +49,17 @@ export function VisitRoundCard({
           </strong>{' '}
           <span className={ui.badge}>{i18n.t(`ops.roundState.${round.state}`)}</span>{' '}
           <span className={ui.muted}>{i18n.t(`settings.payment.${round.paymentMethod}`)}</span>
+          {heldMinor > 0 && (
+            <>
+              {' '}
+              <span
+                className={`${ui.badge} ${ui.badgeWarn}`}
+                data-testid={`round-payment-in-progress-${round.id}`}
+              >
+                {i18n.t('ops.checks.paymentInProgress')} ({i18n.money(heldMinor, round.currency)})
+              </span>
+            </>
+          )}
         </div>
         <strong>{i18n.money(round.totalMinor, round.currency)}</strong>
       </div>
@@ -55,29 +76,48 @@ export function VisitRoundCard({
         ))}
       </ul>
 
-      {round.settlement && (
-        <div className={ui.inlineActions}>
-          <span className={`${ui.badge} ${ui.badgeOk}`}>
-            {i18n.t('ops.checks.settledBadge', {
-              method: i18n.t(`ops.settlement.${round.settlement.method}`),
-            })}
-            : {i18n.money(round.settlement.amountMinor, round.currency)}
-          </span>
-          {round.settlement.afterClose && (
+      {settlements.length > 0 && (
+        <div className={ui.inlineActions} data-testid={`round-settlements-${round.id}`}>
+          {settlements.map((st, idx) => (
+            <span
+              key={st.id ?? `${st.source}-${idx}`}
+              className={`${ui.badge} ${ui.badgeOk}`}
+              data-settlement-source={st.source}
+            >
+              {st.source === 'PROVIDER'
+                ? i18n.t('ops.checks.onlinePaymentShare')
+                : i18n.t('ops.checks.settledBadge', {
+                    method: i18n.t(`ops.settlement.${st.method}`),
+                  })}
+              : {i18n.money(st.amountMinor, round.currency)}
+            </span>
+          ))}
+          {round.settlement?.afterClose && (
             <span className={`${ui.badge} ${ui.badgeWarn}`}>
               {i18n.t('ops.checks.flagAfterClose')}
             </span>
           )}
-          {round.settlement.voidedAfter && (
+          {round.settlement?.voidedAfter && (
             <span className={`${ui.badge} ${ui.badgeWarn}`}>
               {i18n.t('ops.checks.flagVoidedAfter')}
             </span>
           )}
-          {round.settlement.sameActorVoided && (
+          {round.settlement?.sameActorVoided && (
             <span className={`${ui.badge} ${ui.badgeWarn}`}>
               {i18n.t('ops.checks.flagSameActor')}
             </span>
           )}
+        </div>
+      )}
+
+      {refundDebtMinor > 0 && (
+        <div className={ui.inlineActions}>
+          <span
+            className={`${ui.badge} ${ui.badgeWarn}`}
+            data-testid={`round-refund-debt-${round.id}`}
+          >
+            {i18n.t('ops.checks.refundDebt')}: {i18n.money(refundDebtMinor, round.currency)}
+          </span>
         </div>
       )}
 
@@ -88,9 +128,21 @@ export function VisitRoundCard({
             className={`${ui.button} ${styles.touchBtn}`}
             disabled={busy}
             onClick={() => onSettle(round)}
+            id={settleButtonId(round.id)}
             data-testid={`detail-settle-round-${round.id}`}
           >
-            {i18n.t('ops.inbox.settle')} ({i18n.money(round.dueMinor, round.currency)})
+            {i18n.t('ops.inbox.settle')} ({i18n.money(payableMinor, round.currency)})
+          </button>
+        )}
+        {canRefund && refundDebtMinor > 0 && (
+          <button
+            type="button"
+            className={`${ui.button} ${ui.danger} ${styles.touchBtn}`}
+            disabled={busy}
+            onClick={() => onManualRefund(round)}
+            data-testid={`detail-manual-refund-${round.id}`}
+          >
+            {i18n.t('ops.checks.manualRefundBtn')} ({i18n.money(refundDebtMinor, round.currency)})
           </button>
         )}
         {canVoid && round.state === 'ACCEPTED' && (

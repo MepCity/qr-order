@@ -10,7 +10,13 @@ import {
 } from '../../../../api-upstream';
 
 const API_PREFIX = '/api/admin/';
-const FORWARDED_RESPONSE = ['content-type', 'etag', 'retry-after', 'x-request-id'] as const;
+const FORWARDED_RESPONSE = [
+  'content-type',
+  'content-disposition',
+  'etag',
+  'retry-after',
+  'x-request-id',
+] as const;
 
 function jsonError(status: number, message: string): NextResponse {
   return NextResponse.json(

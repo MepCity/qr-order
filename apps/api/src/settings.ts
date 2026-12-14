@@ -1,10 +1,13 @@
 import {
+  PAYMENT_SETTINGS_DEFAULTS,
   SETTINGS_DEFAULTS,
   orderingState,
   parseSettingsDocument,
+  resolvePaymentSettings,
   resolveSettings,
   settingsVersionInput,
   type PaymentMethod,
+  type PaymentSettings,
   type ResolvedSettings,
   type SettingsLayer,
   type StoredSettingsLayer,
@@ -36,6 +39,21 @@ export function pointSettings(
     layers.push({ level: layer.level, scopeId: layer.scopeId, document: parsed.document });
   }
   return { resolved: resolveSettings(layers, capabilities), version, valid: true };
+}
+
+/**
+ * The online payment settings of a stored chain (root first): what ledger_point_payment resolves
+ * for a point (a schema test keeps the two equal). A document that fails validation turns online
+ * payment off, as it closes ordering in pointSettings.
+ */
+export function chainPaymentSettings(stored: readonly StoredSettingsLayer[]): PaymentSettings {
+  const layers: SettingsLayer[] = [];
+  for (const layer of stored) {
+    const parsed = parseSettingsDocument(layer.document);
+    if (!parsed.ok) return PAYMENT_SETTINGS_DEFAULTS;
+    layers.push({ level: layer.level, scopeId: layer.scopeId, document: parsed.document });
+  }
+  return resolvePaymentSettings(layers);
 }
 
 export type OrderingStatus =

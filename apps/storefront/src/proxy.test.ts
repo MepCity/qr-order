@@ -111,4 +111,24 @@ describe('API request bodies', () => {
     // Next drops the whole read that crosses its buffer: what is left is still over the limit.
     expect(PROXY_BODY_BUFFER_BYTES - 65536).toBeGreaterThan(ORDER_BODY_LIMIT_BYTES);
   });
+
+  it('forwards x-qr-token only on /api/v1/pay/ while still stripping proxy trust headers', async () => {
+    const payReq = new NextRequest('http://localhost/api/v1/pay/' + 'a'.repeat(43), {
+      headers: {
+        'x-qr-token': 't'.repeat(22),
+        'x-qr-proxy-secret': 'forged',
+        'x-qr-client-address': '203.0.113.1',
+      },
+    });
+    const payRes = await proxy(payReq);
+    expect(payRes.headers.get('x-middleware-request-x-qr-token')).toBe('t'.repeat(22));
+    expect(payRes.headers.get('x-middleware-request-x-qr-proxy-secret')).toBeNull();
+    expect(payRes.headers.get('x-middleware-request-x-qr-client-address')).toBeNull();
+
+    const otherReq = new NextRequest('http://localhost/api/v1/q/abc/menu', {
+      headers: { 'x-qr-token': 't'.repeat(22) },
+    });
+    const otherRes = await proxy(otherReq);
+    expect(otherRes.headers.get('x-middleware-request-x-qr-token')).toBeNull();
+  });
 });

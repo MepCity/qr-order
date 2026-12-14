@@ -1,10 +1,12 @@
-import type {
-  Currency,
-  IsoWeekday,
-  PaymentMethod,
-  ServiceWindow,
-  SettingsDocument,
-  VisitMode,
+import {
+  PAYMENT_MIN_AMOUNT_MINOR,
+  PAYMENT_TIMEOUT_MINUTES,
+  type Currency,
+  type IsoWeekday,
+  type PaymentMethod,
+  type ServiceWindow,
+  type SettingsDocument,
+  type VisitMode,
 } from '@qr/domain';
 import { majorToMinor, minorToMajorInput, type MoneyParseError } from '../../lib/money';
 
@@ -28,6 +30,9 @@ export interface SettingsDraft {
   readonly windows: readonly WindowDraft[];
   readonly paymentCustom: boolean;
   readonly paymentMethods: readonly PaymentMethod[];
+  readonly paymentOnline: TriBool;
+  readonly paymentMinMajor: string;
+  readonly paymentTimeoutMinutes: string;
   readonly visitMode: '' | VisitMode;
   readonly idleMinutes: string;
   readonly callWaiter: TriBool;
@@ -42,6 +47,8 @@ const fromTri = (val: TriBool): boolean | undefined =>
 export function documentToDraft(doc: SettingsDocument, currency: Currency): SettingsDraft {
   const spend = doc.ordering?.spendLimitMinor;
   const hours = doc.ordering?.serviceHours;
+  const minAmt = doc.payment?.minAmountMinor;
+  const timeout = doc.payment?.timeoutMinutes;
   return {
     orderingEnabled: toTri(doc.ordering?.enabled),
     staffApproval: toTri(doc.ordering?.staffApproval),
@@ -52,6 +59,9 @@ export function documentToDraft(doc: SettingsDocument, currency: Currency): Sett
     windows: hours ? hours.map((w) => ({ days: [...w.days], open: w.open, close: w.close })) : [],
     paymentCustom: doc.payment?.methods !== undefined,
     paymentMethods: doc.payment?.methods ? [...doc.payment.methods] : [],
+    paymentOnline: toTri(doc.payment?.online),
+    paymentMinMajor: typeof minAmt === 'number' ? minorToMajorInput(minAmt, currency) : '',
+    paymentTimeoutMinutes: typeof timeout === 'number' ? String(timeout) : '',
     visitMode: doc.visit?.mode ?? '',
     idleMinutes: doc.visit?.idleMinutes !== undefined ? String(doc.visit.idleMinutes) : '',
     callWaiter: toTri(doc.service?.callWaiter),
@@ -60,7 +70,13 @@ export function documentToDraft(doc: SettingsDocument, currency: Currency): Sett
 
 export type DraftBuildResult =
   | { readonly ok: true; readonly document: SettingsDocument }
-  | { readonly ok: false; readonly spendError?: MoneyParseError; readonly idleError?: boolean };
+  | {
+      readonly ok: false;
+      readonly spendError?: MoneyParseError;
+      readonly paymentMinError?: MoneyParseError;
+      readonly paymentTimeoutError?: boolean;
+      readonly idleError?: boolean;
+    };
 
 export function draftToDocument(draft: SettingsDraft, currency: Currency): DraftBuildResult {
   const ordering: {
@@ -96,6 +112,38 @@ export function draftToDocument(draft: SettingsDraft, currency: Currency): Draft
     }));
   }
 
+  const payment: {
+    methods?: readonly PaymentMethod[];
+    online?: boolean;
+    minAmountMinor?: number;
+    timeoutMinutes?: number;
+  } = {};
+  if (draft.paymentCustom) payment.methods = [...draft.paymentMethods];
+  const online = fromTri(draft.paymentOnline);
+  if (online !== undefined) payment.online = online;
+  if (draft.paymentMinMajor.trim() !== '') {
+    const parsed = majorToMinor(draft.paymentMinMajor, currency);
+    if (!parsed.ok) return { ok: false, paymentMinError: parsed.reason };
+    if (parsed.minor < PAYMENT_MIN_AMOUNT_MINOR.min)
+      return { ok: false, paymentMinError: 'TOO_SMALL' };
+    if (parsed.minor > PAYMENT_MIN_AMOUNT_MINOR.max)
+      return { ok: false, paymentMinError: 'TOO_LARGE' };
+    payment.minAmountMinor = parsed.minor;
+  }
+  if (draft.paymentTimeoutMinutes.trim() !== '') {
+    const raw = draft.paymentTimeoutMinutes.trim();
+    const num = Number.parseInt(raw, 10);
+    if (
+      !/^\d+$/.test(raw) ||
+      !Number.isSafeInteger(num) ||
+      num < PAYMENT_TIMEOUT_MINUTES.min ||
+      num > PAYMENT_TIMEOUT_MINUTES.max
+    ) {
+      return { ok: false, paymentTimeoutError: true };
+    }
+    payment.timeoutMinutes = num;
+  }
+
   const visit: { mode?: VisitMode; idleMinutes?: number } = {};
   if (draft.visitMode) visit.mode = draft.visitMode;
   if (draft.idleMinutes.trim() !== '') {
@@ -110,7 +158,7 @@ export function draftToDocument(draft: SettingsDraft, currency: Currency): Draft
 
   const document: SettingsDocument = {
     ...(Object.keys(ordering).length > 0 ? { ordering } : {}),
-    ...(draft.paymentCustom ? { payment: { methods: [...draft.paymentMethods] } } : {}),
+    ...(Object.keys(payment).length > 0 ? { payment } : {}),
     ...(Object.keys(visit).length > 0 ? { visit } : {}),
     ...(callWaiter !== undefined ? { service: { callWaiter } } : {}),
   };
@@ -128,6 +176,9 @@ export const SETTINGS_DIFF_KEYS = [
   'windows',
   'paymentCustom',
   'paymentMethods',
+  'paymentOnline',
+  'paymentMinMajor',
+  'paymentTimeoutMinutes',
   'visitMode',
   'idleMinutes',
   'callWaiter',
@@ -161,6 +212,9 @@ export function localSettingsFlags(doc: SettingsDocument) {
     spendLimit: doc.ordering?.spendLimitMinor !== undefined,
     serviceHours: doc.ordering?.serviceHours !== undefined,
     paymentMethods: doc.payment?.methods !== undefined,
+    paymentOnline: doc.payment?.online !== undefined,
+    paymentMinAmount: doc.payment?.minAmountMinor !== undefined,
+    paymentTimeout: doc.payment?.timeoutMinutes !== undefined,
     visitMode: doc.visit?.mode !== undefined,
     idleMinutes: doc.visit?.idleMinutes !== undefined,
     callWaiter: doc.service?.callWaiter !== undefined,

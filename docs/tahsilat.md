@@ -195,7 +195,7 @@ Veritabanı kuralları ve işlev sözleşmesi: `packages/database/migrations/001
 ### Roller ve sahiplik
 
 - `ledger` şeması ve içindeki her şey `qr_ledger` (NOLOGIN) rolüne aittir. `qr_owner` bu şemada yalnız göç penceresinde çalışır; pencere kapanınca hakkı kalmaz (`closeMigrationWindow` iki şemayı da, `identity` ve `ledger`, yabancı sahipli nesne için denetler).
-- Defter kodu `public` tablolarına doğrudan dokunmaz. Turlar, ziyaretler, ayarlar, `outbox`, akış ve tahsil satırları için `public.ledger_*` köprülerini kullanır. Köprüler `qr_owner`'a ait, SECURITY DEFINER'dır ve yalnız `qr_ledger` çalıştırabilir. Ters yönde `public` kodu `ledger.round_refunded`, `round_held`, `visit_paying` ve `guest_payments_token` işlevlerini çağırır.
+- Defter kodu `public` tablolarına doğrudan dokunmaz. G3 köprüleri: `ledger_branch_now(tenant, branch)` (şubenin iş günü ve akış konumu) ve `ledger_point_label(tenant, point)`. `qr_staff` şube yanıtının `currentBusinessDay` alanı için `public.business_day` çalıştırabilir. Turlar, ziyaretler, ayarlar, `outbox`, akış ve tahsil satırları için `public.ledger_*` köprülerini kullanır. Köprüler `qr_owner`'a ait, SECURITY DEFINER'dır ve yalnız `qr_ledger` çalıştırabilir. Ters yönde `public` kodu `ledger.round_refunded`, `round_held`, `visit_paying` ve `guest_payments_token` işlevlerini çağırır.
 - Giriş rolleri `qr_payments` ve `qr_hooks`, diğer giriş rolleri gibi kurulur: parolalar `QR_PAYMENTS_PASSWORD` ve `QR_HOOKS_PASSWORD`, yalnız `CONNECT` hakkı, parametre günlüğü kapalı. Hiçbir giriş rolünün defter tablolarında hakkı yoktur; her şey işlevlerden geçer.
 - Ödeme hizmetinin işlevleri kiracılar arası çalışır. Satırı kimliğiyle bulur, sonra `ledger.enter_tenant` ile `qr.tenant` değerini işlem boyunca o satırın kiracısına ayarlar. İşlev bitince eski değer geri yüklenmez; aynı işlemde başka kiracıya giren sonraki işlev değeri değiştirir.
 - Hizmet ve bildirim işlevleri oturum rolünü denetler (`session_user`, `ledger.session_check`). Üst kullanıcının `SET ROLE qr_payments` yapması yetmez (42501).
@@ -237,7 +237,8 @@ Bütün tutarlar kuruştur (`bigint`, `…Minor`). JSON alan adları camelCase't
 
 **Misafir (`qr_runtime`)**
 
-- `guest_start_payment(session_hash, request_key uuid, pay_scope 'OWN'|'TABLE'|'ROUND', round uuid = NULL, amount bigint = NULL, buyer bytea = NULL, buyer_key_version int = NULL) → ödeme JSON`.
+- `guest_start_payment(session_hash, request_key uuid, pay_scope 'OWN'|'TABLE'|'ROUND', round uuid = NULL, amount bigint = NULL, buyer bytea = NULL, buyer_key_version int = NULL, exact boolean = false) → ödeme JSON`.
+  - `exact` (G3 eki): `amount`, misafire kapsamın tamamı olarak gösterilen tutardır (`guest_bill`: `ownAvailableMinor`, `tableAvailableMinor`, turun `availableMinor`); kapsamın şimdi ödenebilecek tutarı tam olarak bu değilse `payments_amount_changed` (409 `AMOUNT_CHANGED`). `exact` tutarsız gelirse `payments_scope`. Böylece misafir gösterilenden başka bir tutar ödemez.
   - Hesap alıcı alanı istiyorsa (`buyer_fields` boş değil) alıcı verisi zorunludur: yoksa `payments_buyer_required`. Alıcı verisi işletme ve bu `request_key` için mühürlenir.
   - `amount` NULL ise kapsamın ayrılabilir tamamı alınır. Tutar en az `minAmountMinor`'dır, ancak her şeyi ödüyorsa daha az olabilir. Kapsamın turlarına eskiden yeniye ayrılır.
   - Bekleyen ön ödemeli tur yalnız `ROUND` kapsamıyla ve tam tutarla ödenir.
@@ -249,9 +250,10 @@ Bütün tutarlar kuruştur (`bigint`, `…Minor`). JSON alan adları camelCase't
 - `guest_cancel_payment(session_hash, payment) → JSON | NULL`: yalnız ödemeyi başlatan misafir; başkası (aynı masadan bile) NULL alır. `CREATED` ödeme hemen `CANCELLED` olur, ön ödemeli tur `PAYMENT_CANCELLED` ile reddedilir. `PENDING` ödemede yalnız istek yazılır (`cancel_requested_at`, misafire `cancelRequested: true`), ödeme hizmeti uyarılır. Tekrar aynı yanıtı döndürür; başka biçimde bitmiş ödeme `payments_transition` verir.
 - `guest_bill(session_hash) → JSON`:
   - `currency`, `online`, `minAmountMinor`;
-  - `own[]`: kendi turları, her biri `roundId`, `number`, `state`, `totalMinor`, `payableMinor`, `availableMinor`;
-  - `ownPayableMinor`, `othersPayableMinor` (diğerleri tek toplam olarak), `tablePayableMinor`, `tableAvailableMinor`, `heldMinor`;
-  - `payments[]`;
+  - `own[]`: kendi turları, her biri `roundId`, `number`, `state`, `totalMinor`, `payableMinor`, `availableMinor`, `refundedMinor` (G3: tura dönen, başarısız olmayan iadeler);
+  - `ownPayableMinor`, `othersPayableMinor` (diğerleri tek toplam olarak), `tablePayableMinor`, `heldMinor`;
+  - G3 eki, seçeneklerin şu an kabul edilen tutarları, `guest_start_payment` ile aynı kod (`scope_rounds`): `ownAvailableMinor` (OWN), `tableAvailableMinor` (TABLE), masanın bir kısmı için `customMinMinor` = `least(minAmountMinor, tableAvailableMinor)` ve `customMaxMinor` = `tableAvailableMinor`. Ekranlar seçenek tutarını, düğmedeki tutarı, sınırları ve bölüştürme yardımcısını yalnız bunlardan alır;
+  - `payments[]`: oturumun ödemeleri, her biri `refundedMinor` (G3: başarılı iadeler) ile;
   - `buyerFields`: etkin hesabın istediği alıcı alanları (boş liste: hiçbiri).
 - `guest_bill` içindeki `online`, platformda açık bir hesap yoksa `false` olur.
 - Misafirin gördüğü ödeme alanları: `id`, `version`, `state`, `scope`, `roundId`, `amountMinor`, `currency`, `createdAt`, `expiresAt`, `returnCode`, `redirect` (yalnız `PENDING` iken), `cancelRequested`. Sağlayıcı referansı, sipariş kodu ve hesap gösterilmez.
@@ -262,8 +264,10 @@ Bütün tutarlar kuruştur (`bigint`, `…Minor`). JSON alan adları camelCase't
   - Yanıt: `{items, next}`. `next` değeri `{createdAt, id}` imlecidir.
   - Sayfa boyutu 1–100, varsayılan 50. İmleç yarım verilirse `payments_page` hatası döner.
   - `states` (G2b eki): yalnız bu durumlardaki ödemeler; 1–6 bilinen durum, NULL öğe yok, yoksa `payments_page`. Sıra ve imleç süzgeçle aynı kalır. Dizin: `payments_branch_state (tenant_id, branch_id, state, created_at DESC, id DESC)`.
+  - G3 eki: `list_payments(…, states, visit uuid = NULL)`; `day` NULL ise şubenin şimdiki iş günü, `visit` verilmişse (gün verilmedikçe) bütün günler. Yanıta aynı anlık görüntüden `seq` (şube akışının konumu), `currentBusinessDay` ve uygulanan `day` (yoksa NULL) eklenir; başka kiracının şubesi NULL. Ödeme JSON'unda `inProgress` (`CREATED`/`PENDING` ve `within_bound`). Dizin: `payments_visit`.
 - `refund_detail(refund) → iade JSON | NULL` (`payments.read`, G2b eki): kiracının tek iadesi, `list_refunds` öğesiyle aynı biçimde. Yönetim API'si iade açan isteklerin tekrarını kaydettiği iade kimliğiyle bununla yanıtlar.
 - `payment_detail(payment) → JSON | NULL` (`payments.read`). Ödeme JSON'u ile birlikte gelir:
+  - G3 eki: `pointLabel` (noktanın etiketi), `refundableMinor` ve `refundParts[]` (`{roundId | null, amountMinor}`; önce dağıtılmamış kısım, sonra en yeni tur): `request_refund` sınırının kendisi (`ledger.refundable_parts`, ikisi de onu kullanır), yakalanmamışsa 0 ve boş; `refundBlocked` (`NOT_CAPTURED`, `ACCOUNT_UNAVAILABLE`, `REFUND_IN_PROGRESS` ya da NULL; `ledger.refund_blocked`, `request_refund` aynı sırayla bundan hata verir); `findings[]` (ödemenin bütün bulguları, en yeniden);
   - `refunds[]`;
   - `shares[]`: tahsil satırları;
   - `refundedMinor` ve `refundingMinor`;
@@ -276,7 +280,7 @@ Bütün tutarlar kuruştur (`bigint`, `…Minor`). JSON alan adları camelCase't
   - Ödemenin hesabı kapatılmışsa, kimlik bilgisi silinmişse ya da sağlayıcısı veya kipi platformda kapalıysa `refunds_account_unavailable` verir; para kasadan `record_manual_refund` ile verilir.
   - İade, tahsilin para biriminde (`captured_currency`) açılır.
 - `record_manual_refund(round, expected_version, method, amount, reason, reference = NULL) → iade JSON` (`payments.refund`). Kaynak `MANUAL`'dır, kayıt doğrudan `SUCCEEDED` doğar. Tutar en çok `−round_due` olabilir.
-- `day_report(branch, day) → JSON` (`payments.read`). Alanlar:
+- `day_report(branch, day = NULL) → JSON` (`payments.read`). `day` NULL: şubenin şimdiki iş günü (G3; önceden `payments_page`). Alanlar (G3: `currentBusinessDay` eklendi):
   - `settlements[]`: `{source, method, afterClose, count, amountMinor}`;
   - `payableMinor`, `refundDebtMinor`;
   - `captures`: `{count, amountMinor, requestedMinor, unallocatedMinor, afterCloseMinor, lateCount, mismatchCount, otherCurrencyCount}`. Tutarlar sağlayıcının tahsil ettiğidir ve yalnız şubenin para biriminde tahsil edilenleri toplar; başka para birimindekiler `otherCurrencyCount` ile sayılır (tamamı iade edilir);
@@ -291,7 +295,7 @@ Bütün tutarlar kuruştur (`bigint`, `…Minor`). JSON alan adları camelCase't
   - Sağlayıcının platform anahtarı kapalıysa `payment_accounts_provider_disabled` (iyzico, PayTR) ya da `payment_accounts_simulator_disabled`; canlı kip kapalıysa `payment_accounts_live_disabled`.
   - Hesap JSON'u: `credentialVersion`, `buyerFields`, `enabled` (platform anahtarları), `receivedEvents` (işlenmemiş olay sayısı), `reconciledThrough` (son mutabık gün), `unusableAt` (son `ACCOUNT_UNUSABLE` bulgusu). Kimlik bilgisi hiçbir yanıtta dönmez.
 - `resolve_refund(refund, expected_version, outcome 'SUCCEEDED'|'FAILED', reason) → iade JSON | NULL` (`payments.refund`): yalnız `UNKNOWN` iade (`refunds_not_unknown`); gerekçe zorunlu; sürüm tutmazsa `refunds_version`. Denetim kaydına personel olarak yazılır; iade JSON'unda `resolvedBy` ve `resolutionReason` görünür. `FAILED` otomatik iade yeniden denenir (karar 60).
-- `list_findings(before_at = NULL, before_id = NULL, page_size = NULL)` (`payments.read`).
+- `list_findings(before_at = NULL, before_id = NULL, page_size = NULL, payment = NULL, branch = NULL, day = NULL)` (`payments.read`). G3 eki süzgeçler: ödeme, şube (bulgunun ödemesinin ya da iadesinin şubesi: `reconciliation_findings.branch_id`, yazarken tetikleyici `reconciliation_findings_branch` doldurur; yalnız hesapla ilgili bulguların şubesi yoktur) ve iş günü; imleç süzgeçlerle aynı kalır. Öğelerde `branchId`. Dizinler: `reconciliation_findings_payment`, `reconciliation_findings_branch`.
 
 **Ödeme hizmeti (`qr_payments`)**
 
@@ -345,6 +349,7 @@ Bütün tutarlar kuruştur (`bigint`, `…Minor`). JSON alan adları camelCase't
   - ziyaret düzeyinde `payableMinor`;
   - her turda `payableMinor`, `heldMinor` ve `settlements[]`;
   - turun `endReasonCode` alanı.
+  - G3: ziyaret ve tur düzeyinde `refundDebtMinor` (`max(−round_due, 0)` toplamı; gün sonu raporuyla aynı tanım).
 - Akışa `PAYMENT` türü eklenir. `guest_rounds_token`, ödeme değişince de değişir.
 
 ### Bildirim ve olaylar
@@ -388,6 +393,7 @@ Bütün tutarlar kuruştur (`bigint`, `…Minor`). JSON alan adları camelCase't
 | `payments_limit`                                                                                                                                              | 429  | `PAYMENT_LIMIT`       |
 | `payments_nothing_due`, `round_settlements_nothing_due`                                                                                                       | 409  | `NOTHING_DUE`         |
 | `payments_amount_range`, `refunds_amount`                                                                                                                     | 422  | `AMOUNT_OUT_OF_RANGE` |
+| `payments_amount_changed` (G3)                                                                                                                                | 409  | `AMOUNT_CHANGED`      |
 | `payments_transition`                                                                                                                                         | 409  | `INVALID_TRANSITION`  |
 | `payments_version`, `payment_accounts_version`                                                                                                                | 412  | `VERSION_MISMATCH`    |
 | `refunds_one_open`                                                                                                                                            | 409  | `REFUND_IN_PROGRESS`  |

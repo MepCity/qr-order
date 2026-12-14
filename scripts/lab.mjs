@@ -660,6 +660,7 @@ async function runLocked(mode, e2e) {
     webEnv.QR_CLIENT_ADDRESS_HEADER = LAB_CLIENT_HEADER;
     panelEnv.QR_PROXY_SECRET = proxySecret;
     panelEnv.QR_CLIENT_ADDRESS_HEADER = LAB_CLIENT_HEADER;
+    let luwiOwner;
     if (e2e) {
       // Test runs only, both refused outside local mode: a 2 s stream heartbeat, so the browser
       // tests measure several heartbeats through the panel proxy in seconds (production: 20 s,
@@ -678,7 +679,7 @@ async function runLocked(mode, e2e) {
         },
       );
       const seeded = JSON.parse(readFileSync(seedFile, 'utf8'));
-      const luwiOwner = createOwnerAccount(
+      luwiOwner = createOwnerAccount(
         owner,
         seeded.tenants.luwi,
         'sahip@luwi.example',
@@ -828,8 +829,7 @@ async function runLocked(mode, e2e) {
     if (!(await waitFor(webOrigin + '/', 'Web', down))) return;
     if (!(await waitFor(panelOrigin + '/giris', 'Panel', down))) return;
     if (!(await waitFor(simulatorOrigin + '/healthz', 'Simulator', down))) return;
-    // No browser test pays online yet, so the e2e tenants get no payment account (G3 adds one,
-    // per test, when its screens are tested).
+    await setupDemoPaymentAccount(panelOrigin, simulatorOrigin, simControlToken, luwiOwner);
     stopMail = scheduleCleanup(
       { ...env, QR_MAILER_DATABASE: mailer },
       E2E_MAIL_INTERVAL_MS,
@@ -865,6 +865,12 @@ async function runLocked(mode, e2e) {
       QR_MAIL_LOG: mailLog,
       QR_PANEL_E2E_FILE: panelE2eFile,
       QR_NEXT_DIST_DIR: E2E_DIST,
+      QR_SIMULATOR_ORIGIN: simulatorOrigin,
+      QR_SIMULATOR_CONTROL_TOKEN: simControlToken,
+      // The disposable database, for the few tests that need more rows than a browser makes in
+      // reasonable time (apps/panel/e2e/db-seed.ts): never set outside e2e runs.
+      QR_E2E_POSTGRES_CONTAINER: id,
+      QR_E2E_SUPERUSER: superuser,
       // What the stack runs with, for the tests that measure it (live-stream.spec.ts). Other
       // names than the servers' own: tests that start their own web server pass their
       // environment on, and those servers do not run in local mode.

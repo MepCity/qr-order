@@ -6,8 +6,9 @@ import {
   type Currency,
   type SettlementMethod,
 } from '@qr/domain';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { useI18n } from '../../i18n/context';
+import { useDialogFocus } from '../../lib/dialog-focus';
 import { validateReference } from '../../lib/ops-helpers';
 import { FieldError } from '../Feedback';
 import ui from '../ui.module.css';
@@ -34,14 +35,8 @@ export function SettleRoundDialog({
   const [refError, setRefError] = useState<string | undefined>(undefined);
   const selectRef = useRef<HTMLSelectElement>(null);
 
-  useEffect(() => {
-    selectRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !pending) onCancel();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onCancel, pending]);
+  const boxRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(boxRef, { pending, onEscape: onCancel, initialRef: selectRef });
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -57,7 +52,9 @@ export function SettleRoundDialog({
 
   return (
     <div
+      ref={boxRef}
       role="alertdialog"
+      tabIndex={-1}
       aria-modal="true"
       aria-labelledby="settle-dialog-title"
       className={styles.dialogBox}

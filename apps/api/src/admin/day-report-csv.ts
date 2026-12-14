@@ -49,6 +49,8 @@ export interface DayReportUnallocatedDto {
 export interface DayReportDto {
   readonly branchId: string;
   readonly businessDay: string;
+  /** The branch's business day now (the report's day when `day` was omitted). */
+  readonly currentBusinessDay: string;
   readonly currency: Currency;
   readonly settlements: readonly DayReportSettlementDto[];
   readonly payableMinor: number;

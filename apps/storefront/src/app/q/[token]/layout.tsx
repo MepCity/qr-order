@@ -2,7 +2,7 @@ import { notFound } from 'next/navigation';
 import type { ReactNode } from 'react';
 import Storefront from '../../../components/Storefront';
 import { requestPreferences } from '../../../i18n/request';
-import { guestPollMs } from '../../../poll-config.mjs';
+import { guestRuntime } from '../../../poll-config.mjs';
 import { settledMenu } from '../../../server/request-menu';
 
 /**
@@ -30,7 +30,7 @@ export default async function PointLayout({
       token={token}
       preferences={preferences}
       initial={menu}
-      pollMs={guestPollMs(process.env)}
+      runtime={guestRuntime(process.env)}
     />
   );
 }

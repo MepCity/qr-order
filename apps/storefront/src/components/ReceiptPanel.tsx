@@ -1,19 +1,28 @@
 'use client';
-import { useState, type RefObject } from 'react';
+import type { RefObject } from 'react';
 import { ChevronRight, CircleCheck, MapPin } from 'lucide-react';
 import type { I18n } from '../i18n';
 import type { MenuData, Product } from '../types';
 import type { Receipt } from './cart';
 import type { GuestRoundDto } from './guestApi';
-import { receiptLabels } from './receiptLabels';
+import type { GuestBillRoundDto } from './guestPayApi';
+import { paymentEndReason } from './GuestRoundCard';
+import { PrepaidPayBox } from './PrepaidPayBox';
+import { ReceiptLines } from './ReceiptLines';
+import { RestoreCartAction } from './RestoreCartAction';
+import { RoundPayInfo } from './RoundPayInfo';
 import { isWithdrawableState } from './roundPolling';
-import { CloseSheetButton, OptionLine } from './ShoppingParts';
+import { CloseSheetButton } from './ShoppingParts';
+import type { GuestBillState } from './useGuestBill';
+import { WithdrawControl } from './WithdrawControl';
 import ops from './GuestOps.module.css';
 import s from '@qr/guest-theme/Shopping.module.css';
 
 export interface ReceiptPanelProps {
   receipt: Receipt;
   liveRound?: GuestRoundDto | undefined;
+  billRound?: GuestBillRoundDto | undefined;
+  billState?: GuestBillState | undefined;
   roundCount?: number;
   withdrawBusy?: boolean;
   withdrawMessage?: string | null;
@@ -27,11 +36,14 @@ export interface ReceiptPanelProps {
   onBackToCart: () => void;
   onOpenOrders?: () => void;
   onWithdraw?: (roundId: string) => Promise<void>;
+  onRestoreCart?: () => void;
 }
 
 export default function ReceiptPanel({
   receipt,
   liveRound,
+  billRound,
+  billState,
   roundCount = 0,
   withdrawBusy = false,
   withdrawMessage = null,
@@ -45,12 +57,15 @@ export default function ReceiptPanel({
   onBackToCart,
   onOpenOrders,
   onWithdraw,
+  onRestoreCart,
 }: ReceiptPanelProps) {
   const { t, money: price } = i18n;
-  const [confirming, setConfirming] = useState(false);
   const netMinor = liveRound
     ? Math.max(0, liveRound.totalMinor - liveRound.voidedMinor)
     : receipt.totalMinor;
+  const awaitingPayment =
+    receipt.state === 'AWAITING_PAYMENT' && (!liveRound || liveRound.state === 'AWAITING_PAYMENT');
+  const endReasonCode = paymentEndReason(liveRound);
 
   return (
     <>
@@ -94,45 +109,23 @@ export default function ReceiptPanel({
               {t('orders.reason', { reason: liveRound.reason })}
             </p>
           )}
+          {endReasonCode && (
+            <p className={ops.reasonText} data-testid="receipt-end-reason">
+              {t(`orders.endReason.${endReasonCode}`)}
+            </p>
+          )}
           {withdrawMessage && (
             <p className={ops.reasonText} role="alert" data-testid="withdraw-message">
               {withdrawMessage}
             </p>
           )}
-          {receipt.items.map((line, i) => {
-            const labels = receiptLabels(line, products.get(line.productId), data);
-            const voided = liveRound?.lines[i]?.voided === true;
-            return (
-              <div key={i + ':' + line.productId} className={s.summary}>
-                <div className={s.spread}>
-                  <strong className={voided ? ops.voidedLine : undefined}>
-                    {i18n.number(line.quantity)}&nbsp;×&nbsp;
-                    <span lang={labels.name.lang}>{labels.name.text}</span>
-                    {voided ? ` (${t('orders.voidedLine')})` : ''}
-                  </strong>
-                  <b className={voided ? ops.voidedLine : undefined}>
-                    {price(line.quantity * line.unitMinor, receipt.currency)}
-                  </b>
-                </div>
-                {labels.options.length > 0 && (
-                  <ul className={s.chosen} aria-label={t('bag.options')}>
-                    {labels.options.map((option) => (
-                      <li key={option.key}>
-                        <OptionLine
-                          group={option.group}
-                          choice={option.choice}
-                          deltaMinor={option.deltaMinor}
-                          currency={receipt.currency}
-                          i18n={i18n}
-                        />
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {line.note && <div className={s.lineNote}>{line.note}</div>}
-              </div>
-            );
-          })}
+          <ReceiptLines
+            receipt={receipt}
+            liveRound={liveRound}
+            data={data}
+            products={products}
+            i18n={i18n}
+          />
           {receipt.note && <p className={s.lineNote}>{receipt.note}</p>}
           <div className={s.spread}>
             <strong>
@@ -140,46 +133,33 @@ export default function ReceiptPanel({
             </strong>
             <b data-testid="receipt-total">{price(netMinor, receipt.currency)}</b>
           </div>
-          {liveRound && onWithdraw && isWithdrawableState(liveRound.state) && !confirming && (
-            <div className={ops.actionRow}>
-              <button
-                type="button"
-                className={ops.secondaryBtn}
-                disabled={withdrawBusy}
-                onClick={() => setConfirming(true)}
-                data-testid="receipt-withdraw-btn"
-              >
-                {t('orders.withdraw')}
-              </button>
-            </div>
+          {billRound && (
+            <RoundPayInfo
+              billRound={billRound}
+              currency={receipt.currency}
+              testIdPrefix="receipt-pay"
+              i18n={i18n}
+            />
           )}
-          {liveRound && onWithdraw && isWithdrawableState(liveRound.state) && confirming && (
-            <div className={ops.confirmBox} role="alertdialog" data-testid="withdraw-confirm-box">
-              <span>{t('orders.withdrawConfirm')}</span>
-              <div className={ops.actionRow}>
-                <button
-                  type="button"
-                  className={ops.dangerBtn}
-                  disabled={withdrawBusy}
-                  onClick={() => {
-                    setConfirming(false);
-                    void onWithdraw(liveRound.id);
-                  }}
-                  data-testid="withdraw-confirm-accept"
-                >
-                  {withdrawBusy ? t('orders.withdrawBusy') : t('orders.withdrawAccept')}
-                </button>
-                <button
-                  type="button"
-                  className={ops.secondaryBtn}
-                  disabled={withdrawBusy}
-                  onClick={() => setConfirming(false)}
-                  data-testid="withdraw-confirm-cancel"
-                >
-                  {t('orders.withdrawKeep')}
-                </button>
-              </div>
-            </div>
+          {awaitingPayment && billState && (
+            <PrepaidPayBox billRound={billRound} billState={billState} i18n={i18n} />
+          )}
+          {endReasonCode && onRestoreCart && (
+            <RestoreCartAction
+              cartHasLines={hasLines}
+              i18n={i18n}
+              testId="restore-cart-btn"
+              onRestore={onRestoreCart}
+            />
+          )}
+          {liveRound && onWithdraw && isWithdrawableState(liveRound.state) && (
+            <WithdrawControl
+              roundId={liveRound.id}
+              busy={withdrawBusy}
+              buttonTestId="receipt-withdraw-btn"
+              i18n={i18n}
+              onWithdraw={onWithdraw}
+            />
           )}
           {data.mode === 'DEMO' && <p className={s.disclaimer}>{t('receipt.demo')}</p>}
         </section>

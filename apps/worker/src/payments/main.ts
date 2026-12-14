@@ -136,7 +136,12 @@ async function loop(
 ): Promise<number> {
   let stopping = false;
   let wake: (() => void) | null = null;
-  const nudge = () => wake?.();
+  // A notification during a cycle is kept: the next wait is skipped instead of losing it.
+  let nudged = false;
+  const nudge = () => {
+    if (wake) wake();
+    else nudged = true;
+  };
   void stop?.then(() => {
     stopping = true;
     nudge();
@@ -218,6 +223,8 @@ async function loop(
     // Without LISTEN, the loop wakes when it is time to open it again.
     if (!listener) delay = Math.max(0, Math.min(delay, listenAgainAt - Date.now()));
     if (stopping) break;
+    if (nudged && !failures) delay = 0;
+    nudged = false;
     await new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, delay);
       wake = () => {

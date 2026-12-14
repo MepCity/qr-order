@@ -232,7 +232,12 @@ describe('payments API — staff refusals', () => {
       `${branch}/refunds?state=CAPTURED`,
       `findings?limit=101`,
       `findings?cursor=bad`,
-      `${branch}/day-report`,
+      `findings?paymentId=nope`,
+      `findings?branchId=nope`,
+      `findings?day=2026-02-30`,
+      `${branch}/payments?visitId=nope`,
+      // Since G3 a day-report without a day is today's (payments-screens.test.ts), not a 400.
+      `${branch}/day-report?day=`,
       `${branch}/day-report?day=2026-13-01`,
       `${branch}/day-report?day=2026-12-14&locale=de`,
     ];

@@ -45,6 +45,8 @@ export const startPaymentBody = z
     scope: z.enum(PAYMENT_SCOPES),
     roundId: requestKey.optional(),
     amountMinor: z.int().min(1).max(MAX_AMOUNT_MINOR).optional(),
+    /** The amount is the scope's whole available amount as shown (409 AMOUNT_CHANGED if not). */
+    exact: z.boolean().optional(),
     buyer: buyerInputSchema.optional(),
     buyerConsent: z.boolean().optional(),
   })
@@ -54,6 +56,9 @@ export const startPaymentBody = z
     }
     if (body.scope !== 'ROUND' && body.roundId !== undefined) {
       ctx.issues.push({ code: 'custom', path: ['roundId'], message: 'forbidden', input: body });
+    }
+    if (body.exact === true && body.amountMinor === undefined) {
+      ctx.issues.push({ code: 'custom', path: ['amountMinor'], message: 'required', input: body });
     }
   });
 
@@ -159,7 +164,7 @@ export async function startGuestPayment(
   );
   try {
     const { rows } = await db.query<{ r: GuestPaymentDto | null }>(
-      'SELECT ledger.guest_start_payment($1, $2::uuid, $3, $4::uuid, $5::bigint, $6::bytea, $7::integer) AS r',
+      'SELECT ledger.guest_start_payment($1, $2::uuid, $3, $4::uuid, $5::bigint, $6::bytea, $7::integer, $8::boolean) AS r',
       [
         hash,
         idempotencyKey,
@@ -168,6 +173,7 @@ export async function startGuestPayment(
         input.amountMinor === undefined ? null : String(input.amountMinor),
         sealedBuyer?.sealed ?? null,
         sealedBuyer?.keyVersion ?? null,
+        input.exact ?? false,
       ],
     );
     const payment = rows[0]?.r;

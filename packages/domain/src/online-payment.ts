@@ -181,6 +181,7 @@ export type PaymentErrorCode =
   | 'PAYMENT_LIMIT'
   | 'NOTHING_DUE'
   | 'AMOUNT_OUT_OF_RANGE'
+  | 'AMOUNT_CHANGED'
   | 'INVALID_TRANSITION'
   | 'VERSION_MISMATCH'
   | 'REFUND_IN_PROGRESS'
@@ -217,6 +218,8 @@ export const PAYMENT_ERRORS: Readonly<Record<string, PaymentError>> = Object.fre
   payments_limit: { status: 429, code: 'PAYMENT_LIMIT' },
   payments_nothing_due: { status: 409, code: 'NOTHING_DUE' },
   payments_amount_range: { status: 422, code: 'AMOUNT_OUT_OF_RANGE' },
+  // The guest was shown the scope's whole amount and it changed since (guest_start_payment exact).
+  payments_amount_changed: { status: 409, code: 'AMOUNT_CHANGED' },
   payments_transition: { status: 409, code: 'INVALID_TRANSITION' },
   payments_version: { status: 412, code: 'VERSION_MISMATCH' },
   refunds_amount: { status: 422, code: 'AMOUNT_OUT_OF_RANGE' },

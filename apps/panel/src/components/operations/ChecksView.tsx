@@ -1,11 +1,11 @@
 'use client';
 
-import { localize, type SettlementMethod } from '@qr/domain';
+import { localize } from '@qr/domain';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useI18n } from '../../i18n/context';
 import { apiRequest } from '../../lib/client';
 import type { StreamChangedSignal } from '../../lib/live-stream';
-import type { OpenVisitsDto, RoundDetailDto } from '../../lib/ops-types';
+import type { OpenVisitsDto } from '../../lib/ops-types';
 import { useLiveView } from '../../lib/use-live-view';
 import { ErrorBanner, TruncatedNotice } from '../Feedback';
 import { useSession } from '../PanelShell';
@@ -14,8 +14,9 @@ import { OpenVisitForm } from './OpenVisitForm';
 import styles from './Operations.module.css';
 import { OperationsHeader } from './OperationsHeader';
 import { useBranchSelection } from './use-branch-selection';
-import { useOpsAction } from './use-ops-action';
+import { useChecksActions } from './use-checks-actions';
 import { useVisitDetail } from './use-visit-detail';
+import { useVisitPayments } from './use-visit-payments';
 import { VisitDetailPanel } from './VisitDetailPanel';
 
 export function ChecksView() {
@@ -24,33 +25,39 @@ export function ChecksView() {
   const canManage = hasPermission('orders.manage');
   const canVoid = hasPermission('orders.void');
   const canSettle = hasPermission('orders.settle');
+  const canRefund = hasPermission('payments.refund');
+  const canReadPayments = hasPermission('payments.read');
 
   const sel = useBranchSelection(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [openingNew, setOpeningNew] = useState(false);
 
   const fetchVisits = useCallback(
-    async (signal: AbortSignal) => {
-      const res = await apiRequest<OpenVisitsDto>(`/branches/${sel.branchId}/visits`, { signal });
-      return res.data;
-    },
+    async (signal: AbortSignal) =>
+      (await apiRequest<OpenVisitsDto>(`/branches/${sel.branchId}/visits`, { signal })).data,
     [sel.branchId],
   );
-
   const shouldRefetch = useCallback(
     (sig: StreamChangedSignal) =>
-      sig.kind === null || ['VISIT', 'ROUND', 'TICKET', 'CALL'].includes(sig.kind),
+      sig.kind === null || ['VISIT', 'ROUND', 'TICKET', 'CALL', 'PAYMENT'].includes(sig.kind),
     [],
   );
 
   const live = useLiveView(sel.branchId, 'visits', fetchVisits, shouldRefetch);
-
-  // The detail follows the selection and every live change; only the selected visit's answer is
-  // ever shown, so actions below always address the visit on screen.
   const visitDetail = useVisitDetail(selectedId, live.data?.seq);
+  const visitPayments = useVisitPayments(sel.branchId, selectedId, canReadPayments, live.data?.seq);
   const detail = visitDetail.detail;
-  const action = useOpsAction(live.reload);
-  const busy = action.busyId !== null;
+  const onVisitClosed = useCallback(
+    (id: string) => setSelectedId((current) => (current === id ? null : current)),
+    [],
+  );
+  const actions = useChecksActions({
+    selectedId,
+    detail,
+    reloadVisits: live.reload,
+    reloadDetail: visitDetail.reload,
+    onVisitClosed,
+  });
 
   useEffect(() => {
     setSelectedId(null);
@@ -62,46 +69,6 @@ export function ChecksView() {
   const currency = sel.activeBranch?.currency ?? 'TRY';
   const defaultLocale = sel.activeBranch?.defaultLocale ?? 'tr';
   const selectedRow = visits.find((v) => v.id === selectedId) ?? null;
-
-  const closeVisit = (reason: string | null, force: boolean) => {
-    if (!detail || detail.visit.id !== selectedId) return;
-    const { id, version } = detail.visit;
-    void action.run(
-      id,
-      () =>
-        apiRequest(`/visits/${id}/close`, {
-          method: 'POST',
-          ifMatch: version,
-          body: { reason, force },
-        }),
-      () => {
-        setSelectedId((current) => (current === id ? null : current));
-        return Promise.resolve();
-      },
-    );
-  };
-  const cancelRound = (r: RoundDetailDto, reason: string) =>
-    void action.run(
-      r.id,
-      () =>
-        apiRequest(`/rounds/${r.id}/cancel`, {
-          method: 'POST',
-          ifMatch: r.version,
-          body: { reason },
-        }),
-      visitDetail.reload,
-    );
-  const settleRound = (r: RoundDetailDto, method: SettlementMethod, reference: string | null) =>
-    void action.run(
-      r.id,
-      () =>
-        apiRequest(`/rounds/${r.id}/settlement`, {
-          method: 'POST',
-          ifMatch: r.version,
-          body: { method, amountMinor: r.dueMinor, reference },
-        }),
-      visitDetail.reload,
-    );
 
   return (
     <div className={ui.stack}>
@@ -126,10 +93,11 @@ export function ChecksView() {
       />
       <TruncatedNotice truncated={sel.truncated} />
       <ErrorBanner
-        error={action.actionError ?? visitDetail.error ?? live.error ?? sel.error}
-        message={action.notice}
+        error={
+          actions.actionError ?? visitDetail.error ?? visitPayments.error ?? live.error ?? sel.error
+        }
+        message={actions.notice}
       />
-
       {openingNew && sel.branchId && (
         <OpenVisitForm
           branchId={sel.branchId}
@@ -143,7 +111,6 @@ export function ChecksView() {
           onCancel={() => setOpeningNew(false)}
         />
       )}
-
       {sel.loadingBranches || live.loading ? (
         <p className={ui.muted}>{i18n.t('app.loading')}</p>
       ) : sel.branches.length === 0 ? (
@@ -185,7 +152,6 @@ export function ChecksView() {
               ))
             )}
           </section>
-
           <div>
             {visitDetail.loading && !detail ? (
               <p className={ui.muted}>{i18n.t('app.loading')}</p>
@@ -199,13 +165,19 @@ export function ChecksView() {
                     ? localize(selectedRow.pointLabel, i18n.ui, defaultLocale)
                     : detail.visit.pointId
                 }
+                visitPayments={visitPayments.payments}
+                pendingForceSettle={actions.pendingForce}
                 canManage={canManage}
                 canVoid={canVoid}
                 canSettle={canSettle}
-                busy={busy}
-                onCloseVisit={closeVisit}
-                onCancelRound={cancelRound}
-                onSettleRound={settleRound}
+                canRefund={canRefund}
+                busy={actions.busy}
+                onCloseVisit={actions.closeVisit}
+                onCancelRound={actions.cancelRound}
+                onSettleRound={(r, m, ref) => actions.settleRound(r, m, ref, false)}
+                onConfirmForceSettle={actions.confirmForceSettle}
+                onCancelForceSettle={actions.clearPendingForce}
+                onManualRefund={actions.manualRefundRound}
               />
             ) : (
               <div className={ui.card}>

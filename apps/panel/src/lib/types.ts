@@ -1,6 +1,7 @@
 import type {
   Currency,
   LocalizedText,
+  PaymentSettings,
   ResolvedSettings,
   ServicePointKind,
   SettingsDocument,
@@ -102,12 +103,21 @@ export interface CreatedQrLinkDto extends QrLinkDto {
 
 export type SettingsScope = 'tenant' | 'branch' | 'area' | 'point';
 
+/**
+ * What GET/PUT /settings resolve for a node. `payment` adds the online payment settings from the
+ * same resolution the database uses for a point (ledger_point_payment); the panel never resolves
+ * ancestors itself.
+ */
+export interface AdminResolvedSettings extends Omit<ResolvedSettings, 'payment'> {
+  readonly payment: ResolvedSettings['payment'] & PaymentSettings;
+}
+
 export interface AdminSettingsDto {
   readonly scope: SettingsScope;
   readonly id: string;
   readonly version: number;
   readonly document: SettingsDocument;
-  readonly effective: ResolvedSettings;
+  readonly effective: AdminResolvedSettings;
   readonly effectiveVersion: string;
 }
 

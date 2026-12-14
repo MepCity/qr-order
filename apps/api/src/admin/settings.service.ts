@@ -1,6 +1,7 @@
 import {
   checkSettingsWrite,
   parseSettingsDocument,
+  type PaymentSettings,
   type ResolvedSettings,
   type SettingsDocument,
   type SettingsLayer,
@@ -8,7 +9,7 @@ import {
   type StoredSettingsLayer,
 } from '@qr/domain';
 import { ApiError, notFound, unprocessable } from '../errors.js';
-import { pointSettings } from '../settings.js';
+import { chainPaymentSettings, pointSettings } from '../settings.js';
 import { parseIfMatch } from './preconditions.js';
 import { loadChainSettings, lockChainForWrite, resolveChainForRead } from './settings-chain.js';
 import type { StaffDatabase } from './staff-database.js';
@@ -24,13 +25,22 @@ const SCOPE_TO_LEVEL: Readonly<Record<string, SettingsLevel>> = {
   point: 'POINT',
 };
 
+/** Resolved settings with the node's online payment settings (`effective.payment.*`). */
+export type AdminEffectiveSettings = ResolvedSettings & {
+  readonly payment: ResolvedSettings['payment'] & PaymentSettings;
+};
+
+function withPayment(resolved: ResolvedSettings, payment: PaymentSettings): AdminEffectiveSettings {
+  return { ...resolved, payment: { ...resolved.payment, ...payment } };
+}
+
 export interface AdminSettingsDto {
   readonly scope: AdminSettingsScope;
   readonly id: string;
   /** 0 when no document has been stored at this node yet; positive integer otherwise. */
   readonly version: number;
   readonly document: SettingsDocument;
-  readonly effective: ResolvedSettings;
+  readonly effective: AdminEffectiveSettings;
   readonly effectiveVersion: string;
 }
 
@@ -73,7 +83,7 @@ export class SettingsService {
         id,
         version: own ? own.version : 0,
         document: own ? (own.document as SettingsDocument) : {},
-        effective: resolved.resolved,
+        effective: withPayment(resolved.resolved, chainPaymentSettings(storedLayers)),
         effectiveVersion: resolved.version,
       };
     });
@@ -154,16 +164,14 @@ export class SettingsService {
         savedVersion = updated.rows[0]?.version;
       }
       if (savedVersion === undefined) throw new Error('settings write returned no row');
-      const resolved = pointSettings(
-        [...ancestors, { level, scopeId: id, document: parsed.document }],
-        capabilities,
-      );
+      const chainLayers = [...ancestors, { level, scopeId: id, document: parsed.document }];
+      const resolved = pointSettings(chainLayers, capabilities);
       return {
         scope,
         id,
         version: savedVersion,
         document: parsed.document,
-        effective: resolved.resolved,
+        effective: withPayment(resolved.resolved, chainPaymentSettings(chainLayers)),
         effectiveVersion: resolved.version,
       };
     });

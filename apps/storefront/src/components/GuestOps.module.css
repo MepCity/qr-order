@@ -65,10 +65,160 @@
   bottom: 1rem;
   z-index: 25;
   max-width: calc(100vw - 2rem);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
 }
 
 .ordersDockRaised {
   bottom: 4.75rem;
+}
+
+.payDockBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 44px;
+  padding: 0.55rem 1rem;
+  border-radius: 999px;
+  border: 1px solid #065f46;
+  background: #065f46;
+  color: #ffffff;
+  font-weight: 600;
+  font-size: 0.875rem;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
+  cursor: pointer;
+}
+
+.billRoundBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding-top: 0.4rem;
+  border-top: 1px solid #eaecf0;
+}
+
+.payMetaRow {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.4rem;
+  font-size: 0.85rem;
+  color: #344054;
+}
+
+.payDivider {
+  border: 0;
+  border-top: 1px solid #d0d5dd;
+  margin: 0.35rem 0;
+}
+
+.payFieldset {
+  border: 1px solid #d0d5dd;
+  border-radius: 8px;
+  padding: 0.85rem;
+  margin: 0 0 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.payLegend {
+  font-weight: 600;
+  font-size: 0.9rem;
+  padding: 0 0.25rem;
+}
+
+.radioRow {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 36px;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.customAmountBox,
+.splitBox {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.6rem;
+  border-radius: 6px;
+  background: #f9fafb;
+  border: 1px solid #eaecf0;
+}
+
+.payField {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.875rem;
+}
+
+.payField input {
+  min-height: 40px;
+  padding: 0.4rem 0.6rem;
+  border-radius: 6px;
+  border: 1px solid #98a2b3;
+  font-size: 1rem;
+  background: #ffffff;
+  color: #101828;
+}
+
+.consentRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.consentRow input {
+  margin-top: 0.2rem;
+  min-width: 18px;
+  min-height: 18px;
+}
+
+.payHint {
+  margin: 0;
+  font-size: 0.85rem;
+  color: #475467;
+}
+
+.payWaitingBox {
+  border: 1px solid #1d4ed8;
+  border-radius: 8px;
+  padding: 0.85rem;
+  margin-bottom: 0.75rem;
+  background: #eff6ff;
+  color: #1e3a8a;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.paySuccessBox {
+  margin: 0 0 0.75rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: 6px;
+  border: 1px solid #067647;
+  background: #ecfdf3;
+  color: #065f46;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ordersPill,
+  .payDockBtn,
+  .serviceBtn,
+  .secondaryBtn,
+  .dangerBtn {
+    transition: none;
+    animation: none;
+  }
 }
 
 .ordersPill {

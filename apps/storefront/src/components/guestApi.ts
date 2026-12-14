@@ -1,4 +1,11 @@
-import type { CallKind, CallState, GuestRoundStatus, PaymentMethod, RoundState } from '@qr/domain';
+import type {
+  CallKind,
+  CallState,
+  GuestRoundStatus,
+  PaymentMethod,
+  RoundEndReasonCode,
+  RoundState,
+} from '@qr/domain';
 import { ApiError } from './cart';
 
 export interface GuestRoundLineDto {
@@ -20,6 +27,7 @@ export interface GuestRoundDto {
   readonly voidedMinor: number;
   readonly createdAt: string;
   readonly reason: string | null;
+  readonly reasonCode?: RoundEndReasonCode | null;
   readonly lines: readonly GuestRoundLineDto[];
 }
 
@@ -68,7 +76,7 @@ function parseRetryAfter(header: string | null): number | undefined {
   return /^\d+$/.test(trimmed) ? Number.parseInt(trimmed, 10) : undefined;
 }
 
-async function parseError(response: Response): Promise<GuestOpError> {
+export async function parseGuestError(response: Response): Promise<GuestOpError> {
   let body: { message?: unknown; details?: unknown } = {};
   try {
     const parsed: unknown = await response.json();
@@ -84,6 +92,8 @@ async function parseError(response: Response): Promise<GuestOpError> {
     parseRetryAfter(response.headers.get('retry-after')),
   );
 }
+
+const parseError = parseGuestError;
 
 export async function fetchGuestRounds(
   code: string,

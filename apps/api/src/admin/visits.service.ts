@@ -40,6 +40,8 @@ export interface VisitDetailDto {
   readonly spendMinor: number;
   readonly dueMinor: number;
   readonly payableMinor: number;
+  /** What the visit owes back: the sum over its rounds of max(−due, 0). */
+  readonly refundDebtMinor: number;
   readonly roomChargeMinor: number;
   readonly rounds: readonly Record<string, unknown>[];
   readonly guests: readonly Record<string, unknown>[];

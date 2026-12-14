@@ -19,20 +19,40 @@ describe('settings-draft pure helpers', () => {
         spendLimitMinor: 15050,
         serviceHours: [{ days: [1, 2, 3] as const, open: '09:00', close: '22:00' }],
       },
-      payment: { methods: ['PAY_LATER'] as const },
+      payment: {
+        methods: ['PAY_LATER'] as const,
+        online: true,
+        minAmountMinor: 1500,
+        timeoutMinutes: 20,
+      },
       visit: { mode: 'AUTO' as const, idleMinutes: 45 },
       service: { callWaiter: true },
     };
     const draft = documentToDraft(doc, 'TRY');
     expect(draft.spendMajor).toBe('150.50');
+    expect(draft.paymentOnline).toBe('true');
+    expect(draft.paymentMinMajor).toBe('15.00');
+    expect(draft.paymentTimeoutMinutes).toBe('20');
     expect(draftToDocument(draft, 'TRY')).toEqual({ ok: true, document: doc });
   });
 
-  it('rejects invalid spend limit or non-integer idle minutes', () => {
+  it('rejects invalid spend limit, payment limits, or non-integer idle minutes', () => {
     const base = documentToDraft({}, 'TRY');
     expect(draftToDocument({ ...base, spendMode: 'set', spendMajor: '-5' }, 'TRY')).toEqual({
       ok: false,
       spendError: 'NEGATIVE',
+    });
+    expect(draftToDocument({ ...base, paymentMinMajor: '0' }, 'TRY')).toEqual({
+      ok: false,
+      paymentMinError: 'TOO_SMALL',
+    });
+    expect(draftToDocument({ ...base, paymentTimeoutMinutes: '3' }, 'TRY')).toEqual({
+      ok: false,
+      paymentTimeoutError: true,
+    });
+    expect(draftToDocument({ ...base, paymentTimeoutMinutes: '45' }, 'TRY')).toEqual({
+      ok: false,
+      paymentTimeoutError: true,
     });
     expect(draftToDocument({ ...base, idleMinutes: '12.5' }, 'TRY')).toEqual({
       ok: false,

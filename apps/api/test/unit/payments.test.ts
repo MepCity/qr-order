@@ -68,6 +68,7 @@ describe('day report CSV formatting', () => {
   const report = (): DayReportDto => ({
     branchId: randomUUID(),
     businessDay: '2026-12-14',
+    currentBusinessDay: '2026-12-14',
     currency: 'TRY',
     settlements: [
       { source: 'PROVIDER', method: 'ONLINE', afterClose: false, count: 2, amountMinor: 36000 },

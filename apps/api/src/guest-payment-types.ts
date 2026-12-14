@@ -25,6 +25,13 @@ export interface GuestBillRoundDto {
   readonly totalMinor: number;
   readonly payableMinor: number;
   readonly availableMinor: number;
+  /** Refunds sent back to the round (not failed). */
+  readonly refundedMinor: number;
+}
+
+/** A payment of the guest's own in the bill, with what was refunded of it. */
+export interface GuestBillPaymentDto extends GuestPaymentDto {
+  readonly refundedMinor: number;
 }
 
 /** The bill (decision 50): own rounds itemised, the rest of the table as one total. */
@@ -37,9 +44,13 @@ export interface GuestBillDto {
   readonly ownPayableMinor: number;
   readonly othersPayableMinor: number;
   readonly tablePayableMinor: number;
+  /** What each choice may be paid right now (the code guest_start_payment runs). */
+  readonly ownAvailableMinor: number;
   readonly tableAvailableMinor: number;
+  readonly customMinMinor: number;
+  readonly customMaxMinor: number;
   readonly heldMinor: number;
-  readonly payments: readonly GuestPaymentDto[];
+  readonly payments: readonly GuestBillPaymentDto[];
 }
 
 /** The return page with a session of the payment's visit on the device. */

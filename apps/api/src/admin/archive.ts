@@ -11,6 +11,7 @@ const TABLE_COLUMNS: Readonly<Record<ArchivableTable, string>> = {
   branches:
     `id, brand_id, name, currency, time_zone, locales, default_locale, version, ` +
     `created_at, updated_at, archived_at, ` +
+    `business_day(now(), time_zone)::text AS current_business_day, ` +
     `to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_ts`,
   areas:
     `id, branch_id, name, version, created_at, updated_at, archived_at, ` +

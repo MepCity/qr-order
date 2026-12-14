@@ -1241,9 +1241,10 @@ describe('what staff read', () => {
     expect(online.amountMinor).toBeGreaterThanOrEqual(20000);
     expect(report.captures.amountMinor).toBeGreaterThanOrEqual(20000);
     expect(report.pendingPayments.count).toBeGreaterThanOrEqual(1);
-    expect(await failure(staffCall('ledger.day_report($1, NULL)', [g.branch]))).toEqual({
-      code: '22023',
-      constraint: 'payments_page',
+    // Since G3 a missing day is the branch's business day now (the screens no longer derive it).
+    expect(await staffCall('ledger.day_report($1, NULL)', [g.branch])).toMatchObject({
+      businessDay: expect.any(String),
+      currentBusinessDay: expect.any(String),
     });
     expect(
       await failure(staffCall('ledger.day_report($1, $2::date)', [g.branch, day], w.as.staff)),

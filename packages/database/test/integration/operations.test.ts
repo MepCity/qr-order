@@ -1140,6 +1140,8 @@ describe('every operations function refuses other tenants, other roles and other
   /** Public functions of earlier stages the roles may call; everything else is listed below. */
   const EARLIER = {
     qr_staff: [
+      // Granted in 0012_payments_api.sql: the branch answers' currentBusinessDay (G3).
+      'business_day(timestamp with time zone,text)',
       'current_tenant()',
       'is_locale(text)',
       'is_locale_list(text[])',

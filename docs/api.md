@@ -262,6 +262,7 @@ Her hata aynı gövdeyle döner: `{ "statusCode": 409, "message": "PRICE_CHANGED
 | 409  | `ONLINE_DISABLED`                                                                | Misafir: noktada çevrimiçi ödeme kapalı, etkin hesap yok veya hesabın sağlayıcı/kip anahtarı kapalı.                 |
 | 422  | `BUYER_DATA_REQUIRED`                                                            | Misafir: etkin ödeme hesabının istediği alıcı alanları veya açık rıza (`buyerConsent: true`) eksik.                  |
 | 422  | `AMOUNT_OUT_OF_RANGE`                                                            | Ödeme/iade tutarı izinli aralığın dışında (asgari tutar, ödenebilir borç veya iade üst sınırı).                      |
+| 409  | `AMOUNT_CHANGED`                                                                 | Misafir: `exact` ile gönderilen tutar artık kapsamın ödenebilecek tamamı değil; hesap yeniden okunup sorulur.        |
 | 429  | `PAYMENT_LIMIT`                                                                  | Misafir: ziyaret başına en çok 5 açık ödeme veya 10 dakikada 10 başlatma sınırı aşıldı (`Retry-After`).              |
 | 409  | `REFUND_IN_PROGRESS`, `NOT_CAPTURED`, `NO_REFUND_DUE`, `ACCOUNT_UNAVAILABLE`     | Yönetim iade: açık iade sürüyor, ödeme tahsil edilmemiş, iade borcu yok veya hesap artık iade edemiyor.              |
 | 409  | `LIVE_DISABLED`, `SIMULATOR_DISABLED`, `PROVIDER_DISABLED`                       | Yönetim hesap: seçilen kip (`LIVE`) veya sağlayıcı (`SIMULATOR`/`IYZICO`/`PAYTR`) platformda kapalı.                 |
@@ -624,17 +625,23 @@ Ziyaretin hesabını misafir görünümüyle döndürür (`Cache-Control: no-sto
       "state": "ACCEPTED",
       "totalMinor": 18000,
       "payableMinor": 18000,
-      "availableMinor": 18000
+      "availableMinor": 18000,
+      "refundedMinor": 0
     }
   ],
   "ownPayableMinor": 18000,
   "othersPayableMinor": 0,
   "tablePayableMinor": 18000,
+  "ownAvailableMinor": 18000,
   "tableAvailableMinor": 18000,
+  "customMinMinor": 100,
+  "customMaxMinor": 18000,
   "heldMinor": 0,
   "payments": []
 }
 ```
+
+`*PayableMinor` borcu gösterir; seçeneklerin şu an kabul edilen tutarları ayrıdır ve başlatmanın kullandığı kodla hesaplanır (G3): `ownAvailableMinor` ("yalnız benimkiler"), `tableAvailableMinor` (masanın tamamı), masanın bir kısmı için `customMinMinor`…`customMaxMinor`. Süren bir ödemenin ayırdığı tutar bunlardan düşülmüştür. `payments[]` öğelerinde `refundedMinor` (başarılı iadeler) vardır. Ekran seçenek tutarlarını, sınırları ve bölüştürmeyi yalnız bu alanlardan alır.
 
 ### `POST /v1/q/{token}/payments`
 
@@ -649,6 +656,7 @@ Yeni çevrimiçi ödeme kaydı (`CREATED`, `201 Created`) ve ayırmalarını yaz
 
 - `scope`: `OWN` (kendi turları), `TABLE` (masanın tamamı) veya `ROUND` (tek tur; `roundId` zorunlu, `AWAITING_PAYMENT` ön ödemeli tur yalnız `ROUND` kapsamıyla ve tam tutarla ödenir; diğer kapsamlarda `roundId` gönderilmez).
 - `amountMinor`: isteğe bağlı tam sayı (≥ 1); verilmezse kapsamın ayrılabilir tamamı alınır.
+- `exact` (G3): `true` ise `amountMinor` zorunludur (yoksa 400) ve kapsamın şu an ödenebilecek tamamına eşit olmalıdır; değilse 409 `AMOUNT_CHANGED` ve hiçbir şey yazılmaz. Vitrin düğmede gösterdiği tutarı her zaman gönderir: "yalnız benimkiler" `{ scope: "OWN", amountMinor: ownAvailableMinor, exact: true }`, masanın tamamı `{ scope: "TABLE", amountMinor: tableAvailableMinor, exact: true }`, ön ödemeli tur `{ scope: "ROUND", roundId, amountMinor: availableMinor, exact: true }`, girilen tutar `{ scope: "TABLE", amountMinor }` (aralık dışında 422 `AMOUNT_OUT_OF_RANGE`). `AMOUNT_CHANGED`, `AMOUNT_OUT_OF_RANGE` ya da `NOTHING_DUE` alan istemci hesabı yeniden okur ve misafire yeniden sorar; kendiliğinden başka tutarla ödemez.
 - **Alıcı bilgisi (`buyer`, `buyerConsent`):** yalnız `GET /bill` yanıtındaki `buyerFields` boş değilse gönderilir; tam olarak `buyerFields` alanlarını ve `buyerConsent: true` taşır. Fazla alan, bilinmeyen alan (mühürlü veri dahil) veya `buyerFields` boşken `buyer` göndermek 400 `INVALID_REQUEST` alır; zorunlu alan veya onay eksikse 422 `BUYER_DATA_REQUIRED`. API veriyi açık anahtarla (`purpose: 'buyer'`, `tenantId`, `requestKey`) kendisi mühürler; alıcı değerleri günlükte veya hata gövdesinde yer almaz.
 - **Ön ödeme (`ONLINE`):** `POST /v1/q/{token}/orders` yanıtı `id` ve `state: "AWAITING_PAYMENT"` döndürür; istemci hemen `{ "scope": "ROUND", "roundId": order.id }` ile ödemeyi başlatır.
 
@@ -696,15 +704,15 @@ Tüm uçlar `/v1/admin/` önek koruması altındadır (`Cache-Control: no-store`
 | GET    | `/v1/admin/payment-account`              | `payments.configure` | Etkin hesap (`account`, varsa `ETag`) ve geçmiş (`history`); `status`, `usable`, `blockedReason`. Kimlik bilgisi yok. |
 | PUT    | `/v1/admin/payment-account`              | `payments.configure` | `{ provider, mode, credential }` → 200 `Account` + `ETag`. Etkin hesap varken `If-Match` zorunlu (bkz. aşağı).        |
 | POST   | `/v1/admin/payment-account/disable`      | `payments.configure` | Etkin hesabı kapatır (`If-Match` zorunlu) → 200 `Account` + `ETag`.                                                   |
-| GET    | `/v1/admin/branches/{id}/payments`       | `payments.read`      | Şubenin ödemeleri (`?day=YYYY-MM-DD&limit=&cursor=&state=`). Bilinmeyen/yabancı şube 404.                             |
-| GET    | `/v1/admin/payments/{id}`                | `payments.read`      | Ödeme ayrıntısı (`holds`, `shares`, `refunds`, `refundedMinor`, `refundingMinor`) + `ETag`.                           |
+| GET    | `/v1/admin/branches/{id}/payments`       | `payments.read`      | Şubenin ödemeleri (`?day=YYYY-MM-DD&visitId=&limit=&cursor=&state=`). Bilinmeyen/yabancı şube 404.                    |
+| GET    | `/v1/admin/payments/{id}`                | `payments.read`      | Ödeme ayrıntısı (`holds`, `shares`, `refunds`, `refundedMinor`, `refundingMinor`, G3 ekleri aşağıda) + `ETag`.        |
 | POST   | `/v1/admin/payments/{id}/refunds`        | `payments.refund`    | `{ amountMinor, reason }` (`If-Match`, isteğe bağlı `Idempotency-Key`) → 201 `Refund` + `ETag`.                       |
 | POST   | `/v1/admin/rounds/{id}/manual-refund`    | `payments.refund`    | `{ method, amountMinor, reason, reference? }` (`If-Match`, isteğe bağlı `Idempotency-Key`) → 201 `Refund` + `ETag`.   |
 | POST   | `/v1/admin/refunds/{id}/resolve`         | `payments.refund`    | `UNKNOWN` iadeyi elle kapatır: `{ outcome: "SUCCEEDED" \| "FAILED", reason }` (`If-Match`) → 200 `Refund` + `ETag`.   |
 | GET    | `/v1/admin/branches/{id}/refunds`        | `payments.read`      | Şubenin iadeleri (`?day=YYYY-MM-DD&limit=&cursor=`). Bilinmeyen/yabancı şube 404.                                     |
 | GET    | `/v1/admin/branches/{id}/day-report`     | `payments.read`      | `?day=YYYY-MM-DD[&locale=tr\|en]` → JSON (veya `Accept: text/csv` ile CSV). Bilinmeyen/yabancı şube 404.              |
 | GET    | `/v1/admin/branches/{id}/day-report.csv` | `payments.read`      | `?day=YYYY-MM-DD[&locale=tr\|en]` → CSV dışa aktarımı.                                                                |
-| GET    | `/v1/admin/findings`                     | `payments.read`      | İşletmenin mutabakat bulguları (`?limit=&cursor=`).                                                                   |
+| GET    | `/v1/admin/findings`                     | `payments.read`      | İşletmenin mutabakat bulguları (`?limit=&cursor=&paymentId=&branchId=&day=`).                                         |
 
 ### Ödeme hesabı (`PUT /v1/admin/payment-account`)
 
@@ -718,13 +726,26 @@ Tüm uçlar `/v1/admin/` önek koruması altındadır (`Cache-Control: no-store`
 
 `GET /v1/admin/branches/{id}/payments?state=…`: durum süzgeci, tekrarlanan (`state=CREATED&state=PENDING`) ya da virgülle ayrılmış (`state=CREATED,PENDING`) biçimde; yalnız `CREATED`, `PENDING`, `CAPTURED`, `FAILED`, `EXPIRED`, `CANCELLED` (büyük harf). Bilinmeyen ya da boş değer 400 `INVALID_REQUEST`. İmleç süzgeçle sayfalanır; sonraki sayfalar aynı `state` ile istenir.
 
+### Ekranların okuduğu alanlar (G3)
+
+Ekranlar iş kuralını yeniden hesaplamaz; şu alanları gösterir:
+
+- **Ödeme JSON'u** (liste ve ayrıntı): `inProgress`: ödeme `CREATED`/`PENDING` ve bekleme sınırı içinde (bitiş + 5 dk). Ziyaretin "ödeme sürüyor" rozeti bundandır.
+- **Ödeme listesi:** `visitId` süzgeci (yalnız o ziyaretin ödemeleri; gün verilmedikçe bütün günler). `day` verilmezse şubenin şimdiki iş günü. Yanıt `{ items, nextCursor, seq, currentBusinessDay, day }`: `seq` aynı anlık görüntüdeki akış konumudur (ayrı akış okuması yok), `day` uygulanan gündür (yoksa `null`).
+- **Ödeme ayrıntısı:** `pointLabel`; `refundableMinor` ve `refundParts[]` (`{ roundId | null, amountMinor }`, önce dağıtılmamış kısım): iade isteğinin kabul ettiği sınırın kendisi (aynı SQL işlevi); `refundBlocked` (`NOT_CAPTURED`, `ACCOUNT_UNAVAILABLE`, `REFUND_IN_PROGRESS` ya da `null`); `findings[]` (ödemenin bütün bulguları).
+- **Bulgular:** `paymentId`, `branchId` (bulgunun ödemesinin ya da iadesinin şubesi), `day` (bulgunun iş günü) süzgeçleri; öğelerde `branchId`. Yalnız hesapla ilgili bulgular (`ACCOUNT_UNUSABLE`, `HOOK_BACKLOG`) şube süzgecinde görünmez.
+- **Gün sonu:** `day` verilmezse şubenin şimdiki iş günü; yanıtta `currentBusinessDay`.
+- **Şube** (`GET /v1/admin/branches`, `/branches/{id}`): `currentBusinessDay`.
+- **Ziyaret ayrıntısı** (`GET /v1/admin/visits/{id}`): ziyaret ve tur düzeyinde `refundDebtMinor` (iade borcu, `max(−due, 0)`); elle iadenin üst sınırı budur.
+- **Ayarlar** (`GET`/`PUT /v1/admin/settings/{scope}/{id}`): `effective.payment` içinde `online`, `minAmountMinor`, `timeoutMinutes`: düğümün zincirinin çözümü (nokta için veritabanının kullandığı `ledger_point_payment` ile aynı; bir şema testi ikisini karşılaştırır).
+
 ### İade isteklerinin tekrarı
 
 `POST /v1/admin/payments/{id}/refunds` ve `POST /v1/admin/rounds/{id}/manual-refund` aynı `Idempotency-Key` ve aynı gövdeyle tekrarlanırsa kaydedilen iade (`ledger.refund_detail`) döner (201); ilk istek henüz sürerken gelen tekrar 409 `IN_PROGRESS` (`Retry-After: 1`), başka gövdeyle gelen 409 `REQUEST_KEY_REUSED` alır.
 
 ### Gün sonu raporu ve CSV biçimi
 
-`GET /v1/admin/branches/{id}/day-report?day=YYYY-MM-DD` JSON gövdesi: `branchId`, `businessDay`, `currency`, `settlements[]`, `payableMinor`, `refundDebtMinor`, `captures`, `refunds[]`, `pendingPayments`, `pendingRefunds`, `stuckRefunds[]`, `unallocated[]`. Tahsilatlar 05:00 iş günü sınırına göre gruplanır.
+`GET /v1/admin/branches/{id}/day-report?day=YYYY-MM-DD` JSON gövdesi: `branchId`, `businessDay`, `currentBusinessDay`, `currency`, `settlements[]`, `payableMinor`, `refundDebtMinor`, `captures`, `refunds[]`, `pendingPayments`, `pendingRefunds`, `stuckRefunds[]`, `unallocated[]`. Tahsilatlar 05:00 iş günü sınırına göre gruplanır.
 
 `Accept: text/csv` başlığıyla veya `/v1/admin/branches/{id}/day-report.csv?day=YYYY-MM-DD` yolundan istenen CSV:
 

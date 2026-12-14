@@ -39,8 +39,9 @@ const optionalReference = trimmedText(
   .optional()
   .default(null);
 
+/** `day` omitted: the branch's business day now. */
 export const dayReportQuery = z.strictObject({
-  day: businessDaySchema,
+  day: businessDaySchema.optional(),
   locale: z.enum(CSV_LOCALES).default('tr'),
 });
 

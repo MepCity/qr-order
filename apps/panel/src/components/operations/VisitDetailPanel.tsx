@@ -4,36 +4,41 @@ import type { Currency, SettlementMethod } from '@qr/domain';
 import { useState } from 'react';
 import { useI18n } from '../../i18n/context';
 import type { RoundDetailDto, VisitDetailDto } from '../../lib/ops-types';
+import { paymentStateLabelKey } from '../../lib/payment-helpers';
+import type { AdminPaymentDto } from '../../lib/payment-types';
 import ui from '../ui.module.css';
 import styles from './Operations.module.css';
-import { ReasonDialog } from './ReasonDialog';
-import { SettleRoundDialog } from './SettleRoundDialog';
+import type { PendingForceSettle } from './use-checks-actions';
+import { VisitDetailDialogs, type VisitDetailDialogState } from './VisitDetailDialogs';
 import { VisitRoundCard } from './VisitRoundCard';
-
-type DetailDialog =
-  | null
-  | { readonly kind: 'close'; readonly force: boolean }
-  | { readonly kind: 'cancel-round'; readonly round: RoundDetailDto }
-  | { readonly kind: 'settle-round'; readonly round: RoundDetailDto };
 
 export function VisitDetailPanel({
   detail,
   currency,
   pointLabel,
+  visitPayments,
+  pendingForceSettle,
   canManage,
   canVoid,
   canSettle,
+  canRefund,
   busy,
   onCloseVisit,
   onCancelRound,
   onSettleRound,
+  onConfirmForceSettle,
+  onCancelForceSettle,
+  onManualRefund,
 }: {
   readonly detail: VisitDetailDto;
   readonly currency: Currency;
   readonly pointLabel: string;
+  readonly visitPayments: readonly AdminPaymentDto[];
+  readonly pendingForceSettle: PendingForceSettle | null;
   readonly canManage: boolean;
   readonly canVoid: boolean;
   readonly canSettle: boolean;
+  readonly canRefund: boolean;
   readonly busy: boolean;
   readonly onCloseVisit: (reason: string | null, force: boolean) => void;
   readonly onCancelRound: (round: RoundDetailDto, reason: string) => void;
@@ -42,11 +47,25 @@ export function VisitDetailPanel({
     method: SettlementMethod,
     reference: string | null,
   ) => void;
+  readonly onConfirmForceSettle: () => void;
+  readonly onCancelForceSettle: () => void;
+  readonly onManualRefund: (
+    round: RoundDetailDto,
+    method: SettlementMethod,
+    amountMinor: number,
+    reason: string,
+    reference: string | null,
+  ) => void;
 }) {
   const { i18n } = useI18n();
-  const [dialog, setDialog] = useState<DetailDialog>(null);
+  const [dialog, setDialog] = useState<VisitDetailDialogState>(null);
   const { visit } = detail;
   const closed = visit.closedAt !== null;
+  const payableMinor = detail.payableMinor;
+  const refundDebtMinor = detail.refundDebtMinor;
+  // The server's words only: held amounts on rounds and the payments' own inProgress flag.
+  const hasInProgress =
+    detail.rounds.some((r) => r.heldMinor > 0) || visitPayments.some((p) => p.inProgress);
 
   return (
     <section
@@ -58,6 +77,17 @@ export function VisitDetailPanel({
         <div>
           <h2 className={ui.sectionTitle}>
             {pointLabel} · <span className={ui.badge}>{visit.mode}</span>
+            {hasInProgress && (
+              <>
+                {' '}
+                <span
+                  className={`${ui.badge} ${ui.badgeWarn}`}
+                  data-testid="visit-payment-in-progress"
+                >
+                  {i18n.t('ops.checks.paymentInProgress')}
+                </span>
+              </>
+            )}
           </h2>
           <div className={ui.muted}>{i18n.dateTime(visit.openedAt)}</div>
         </div>
@@ -89,59 +119,20 @@ export function VisitDetailPanel({
         )}
       </div>
 
-      {dialog?.kind === 'close' && (
-        <ReasonDialog
-          title={i18n.t(dialog.force ? 'ops.checks.forceCloseTitle' : 'ops.checks.closeTitle')}
-          target={i18n.t('ops.checks.closeTarget', {
-            point: pointLabel,
-            count: detail.rounds.length,
-          })}
-          body={
-            dialog.force || detail.dueMinor !== 0
-              ? i18n.t(dialog.force ? 'ops.checks.forceCloseHint' : 'ops.checks.closeUnpaidHint')
-              : ''
-          }
-          confirmLabel={i18n.t(dialog.force ? 'ops.checks.forceClose' : 'ops.checks.close')}
-          required={dialog.force || detail.dueMinor !== 0}
-          pending={busy}
-          onSubmit={(reason) => {
-            const force = dialog.force;
-            setDialog(null);
-            onCloseVisit(reason || null, force);
-          }}
-          onCancel={() => setDialog(null)}
-        />
-      )}
-
-      {dialog?.kind === 'cancel-round' && (
-        <ReasonDialog
-          title={i18n.t('ops.checks.cancelRoundTitle')}
-          body={i18n.t('ops.checks.cancelRoundBody')}
-          confirmLabel={i18n.t('ops.checks.cancelRound')}
-          pending={busy}
-          onSubmit={(reason) => {
-            const target = dialog.round;
-            setDialog(null);
-            onCancelRound(target, reason);
-          }}
-          onCancel={() => setDialog(null)}
-        />
-      )}
-
-      {dialog?.kind === 'settle-round' && (
-        <SettleRoundDialog
-          roundNumber={dialog.round.number}
-          amountMinor={dialog.round.dueMinor}
-          currency={dialog.round.currency}
-          pending={busy}
-          onSubmit={(method, reference) => {
-            const target = dialog.round;
-            setDialog(null);
-            onSettleRound(target, method, reference);
-          }}
-          onCancel={() => setDialog(null)}
-        />
-      )}
+      <VisitDetailDialogs
+        dialog={dialog}
+        pendingForceSettle={pendingForceSettle}
+        detail={detail}
+        pointLabel={pointLabel}
+        busy={busy}
+        onClearDialog={() => setDialog(null)}
+        onCloseVisit={onCloseVisit}
+        onCancelRound={onCancelRound}
+        onSettleRound={onSettleRound}
+        onConfirmForceSettle={onConfirmForceSettle}
+        onCancelForceSettle={onCancelForceSettle}
+        onManualRefund={onManualRefund}
+      />
 
       <div className={styles.summaryGrid} data-testid="visit-totals">
         <div className={styles.summaryCell}>
@@ -149,8 +140,12 @@ export function VisitDetailPanel({
           <strong data-testid="visit-spend">{i18n.money(detail.spendMinor, currency)}</strong>
         </div>
         <div className={styles.summaryCell}>
-          <div className={ui.muted}>{i18n.t('ops.checks.due')}</div>
-          <strong data-testid="visit-due">{i18n.money(detail.dueMinor, currency)}</strong>
+          <div className={ui.muted}>{i18n.t('ops.checks.payable')}</div>
+          <strong data-testid="visit-due">{i18n.money(payableMinor, currency)}</strong>
+        </div>
+        <div className={styles.summaryCell}>
+          <div className={ui.muted}>{i18n.t('ops.checks.refundDebt')}</div>
+          <strong data-testid="visit-refund-debt">{i18n.money(refundDebtMinor, currency)}</strong>
         </div>
         <div className={styles.summaryCell}>
           <div className={ui.muted}>{i18n.t('ops.checks.roomCharge')}</div>
@@ -159,6 +154,34 @@ export function VisitDetailPanel({
           </strong>
         </div>
       </div>
+
+      {visitPayments.length > 0 && (
+        <div data-testid="visit-online-payments">
+          <h3>{i18n.t('ops.checks.onlinePayments')}</h3>
+          <ul className={styles.itemList}>
+            {visitPayments.map((p) => (
+              <li key={p.id} className={styles.itemTop} data-testid={`visit-payment-${p.id}`}>
+                <span>
+                  {p.orderCode} ·{' '}
+                  <span className={ui.badge}>{i18n.t(paymentStateLabelKey(p.state))}</span>
+                  {p.inProgress && (
+                    <>
+                      {' '}
+                      <span
+                        className={`${ui.badge} ${ui.badgeWarn}`}
+                        data-testid={`visit-payment-in-progress-${p.id}`}
+                      >
+                        {i18n.t('payments.inProgress')}
+                      </span>
+                    </>
+                  )}
+                </span>
+                <strong>{i18n.money(p.capturedMinor ?? p.amountMinor, p.currency)}</strong>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {detail.guests.length > 0 && (
         <div>
@@ -185,9 +208,11 @@ export function VisitDetailPanel({
             round={round}
             canSettle={canSettle}
             canVoid={canVoid}
+            canRefund={canRefund}
             busy={busy}
             onSettle={(r) => setDialog({ kind: 'settle-round', round: r })}
             onCancel={(r) => setDialog({ kind: 'cancel-round', round: r })}
+            onManualRefund={(r) => setDialog({ kind: 'manual-refund', round: r })}
           />
         ))}
       </div>

@@ -40,6 +40,8 @@ export interface AdminPaymentDto extends VersionedEntity {
   readonly unallocatedMinor: number;
   readonly cancelRequestedAt: string | null;
   readonly outcomeEventId: string | null;
+  /** CREATED or PENDING and still within its bound (ledger.within_bound). */
+  readonly inProgress: boolean;
   readonly refundedMinor: number;
   readonly refundingMinor: number;
   readonly holds: readonly {
@@ -49,9 +51,30 @@ export interface AdminPaymentDto extends VersionedEntity {
   }[];
 }
 
+export type RefundBlockedReason = 'NOT_CAPTURED' | 'REFUND_IN_PROGRESS' | 'ACCOUNT_UNAVAILABLE';
+
 export interface AdminPaymentDetailDto extends AdminPaymentDto {
   readonly shares: readonly { readonly roundId: string; readonly amountMinor: number }[];
   readonly refunds: readonly Record<string, unknown>[];
+  /** The label of the visit's service point (LocalizedText). */
+  readonly pointLabel: Readonly<Record<string, string>> | null;
+  /** What request_refund would accept now (ledger.refundable_parts); 0 unless captured. */
+  readonly refundableMinor: number;
+  /** How a maximal refund would be spread: the unallocated part (roundId null) first. */
+  readonly refundParts: readonly {
+    readonly roundId: string | null;
+    readonly amountMinor: number;
+  }[];
+  readonly refundBlocked: RefundBlockedReason | null;
+  readonly findings: readonly ReconciliationFindingDto[];
+}
+
+/** What comes with a page of payments, from the same snapshot (ledger.list_payments). */
+export interface PaymentListExtras {
+  readonly seq: number;
+  readonly currentBusinessDay: string;
+  /** The day applied; null with `visitId` and no `day`. */
+  readonly day: string | null;
 }
 
 export interface ReconciliationFindingDto {
@@ -60,6 +83,7 @@ export interface ReconciliationFindingDto {
   readonly accountId: string;
   readonly paymentId: string | null;
   readonly refundId: string | null;
+  readonly branchId: string | null;
   readonly providerRef: string | null;
   readonly businessDay: string | null;
   readonly details: Readonly<Record<string, unknown>>;
@@ -88,7 +112,7 @@ export class AdminPaymentsService {
     rawBranchId: string,
     rawQuery: unknown,
     correlation?: string,
-  ): Promise<Page<AdminPaymentDto>> {
+  ): Promise<Page<AdminPaymentDto> & PaymentListExtras> {
     return this.db.withStaff(token, correlation, async (db, context) => {
       requirePermission(context, 'payments.read');
       const branchId = parseUuid(rawBranchId, 'id');
@@ -96,11 +120,11 @@ export class AdminPaymentsService {
       if ((await db.query('SELECT 1 FROM branches WHERE id = $1', [branchId])).rowCount !== 1) {
         throw notFound('NOT_FOUND');
       }
-      return ledgerPage<AdminPaymentDto>(
+      return ledgerPage<AdminPaymentDto, PaymentListExtras>(
         db,
-        'SELECT ledger.list_payments($3::uuid, $4::date, $1::timestamptz, $2::uuid, $5::integer, $6::text[]) AS r',
+        'SELECT ledger.list_payments($3::uuid, $4::date, $1::timestamptz, $2::uuid, $5::integer, $6::text[], $7::uuid) AS r',
         query.cursor,
-        [branchId, query.day ?? null, query.limit, query.state ?? null],
+        [branchId, query.day ?? null, query.limit, query.state ?? null, query.visitId ?? null],
       );
     });
   }
@@ -136,14 +160,14 @@ export class AdminPaymentsService {
       const raw = await callOp<RawDayReport>(
         db,
         'SELECT ledger.day_report($1::uuid, $2::date) AS r',
-        [branchId, day],
+        [branchId, day ?? null],
       );
       const report: DayReportDto = { ...raw, currency: branch.currency };
       return {
         report,
         branchName: branch.name,
         csv: () => formatDayReportCsv(report, branch.name, locale satisfies CsvLocale),
-        fileName: dayReportFileName(branch.name, day),
+        fileName: dayReportFileName(branch.name, report.businessDay),
       };
     });
   }
@@ -158,9 +182,9 @@ export class AdminPaymentsService {
       const query = parseAdmin(findingsListQuery, rawQuery);
       return ledgerPage<ReconciliationFindingDto>(
         db,
-        'SELECT ledger.list_findings($1::timestamptz, $2::uuid, $3::integer) AS r',
+        'SELECT ledger.list_findings($1::timestamptz, $2::uuid, $3::integer, $4::uuid, $5::uuid, $6::date) AS r',
         query.cursor,
-        [query.limit],
+        [query.limit, query.paymentId ?? null, query.branchId ?? null, query.day ?? null],
       );
     });
   }

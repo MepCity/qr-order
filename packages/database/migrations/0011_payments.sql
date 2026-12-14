@@ -824,6 +824,9 @@ CREATE TABLE ledger.reconciliation_findings (
     'REFERENCE_CONFLICT', 'REFUND_STUCK', 'ACCOUNT_UNUSABLE', 'REFUND_UNRESOLVED', 'HOOK_BACKLOG')),
   payment_id uuid,
   refund_id uuid,
+  -- The branch of its payment or refund (reconciliation_findings_branch); NULL for a finding
+  -- about the account alone (ACCOUNT_UNUSABLE, HOOK_BACKLOG, a provider payment we do not know).
+  branch_id uuid,
   provider_ref text CHECK (provider_ref ~ '^[\x21-\x7e]{1,128}$'),
   business_day date,
   details jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(details) = 'object'),
@@ -837,11 +840,32 @@ CREATE TABLE ledger.reconciliation_findings (
 );
 CREATE INDEX reconciliation_findings_list ON ledger.reconciliation_findings
   (tenant_id, created_at, id);
+-- The list's filters (ledger.list_findings): one payment's findings (its detail) and a branch's.
+CREATE INDEX reconciliation_findings_payment ON ledger.reconciliation_findings
+  (tenant_id, payment_id, created_at, id) WHERE payment_id IS NOT NULL;
+CREATE INDEX reconciliation_findings_branch ON ledger.reconciliation_findings
+  (tenant_id, branch_id, created_at, id) WHERE branch_id IS NOT NULL;
 -- An account's findings of a kind (the panel's account status: ACCOUNT_UNUSABLE).
 CREATE INDEX reconciliation_findings_account ON ledger.reconciliation_findings
   (account_id, kind, created_at);
 CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON ledger.reconciliation_findings
   FOR EACH ROW EXECUTE FUNCTION ledger.reject_change();
+
+-- A finding's branch is its payment's, else its refund's; never given by the writer.
+CREATE FUNCTION ledger.reconciliation_findings_branch() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+  NEW.branch_id := coalesce(
+    (SELECT p.branch_id FROM ledger.payments AS p
+     WHERE (p.tenant_id, p.id) = (NEW.tenant_id, NEW.payment_id)),
+    (SELECT f.branch_id FROM ledger.refunds AS f
+     WHERE (f.tenant_id, f.id) = (NEW.tenant_id, NEW.refund_id)));
+  RETURN NEW;
+END
+$$;
+CREATE TRIGGER reconciliation_findings_branch BEFORE INSERT ON ledger.reconciliation_findings
+  FOR EACH ROW EXECUTE FUNCTION ledger.reconciliation_findings_branch();
 
 -- Reconciliation progress per account (docs/tahsilat.md "Mutabakat"): the last UTC day compared,
 -- and the lease of the service instance comparing the next one (ledger.claim_reconciliation).
@@ -1172,6 +1196,27 @@ AS $$
   FROM place
 $$;
 
+-- Where a branch stands now, for the staff lists and the day-end report: its business day (the
+-- 05:00 rule in its time zone, business_day) and its feed position (feed_head), read in the
+-- caller's snapshot. No row for a branch of another tenant.
+CREATE FUNCTION ledger_branch_now(tenant uuid, branch uuid)
+RETURNS TABLE (business_day date, seq bigint)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
+AS $$
+  SELECT public.business_day(now(), b.time_zone),
+         coalesce((SELECT h.seq FROM public.branch_feed_heads AS h
+                   WHERE (h.tenant_id, h.branch_id) = (tenant, b.id)), 0)
+  FROM public.branches AS b WHERE (b.tenant_id, b.id) = (tenant, branch)
+$$;
+
+-- The label of a service point (LocalizedText), as visit_detail shows it; NULL for another
+-- tenant's.
+CREATE FUNCTION ledger_point_label(tenant uuid, point uuid) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
+AS $$
+  SELECT p.label FROM public.service_points AS p WHERE (p.tenant_id, p.id) = (tenant, point)
+$$;
+
 -- The guest session behind a hash: live (open, usable visit) for writes, any unexpired one for
 -- reads (a guest back from the provider after the visit closed still reads its payment).
 CREATE FUNCTION ledger_guest(session_hash text, live boolean)
@@ -1260,14 +1305,16 @@ REVOKE ALL ON FUNCTION round_payable(uuid), visit_payable(uuid),
   ledger_reject_round(uuid, uuid, text), ledger_touch_round(uuid, uuid, integer),
   ledger_round_visit(uuid, uuid), ledger_payment_shares(uuid, uuid),
   ledger_outbox(uuid, text, jsonb, text), ledger_point_payment(uuid, uuid),
-  ledger_guest(text, boolean), ledger_day_orders(uuid, uuid, date) FROM PUBLIC;
+  ledger_guest(text, boolean), ledger_day_orders(uuid, uuid, date),
+  ledger_branch_now(uuid, uuid), ledger_point_label(uuid, uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION ledger_visit(uuid, uuid, boolean), ledger_try_visit(uuid, uuid),
   ledger_rounds(uuid, uuid, boolean),
   ledger_settle(uuid, uuid, uuid, bigint, boolean, timestamptz, date),
   ledger_reject_round(uuid, uuid, text), ledger_touch_round(uuid, uuid, integer),
   ledger_round_visit(uuid, uuid), ledger_payment_shares(uuid, uuid),
   ledger_outbox(uuid, text, jsonb, text), ledger_point_payment(uuid, uuid),
-  ledger_guest(text, boolean), ledger_day_orders(uuid, uuid, date) TO qr_ledger;
+  ledger_guest(text, boolean), ledger_day_orders(uuid, uuid, date),
+  ledger_branch_now(uuid, uuid), ledger_point_label(uuid, uuid) TO qr_ledger;
 
 -- ---------------------------------------------------------------------------------------------
 -- Feed (feed_change, qr_directory, 0009_operations.sql: kind PAYMENT) and audit

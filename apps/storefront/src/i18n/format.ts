@@ -64,3 +64,13 @@ export function formatMoney(minor: number, currency: string, locale: string): st
   // An unknown currency code: the number in the locale, with the code beside it.
   return new Intl.NumberFormat(locale).format(major) + '\u00a0' + currency;
 }
+
+/** The decimal separator the guest's language writes ("," in Turkish, "." in English). */
+export function decimalSeparator(locale: string): string {
+  try {
+    const part = new Intl.NumberFormat(locale).formatToParts(1.5).find((p) => p.type === 'decimal');
+    return part?.value === ',' ? ',' : '.';
+  } catch {
+    return '.';
+  }
+}

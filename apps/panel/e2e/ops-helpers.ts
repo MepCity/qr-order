@@ -6,7 +6,12 @@ const OPS_STORAGE_KEY = 'qr:panel:ops-device:v1';
 
 export interface OpsPointSettings {
   readonly ordering?: { readonly staffApproval?: boolean };
-  readonly payment?: { readonly methods?: readonly ('PAY_LATER' | 'ONLINE' | 'ROOM_CHARGE')[] };
+  readonly payment?: {
+    readonly methods?: readonly ('PAY_LATER' | 'ONLINE' | 'ROOM_CHARGE')[];
+    readonly online?: boolean;
+    readonly minAmountMinor?: number;
+    readonly timeoutMinutes?: number;
+  };
   readonly service?: { readonly callWaiter?: boolean };
   readonly visit?: { readonly mode?: 'AUTO' | 'STAFF' | 'STAY' };
 }

@@ -1225,10 +1225,15 @@ BEGIN
     'spendMinor', public.visit_spend(vis.id),
     'dueMinor', public.visit_due(vis.id),
     'payableMinor', public.visit_payable(vis.id),
+    -- What the visit owes back (rounds that owe less than nothing), as the day-end report counts
+    -- it; the panel's manual refund shows it instead of summing dues itself (G3).
+    'refundDebtMinor', coalesce((SELECT sum(greatest(-public.round_due(r.id), 0))
+      FROM public.rounds AS r WHERE (r.tenant_id, r.visit_id) = (vis.tenant_id, vis.id)), 0)::bigint,
     'roomChargeMinor', public.visit_room_charge(vis.id),
     'rounds', coalesce((SELECT jsonb_agg(public.operations_round_json(r) || jsonb_build_object(
         'dueMinor', public.round_due(r.id),
         'payableMinor', public.round_payable(r.id),
+        'refundDebtMinor', greatest(-public.round_due(r.id), 0),
         'heldMinor', ledger.round_held(r.tenant_id, r.id),
         'roomChargeMinor', public.round_room_charge(r.id),
         'lines', (SELECT jsonb_agg(public.operations_line_json(l) ORDER BY l.position)

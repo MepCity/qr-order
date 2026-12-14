@@ -1,4 +1,5 @@
 import type { Catalog } from './messages';
+import { enPay } from './en-pay';
 
 /** English interface text; also the catalog for content languages without their own (resolveUi). */
 export const en: Catalog = {
@@ -143,6 +144,18 @@ export const en: Catalog = {
   'orders.empty': 'No recorded orders in this session.',
   'orders.sessionEnded': 'Session ended.',
   'orders.viewAll': 'All my orders',
+  'orders.remainingAmount': 'Remaining: {amount}',
+  'orders.paymentInProgress': 'Payment in progress',
+  'orders.restoreCart': 'Restore bag',
+  'orders.restoreCartConfirm': 'The items in your bag will be replaced by this order. Continue?',
+  'orders.restoreCartReplace': 'Replace bag',
+  'orders.restoreCartKeep': 'Keep my bag',
+  'orders.refundedAmount': 'Refunded: {amount}',
+  'orders.endReason.PAYMENT_FAILED': 'Order was not placed because payment failed.',
+  'orders.endReason.PAYMENT_TIMEOUT': 'Order was cancelled because payment timed out.',
+  'orders.endReason.PAYMENT_CANCELLED': 'Order was not placed because payment was cancelled.',
+
+  ...enPay,
 
   'call.waiter': 'Call waiter',
   'call.bill': 'Request bill',

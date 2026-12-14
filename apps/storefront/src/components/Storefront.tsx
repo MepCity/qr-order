@@ -10,7 +10,7 @@ import { fetchMenu, loadMenu, type InitialMenu } from './menuLoad';
 import { menuRetryDelay, pause } from './menuRetry';
 import { IDLE, requestRefresh, requestSwitch, settle, type SwitchState } from './menuSwitch';
 import PointNotice, { type PointProblem } from './PointNotice';
-import Shopping from './Shopping';
+import Shopping, { type GuestRuntime } from './Shopping';
 import { purgeSent } from './sent';
 import { forgetLegacyKeys, storageSlot } from './storageSlot';
 
@@ -38,14 +38,14 @@ export default function Storefront({
   token: code,
   preferences,
   initial,
-  pollMs,
+  runtime,
 }: {
   token: string;
   /** From the request: the stored choice and Accept-Language (src/i18n/request.ts). */
   preferences: Preferences;
   initial: InitialMenu;
-  /** The guest status poll interval; only the lab shortens it (src/poll-config.mjs). */
-  pollMs?: number | undefined;
+  /** Server settings for the browser: lab poll interval, local mode (src/poll-config.mjs). */
+  runtime: GuestRuntime;
 }) {
   // 0 is the server's answer; every manual retry counts up and fetches in the browser.
   const [attempt, retry] = useState(0);
@@ -232,7 +232,7 @@ export default function Storefront({
       i18n={i18n}
       refreshMenu={refreshMenu}
       onTableBusy={() => setState('tableBusy')}
-      pollMs={pollMs}
+      {...runtime}
     >
       {(props) => (
         <Menu

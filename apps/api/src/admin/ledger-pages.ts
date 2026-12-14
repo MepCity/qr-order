@@ -51,11 +51,23 @@ export const branchLedgerListQuery = z.strictObject({
   cursor: cursorField,
 });
 
-export const paymentListQuery = branchLedgerListQuery.extend({ state: statesField });
+const uuidField = z
+  .uuid()
+  .transform((value) => value.toLowerCase())
+  .optional();
+
+/** `day` omitted: the branch's business day now, unless `visitId` is given (then every day). */
+export const paymentListQuery = branchLedgerListQuery.extend({
+  state: statesField,
+  visitId: uuidField,
+});
 
 export const findingsListQuery = z.strictObject({
   limit: limitField,
   cursor: cursorField,
+  paymentId: uuidField,
+  branchId: uuidField,
+  day: businessDaySchema.optional(),
 });
 
 export interface LedgerCursorPosition {
@@ -96,30 +108,32 @@ export function decodeLedgerCursor(raw: string): LedgerCursorPosition {
   return { createdAt: result.data.t, id: result.data.i };
 }
 
-/** A page as the ledger list functions return it (`{items, next}`). */
-export interface RawLedgerPage<T> {
+/** A page as the ledger list functions return it (`{items, next}` and what comes with it). */
+export type RawLedgerPage<T, E extends object = object> = E & {
   readonly items: readonly T[];
   readonly next: LedgerCursorPosition | null;
-}
+};
 
 /**
- * Calls a ledger list function and answers its page. `sql` takes the cursor's time and id as its
+ * Calls a ledger list function and answers its page, with whatever else the function answers
+ * beside it (`E`, e.g. list_payments' `seq`). `sql` takes the cursor's time and id as its
  * parameters `$1` and `$2` (NULL for the first page); `params` follow from `$3`.
  */
-export async function ledgerPage<T>(
+export async function ledgerPage<T, E extends object = object>(
   db: PoolClient,
   sql: string,
   cursor: string | undefined,
   params: readonly unknown[],
-): Promise<Page<T>> {
+): Promise<Page<T> & E> {
   const position = cursor === undefined ? undefined : decodeLedgerCursor(cursor);
-  const raw = await callOp<RawLedgerPage<T>>(db, sql, [
+  const raw = await callOp<RawLedgerPage<T, E>>(db, sql, [
     position?.createdAt ?? null,
     position?.id ?? null,
     ...params,
   ]);
+  const { next, ...rest } = raw;
   return {
-    items: raw.items,
-    nextCursor: raw.next ? encodeLedgerCursor(raw.next.createdAt, raw.next.id) : null,
-  };
+    ...rest,
+    nextCursor: next ? encodeLedgerCursor(next.createdAt, next.id) : null,
+  } as Page<T> & E;
 }

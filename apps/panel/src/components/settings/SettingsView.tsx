@@ -1,19 +1,11 @@
 'use client';
 
-import { localize } from '@qr/domain';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useI18n } from '../../i18n/context';
 import { apiRequest } from '../../lib/client';
 import { AdminApiError, fieldErrorsOf } from '../../lib/errors';
 import { diffFields, type FieldDiff } from '../../lib/etag';
-import { fetchAllPages } from '../../lib/pagination';
-import type {
-  AdminSettingsDto,
-  AreaDto,
-  BranchDto,
-  PointDto,
-  SettingsScope,
-} from '../../lib/types';
+import type { AdminSettingsDto, SettingsScope } from '../../lib/types';
 import { ConflictBanner, ErrorBanner, SuccessBanner, TruncatedNotice } from '../Feedback';
 import { SelectField } from '../FormPrimitives';
 import { useSession } from '../PanelShell';
@@ -28,6 +20,7 @@ import {
   resolveScopeCurrency,
   type SettingsDraft,
 } from './settings-draft';
+import { EMPTY_HIERARCHY, loadSettingsHierarchy, settingsNodeOptions } from './settings-hierarchy';
 
 const SCOPES: readonly SettingsScope[] = ['tenant', 'branch', 'area', 'point'];
 
@@ -36,10 +29,8 @@ export function SettingsView() {
   const { me, hasPermission } = useSession();
   const canWrite = hasPermission('settings.write');
 
-  const [branches, setBranches] = useState<BranchDto[]>([]);
-  const [areas, setAreas] = useState<AreaDto[]>([]);
-  const [points, setPoints] = useState<PointDto[]>([]);
-  const [truncated, setTruncated] = useState(false);
+  const [hierarchy, setHierarchy] = useState(EMPTY_HIERARCHY);
+  const { branches, areas, points, truncated } = hierarchy;
   const [scope, setScope] = useState<SettingsScope>('tenant');
   const [nodeId, setNodeId] = useState<string>(me.tenant?.id ?? '');
 
@@ -52,37 +43,29 @@ export function SettingsView() {
   const [localError, setLocalError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [diffs, setDiffs] = useState<readonly FieldDiff[] | null>(null);
+  const clearFeedback = () => {
+    setError(undefined);
+    setLocalError(null);
+    setSuccess(null);
+    setDiffs(null);
+  };
 
   useEffect(() => {
     const controller = new AbortController();
-    void (async () => {
-      try {
-        const [bn, ar, pt] = await Promise.all([
-          fetchAllPages<BranchDto>('/branches', {}, controller.signal),
-          fetchAllPages<AreaDto>('/areas', {}, controller.signal),
-          fetchAllPages<PointDto>('/points', {}, controller.signal),
-        ]);
-        if (controller.signal.aborted) return;
-        setBranches(bn.items);
-        setAreas(ar.items);
-        setPoints(pt.items);
-        setTruncated(bn.truncated || ar.truncated || pt.truncated);
-      } catch (err) {
+    void loadSettingsHierarchy(controller.signal)
+      .then((h) => {
+        if (!controller.signal.aborted) setHierarchy(h);
+      })
+      .catch((err) => {
         if (!controller.signal.aborted) setError(err);
-      }
-    })();
+      });
     return () => controller.abort();
   }, []);
 
-  const nodeOptions = useMemo(() => {
-    if (scope === 'tenant') return me.tenant ? [{ id: me.tenant.id, name: me.tenant.name }] : [];
-    if (scope === 'branch') return branches.map((b) => ({ id: b.id, name: b.name }));
-    if (scope === 'area') return areas.map((a) => ({ id: a.id, name: a.name }));
-    return points.map((p) => {
-      const br = branches.find((b) => b.id === p.branchId);
-      return { id: p.id, name: localize(p.label, i18n.ui, br?.defaultLocale ?? 'tr') };
-    });
-  }, [scope, me.tenant, branches, areas, points, i18n.ui]);
+  const nodeOptions = useMemo(
+    () => settingsNodeOptions(scope, me.tenant, hierarchy, i18n.ui),
+    [scope, me.tenant, hierarchy, i18n.ui],
+  );
 
   useEffect(() => {
     const first = nodeOptions[0]?.id ?? '';
@@ -95,7 +78,6 @@ export function SettingsView() {
   );
   const currencyRef = useRef(currency);
   currencyRef.current = currency;
-
   const currentKey = nodeId ? `${scope}:${nodeId}` : null;
 
   const loadSettings = useCallback(
@@ -108,10 +90,7 @@ export function SettingsView() {
         return;
       }
       setLoading(true);
-      setError(undefined);
-      setLocalError(null);
-      setSuccess(null);
-      setDiffs(null);
+      clearFeedback();
       try {
         const { data } = await apiRequest<AdminSettingsDto>(`/settings/${scope}/${nodeId}`, {
           signal,
@@ -138,15 +117,17 @@ export function SettingsView() {
   const save = async (e: FormEvent) => {
     e.preventDefault();
     if (pending || !loaded || !draft) return;
-    setError(undefined);
-    setLocalError(null);
-    setSuccess(null);
-    setDiffs(null);
+    clearFeedback();
 
     const built = draftToDocument(draft, currency);
     if (!built.ok) {
+      const moneyErr = built.spendError ?? built.paymentMinError;
       setLocalError(
-        built.spendError ? i18n.t(`money.${built.spendError}`) : i18n.t('error.INVALID_REQUEST'),
+        moneyErr
+          ? i18n.t(`money.${moneyErr}`)
+          : built.paymentTimeoutError
+            ? i18n.t('settings.paymentTimeoutHint')
+            : i18n.t('error.INVALID_REQUEST'),
       );
       return;
     }

@@ -38,15 +38,15 @@ const GUEST = [
   'ledger.guest_check_payment(text,text)',
   'ledger.guest_payment(text,uuid)',
   'ledger.guest_payment_by_return(text,text)',
-  'ledger.guest_start_payment(text,uuid,text,uuid,bigint,bytea,integer)',
+  'ledger.guest_start_payment(text,uuid,text,uuid,bigint,bytea,integer,boolean)',
   'ledger.payment_by_return(text)',
 ];
 const STAFF = [
   'ledger.day_report(uuid,date)',
   'ledger.disable_payment_account(uuid,integer)',
-  'ledger.list_findings(timestamp with time zone,uuid,integer)',
+  'ledger.list_findings(timestamp with time zone,uuid,integer,uuid,uuid,date)',
   'ledger.list_payment_accounts()',
-  'ledger.list_payments(uuid,date,timestamp with time zone,uuid,integer,text[])',
+  'ledger.list_payments(uuid,date,timestamp with time zone,uuid,integer,text[],uuid)',
   'ledger.list_refunds(uuid,date,timestamp with time zone,uuid,integer)',
   'ledger.payment_detail(uuid)',
   'ledger.record_manual_refund(uuid,integer,text,bigint,text,text)',
@@ -503,10 +503,9 @@ describe('tenants', () => {
         await roundVersion(w, round),
       ]),
     ).toBeNull();
-    expect(await call('ledger.list_payments($1)', [payment.branch_id])).toEqual({
-      items: [],
-      next: null,
-    });
+    // Since G3 the list carries the branch's feed position and business day: another tenant's
+    // branch has none, so nothing at all (as day_report).
+    expect(await call('ledger.list_payments($1)', [payment.branch_id])).toBeNull();
     expect(await call('ledger.list_refunds($1)', [payment.branch_id])).toEqual({
       items: [],
       next: null,

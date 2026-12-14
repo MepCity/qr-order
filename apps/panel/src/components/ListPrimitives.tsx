@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import { useI18n } from '../i18n/context';
+import { useDialogFocus } from '../lib/dialog-focus';
 import ui from './ui.module.css';
 
 export function ConfirmDialog({
@@ -22,18 +23,14 @@ export function ConfirmDialog({
   const { i18n } = useI18n();
   const confirmRef = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => {
-    confirmRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !pending) onCancel();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onCancel, pending]);
+  const boxRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(boxRef, { pending: pending ?? false, onEscape: onCancel, initialRef: confirmRef });
 
   return (
     <div
+      ref={boxRef}
       role="alertdialog"
+      tabIndex={-1}
       aria-modal="true"
       aria-labelledby="confirm-dialog-title"
       className={`${ui.card} ${ui.stack}`}

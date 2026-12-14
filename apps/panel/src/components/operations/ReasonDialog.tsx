@@ -1,8 +1,9 @@
 'use client';
 
 import { OPERATION_LIMITS } from '@qr/domain';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { useI18n } from '../../i18n/context';
+import { useDialogFocus } from '../../lib/dialog-focus';
 import { validateReason, validateReference } from '../../lib/ops-helpers';
 import { FieldError } from '../Feedback';
 import ui from '../ui.module.css';
@@ -37,14 +38,8 @@ export function ReasonDialog({
   const [error, setError] = useState<string | undefined>(undefined);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    inputRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !pending) onCancel();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onCancel, pending]);
+  const boxRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(boxRef, { pending, onEscape: onCancel, initialRef: inputRef });
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -81,7 +76,9 @@ export function ReasonDialog({
 
   return (
     <div
+      ref={boxRef}
       role="alertdialog"
+      tabIndex={-1}
       aria-modal="true"
       aria-labelledby="reason-dialog-title"
       className={styles.dialogBox}

@@ -1,9 +1,10 @@
 import type { Message } from './messages';
+import { trPay } from './tr-pay';
 
 /**
- * Turkish interface text. This catalog defines the key set: every other catalog must have exactly
- * these keys (Catalog in messages.ts). `{name}` is replaced by a parameter; a plural message picks
- * its form with Intl.PluralRules from `{count}`.
+ * Turkish interface text. This catalog (with the payment part, tr-pay.ts, spread in) defines the
+ * key set: every other catalog must have exactly these keys (Catalog in messages.ts). `{name}` is
+ * replaced by a parameter; a plural message picks its form with Intl.PluralRules from `{count}`.
  */
 export const tr = {
   'menu.title': 'Menü',
@@ -146,6 +147,19 @@ export const tr = {
   'orders.empty': 'Bu oturumda kayıtlı sipariş yok.',
   'orders.sessionEnded': 'Oturum sona erdi.',
   'orders.viewAll': 'Tüm siparişlerim',
+  'orders.remainingAmount': 'Kalan: {amount}',
+  'orders.paymentInProgress': 'Ödeme sürüyor',
+  'orders.restoreCart': 'Sepeti geri yükle',
+  'orders.restoreCartConfirm':
+    'Sepetinizdeki ürünler bu siparişin ürünleriyle değiştirilecek. Devam edilsin mi?',
+  'orders.restoreCartReplace': 'Sepeti değiştir',
+  'orders.restoreCartKeep': 'Sepetimi koru',
+  'orders.refundedAmount': 'İade edilen: {amount}',
+  'orders.endReason.PAYMENT_FAILED': 'Ödeme başarısız olduğu için sipariş alınmadı.',
+  'orders.endReason.PAYMENT_TIMEOUT': 'Ödeme süresi dolduğu için sipariş iptal edildi.',
+  'orders.endReason.PAYMENT_CANCELLED': 'Ödeme iptal edildiği için sipariş alınmadı.',
+
+  ...trPay,
 
   'call.waiter': 'Garson çağır',
   'call.bill': 'Hesap iste',

@@ -1,7 +1,8 @@
 'use client';
 
-import type { Currency, ResolvedSettings, SettingsDocument } from '@qr/domain';
+import type { Currency, SettingsDocument } from '@qr/domain';
 import { useI18n } from '../../i18n/context';
+import type { AdminResolvedSettings } from '../../lib/types';
 import ui from '../ui.module.css';
 import styles from './Settings.module.css';
 import { localSettingsFlags } from './settings-draft';
@@ -13,7 +14,7 @@ export function EffectiveSettingsCard({
   currency,
 }: {
   document: SettingsDocument;
-  effective: ResolvedSettings;
+  effective: AdminResolvedSettings;
   effectiveVersion: string;
   currency: Currency;
 }) {
@@ -87,6 +88,28 @@ export function EffectiveSettingsCard({
               : effective.payment.methods.map((m) => i18n.t(`settings.payment.${m}`)).join(', ')}
           </span>
           {badge('paymentMethods', local.paymentMethods)}
+        </dd>
+
+        <dt>{i18n.t('settings.paymentOnline')}</dt>
+        <dd className={ui.inlineActions}>
+          <span data-testid="effective-payment-online">{boolText(effective.payment.online)}</span>
+          {badge('paymentOnline', local.paymentOnline)}
+        </dd>
+
+        <dt>{i18n.t('settings.paymentEffectiveMin')}</dt>
+        <dd className={ui.inlineActions}>
+          <span data-testid="effective-payment-min">
+            {i18n.money(effective.payment.minAmountMinor, currency)}
+          </span>
+          {badge('paymentMinAmount', local.paymentMinAmount)}
+        </dd>
+
+        <dt>{i18n.t('settings.paymentEffectiveTimeout')}</dt>
+        <dd className={ui.inlineActions}>
+          <span data-testid="effective-payment-timeout">
+            {i18n.t('settings.minutesValue', { minutes: effective.payment.timeoutMinutes })}
+          </span>
+          {badge('paymentTimeout', local.paymentTimeout)}
         </dd>
 
         <dt>{i18n.t('settings.visitMode')}</dt>

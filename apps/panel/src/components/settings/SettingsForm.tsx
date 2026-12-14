@@ -157,6 +157,40 @@ export function SettingsForm({
         <FieldError message={fields['payment.methods']} />
       </fieldset>
 
+      <div className={ui.row}>
+        <SelectField
+          id="set-payment-online"
+          label={i18n.t('settings.paymentOnline')}
+          value={draft.paymentOnline}
+          disabled={disabled}
+          onChange={(val) => onChange({ ...draft, paymentOnline: val as TriBool })}
+        >
+          <option value="inherit">{i18n.t('settings.inherit')}</option>
+          <option value="true">{i18n.t('settings.yes')}</option>
+          <option value="false">{i18n.t('settings.no')}</option>
+        </SelectField>
+        <TextField
+          id="set-payment-min"
+          label={`${i18n.t('settings.paymentMinAmount')} (${currency})`}
+          value={draft.paymentMinMajor}
+          inputMode="decimal"
+          placeholder={i18n.t('settings.inherit')}
+          disabled={disabled}
+          error={fields['payment.minAmountMinor']}
+          onChange={(val) => onChange({ ...draft, paymentMinMajor: val })}
+        />
+        <TextField
+          id="set-payment-timeout"
+          label={i18n.t('settings.paymentTimeoutMinutes')}
+          value={draft.paymentTimeoutMinutes}
+          inputMode="numeric"
+          placeholder={i18n.t('settings.inherit')}
+          disabled={disabled}
+          error={fields['payment.timeoutMinutes']}
+          onChange={(val) => onChange({ ...draft, paymentTimeoutMinutes: val })}
+        />
+      </div>
+
       <ServiceHoursEditor
         draft={draft}
         canWrite={canWrite}
