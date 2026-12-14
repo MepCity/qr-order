@@ -195,7 +195,15 @@ describe('crashes, outages and concurrency', { timeout: 90_000 }, () => {
   it('two instances at once share the work: every session opened exactly once', async () => {
     const paid: Paid[] = [];
     for (let i = 0; i < 6; i++) paid.push(await s.pay(i % 2 ? s.a : s.b));
-    await Promise.all([cycle(s.service()), cycle(s.service())]);
+    // A cycle claims only as many payments as it has free lanes, and items a rival holds are
+    // skipped: both instances keep cycling until nothing is left to open (bounded).
+    const one = s.service();
+    const two = s.service();
+    for (let round = 0; round < 10; round++) {
+      await Promise.all([cycle(one), cycle(two)]);
+      const states = await Promise.all(paid.map(async (p) => (await guestPayment(s, p))?.state));
+      if (states.every((state) => state !== 'CREATED')) break;
+    }
     for (const p of paid) {
       expect((await guestPayment(s, p))?.state).toBe('PENDING');
       expect(s.sim.state.sessions.get(await sessionOf(s, p))?.starts).toBe(1);
