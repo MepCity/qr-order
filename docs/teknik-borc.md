@@ -229,6 +229,19 @@ Bağımsız Opus incelemesi kritik bulgu çıkarmadı. Yüksek ve orta bulgular 
 | P5  | D    | Panelin görünümü bilerek sade; marka ve tasarım yönü belirlenmedi.                                                    | F aşaması.                                                              | F     | Açık  |
 | P6  | D    | Bu kapanış düzeltmeleri ayrıca bağımsız incelemeden geçmedi (yeni veritabanı işlevi `identity.get_invitation` dahil). | E kapanış incelemesinin kapsamına alınır.                               | E     | Açık  |
 
+## E1 operasyon kuralları (`e9497ab`, 14 Aralık 2026)
+
+Bağımsız Opus incelemesi commit öncesinde yapıldı, kritik bulgu çıkmadı. İki yüksek bulgu (personelin geri alma yoluyla hazırlanmış siparişi iptal edebilmesi; meşgul masanın yeni misafirin okutmasıyla kapanması) ve orta bulgular (oda hesabı turunun kasada borç sayılması, kapalı ziyarette iptal) aynı commit içinde kapatıldı.
+
+| No  | Önem | Bulgu                                                                                                                                                                  | Çözüm                                                        | Aşama     | Durum |
+| --- | ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ | --------- | ----- |
+| R1  | O    | Her işlemin bildirimi (`pg_notify`) commit anında veritabanı genelinde tek kilitten geçer; şube başına akış sayacı da yazmaları sıraya dizer. Maliyet ölçülmedi.       | Yük testiyle ölçülür; gerekirse bildirim ayrı işleme alınır. | I         | Açık  |
+| R2  | D    | Otomatik kabul, API'nin yazdığı ayar görüntüsüne (`staffApproval`) güvenir; veritabanı ayarı kendisi çözmez (fiyatlara duyulan güvenle aynı sınıf).                    | Ayar çözümü veritabanına taşınır ya da karşılaştırılır.      | I         | Açık  |
+| R3  | D    | `LISTEN qr_feed` her veritabanı rolüne şube kimliklerini ve etkinlik zamanını gösterir; PostgreSQL bunu kısıtlamaz.                                                    | Kabul; yük yalnız şube kimliği.                              | -         | Kabul |
+| R4  | D    | Kısmi adet iptali, masa taşıma ve birleştirme, personelin misafir adına sipariş girmesi, onaylanmayan turun süre aşımıyla reddi, istasyon cihazı için ayrı kimlik yok. | Kapsam dışı bırakıldı (`docs/operasyon.md`).                 | E sonrası | Açık  |
+| R5  | D    | Garson çağırmayı noktada kapatan ayar (`service.callsEnabled`) tanımlı değil; çağrı her noktada açık.                                                                  | Ayar eklenir.                                                | E3        | Açık  |
+| R6  | D    | E1 düzeltmeleri ikinci kez bağımsız incelenmedi.                                                                                                                       | E4 kapanış incelemesinin kapsamında.                         | E4        | Açık  |
+
 ## Dış denetim (`a91ada8`, 14 Aralık 2026)
 
 İkinci yapay zekânın bağımsız denetimi. Dört bulgu kendi testleriyle gösterildi; ilgili kod ana oturumca okunarak doğrulandı. C aşaması bu kalemler kapanmadan kapatılmaz.
