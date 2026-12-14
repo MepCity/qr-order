@@ -71,7 +71,7 @@ Ayrıntı: [veri-modeli.md](veri-modeli.md) K1 notları, [kararlar.md](kararlar.
 ## Yönetim API'si
 
 - Önek `/v1/admin`. Misafir uçlarıyla aynı uygulamada ayrı modül ve ayrı havuz; izinli rota listesi ve günlük maskeleme kuralları aynen geçerli.
-- Uçlar: `auth` (giriş, çıkış, ben, işletme seçimi), `brands`, `branches`, `areas`, `points`, `qr-links` (oluştur, yenile, iptal; ham anahtar yalnız oluşturma yanıtında bir kez döner), `settings/{scope}/{id}`, `products`, `menus`, `sections`, `items`, `option-groups`, `choices`, `translations`, `staff`, `audit`.
+- Uçlar: `auth` (giriş, çıkış, ben, işletme seçimi), `brands`, `branches`, `areas`, `points`, `qr-links` (oluştur, yenile, iptal; ham anahtar yalnız oluşturma yanıtında bir kez döner), `settings/{scope}/{id}` (kapsam: işletme, şube, alan, nokta; marka kapsamı yoktur), `products`, `menus`, `sections`, `items`, `option-groups`, `choices`, `translations`, `staff`, `audit`.
 - **Eşzamanlılık:** her kaynak `version` taşır; güncelleme `If-Match` ister, uyuşmazlıkta `412 VERSION_MISMATCH` döner (son yazan kazanır yok).
 - **Yineleme:** oluşturma uçları `Idempotency-Key` kabul eder.
 - **Silme:** kayıt silinmez, arşivlenir. Açık ziyareti olan nokta arşivlenemez; siparişte kullanılmış ürün arşivlenir ama kopyaları turda kalır.
