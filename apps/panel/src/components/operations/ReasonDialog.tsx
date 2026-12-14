@@ -10,6 +10,7 @@ import styles from './Operations.module.css';
 
 export function ReasonDialog({
   title,
+  target,
   body,
   confirmLabel,
   mode = 'reason',
@@ -20,6 +21,8 @@ export function ReasonDialog({
   onCancel,
 }: {
   readonly title: string;
+  /** What the action will affect (e.g. the check's point and round count), shown prominently. */
+  readonly target?: string;
   readonly body: string;
   readonly confirmLabel: string;
   readonly mode?: 'reason' | 'reference';
@@ -85,7 +88,8 @@ export function ReasonDialog({
       data-testid="reason-dialog"
     >
       <strong id="reason-dialog-title">{title}</strong>
-      <p className={ui.muted}>{body}</p>
+      {target && <p data-testid="reason-dialog-target">{target}</p>}
+      {body && <p className={ui.muted}>{body}</p>}
       <form onSubmit={handleSubmit} className={ui.stack} noValidate>
         <div className={ui.field}>
           <label htmlFor="reason-dialog-input">{label}</label>

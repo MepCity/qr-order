@@ -3,6 +3,7 @@
 import { localize } from '@qr/domain';
 import { useEffect, useState, type FormEvent } from 'react';
 import { useI18n } from '../../i18n/context';
+import { useActionLock } from '../../lib/action-lock';
 import { apiRequest } from '../../lib/client';
 import type { StockOutDto } from '../../lib/ops-types';
 import { fetchAllPages } from '../../lib/pagination';
@@ -29,7 +30,8 @@ export function StockOutsSection({
   const [truncated, setTruncated] = useState(false);
   const [productId, setProductId] = useState('');
   const [untilLocal, setUntilLocal] = useState('');
-  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const lock = useActionLock();
+  const busyKey = lock.busyId;
   const [error, setError] = useState<unknown>(undefined);
 
   useEffect(() => {
@@ -57,36 +59,34 @@ export function StockOutsSection({
 
   const handleMarkOut = async (e: FormEvent) => {
     e.preventDefault();
-    if (!canManage || !productId || busyKey) return;
-    setBusyKey('add');
-    setError(undefined);
-    try {
-      const until = untilLocal ? new Date(untilLocal).toISOString() : null;
-      await apiRequest(`/branches/${branchId}/stock-outs/${productId}`, {
-        method: 'PUT',
-        body: { until },
-      });
-      setUntilLocal('');
-      await onChanged();
-    } catch (err) {
-      setError(err);
-    } finally {
-      setBusyKey(null);
-    }
+    if (!canManage || !productId) return;
+    await lock.run('add', async () => {
+      setError(undefined);
+      try {
+        const until = untilLocal ? new Date(untilLocal).toISOString() : null;
+        await apiRequest(`/branches/${branchId}/stock-outs/${productId}`, {
+          method: 'PUT',
+          body: { until },
+        });
+        setUntilLocal('');
+        await onChanged();
+      } catch (err) {
+        setError(err);
+      }
+    });
   };
 
   const handleClear = async (id: string) => {
-    if (!canManage || busyKey) return;
-    setBusyKey(id);
-    setError(undefined);
-    try {
-      await apiRequest(`/branches/${branchId}/stock-outs/${id}`, { method: 'DELETE' });
-      await onChanged();
-    } catch (err) {
-      setError(err);
-    } finally {
-      setBusyKey(null);
-    }
+    if (!canManage) return;
+    await lock.run(id, async () => {
+      setError(undefined);
+      try {
+        await apiRequest(`/branches/${branchId}/stock-outs/${id}`, { method: 'DELETE' });
+        await onChanged();
+      } catch (err) {
+        setError(err);
+      }
+    });
   };
 
   return (

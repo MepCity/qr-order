@@ -1,7 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiRequest } from '../../lib/client';
+import { resolveStationSelection } from '../../lib/ops-helpers';
 import { readOpsSelection, writeOpsSelection } from '../../lib/ops-storage';
 import type { StationDto, StationListDto, StockOutDto } from '../../lib/ops-types';
 import { fetchAllPages } from '../../lib/pagination';
@@ -24,7 +25,8 @@ export interface BranchSelectionState {
 
 /**
  * Loads active branches and (optionally) the selected branch's stations, remembering the
- * branch/station UUIDs per device in localStorage.
+ * branch/station UUIDs per device in localStorage. Storage is read once, as the first default;
+ * after that this screen's own choice holds (resolveStationSelection).
  */
 export function useBranchSelection(withStations = false): BranchSelectionState {
   const [branches, setBranches] = useState<BranchDto[]>([]);
@@ -35,6 +37,8 @@ export function useBranchSelection(withStations = false): BranchSelectionState {
   const [loadingBranches, setLoadingBranches] = useState(true);
   const [truncated, setTruncated] = useState(false);
   const [error, setError] = useState<unknown>(undefined);
+  // The branch whose station choice this screen already made (from storage or by hand).
+  const stationsChosenFor = useRef<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -75,12 +79,18 @@ export function useBranchSelection(withStations = false): BranchSelectionState {
       const liveStations = data.stations.filter((s) => s.archivedAt === null);
       setStations(liveStations);
       setStockOuts([...data.stockOuts]);
-      const saved = readOpsSelection();
-      const validStation =
-        saved.branchId === branchId &&
-        saved.stationId !== null &&
-        liveStations.some((s) => s.id === saved.stationId);
-      setStationId(validStation ? saved.stationId : null);
+      const initialized = stationsChosenFor.current === branchId;
+      const saved = initialized ? { branchId: null, stationId: null } : readOpsSelection();
+      stationsChosenFor.current = branchId;
+      setStationId((current) =>
+        resolveStationSelection({
+          initialized,
+          current,
+          saved,
+          branchId,
+          liveStationIds: liveStations.map((s) => s.id),
+        }),
+      );
     } catch (err) {
       setError(err);
     }

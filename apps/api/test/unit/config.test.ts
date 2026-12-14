@@ -125,6 +125,16 @@ describe('staff configuration', () => {
     expect(Object.isFrozen(config.staff) && Object.isFrozen(config.staff.cookie)).toBe(true);
   });
 
+  it('keeps the 20 s stream heartbeat unless the lab shortens it locally', () => {
+    expect(loadConfig(base).feed).toEqual({ heartbeatMs: 20_000 });
+    expect(loadConfig({ ...base, QR_FEED_HEARTBEAT_MS: '2000' }).feed).toEqual({
+      heartbeatMs: 2000,
+    });
+    // Never longer than production, never a busy loop.
+    expect(() => loadConfig({ ...base, QR_FEED_HEARTBEAT_MS: '30000' })).toThrow(ConfigError);
+    expect(() => loadConfig({ ...base, QR_FEED_HEARTBEAT_MS: '10' })).toThrow(ConfigError);
+  });
+
   it('allows the insecure cookie only locally, on a loopback http panel', () => {
     const config = loadConfig({
       ...base,

@@ -46,12 +46,23 @@ export interface GuestCallDto {
   readonly withdrawnAt: string | null;
 }
 
+/** A call of the guest's visit as the guest sees it (no staff identities). */
+export interface GuestCallStatusDto {
+  readonly id: string;
+  readonly version: number;
+  readonly kind: CallKind;
+  readonly state: 'OPEN' | 'ACKNOWLEDGED';
+  readonly createdAt: string;
+  readonly acknowledgedAt: string | null;
+}
+
 export type GuestRoundsResult =
   | { readonly notModified: true; readonly etag: string }
   | {
       readonly notModified: false;
       readonly etag: string;
       readonly rounds: readonly GuestRoundDto[];
+      readonly calls: readonly GuestCallStatusDto[];
     };
 
 /** Checks whether an `If-None-Match` header matches the strong `etag` (RFC 9110 weak comparison). */
@@ -87,8 +98,9 @@ function mapGuestOpError(error: unknown): unknown {
 }
 
 /**
- * Lists the guest session's own rounds with status and round number, checking the cheap change
- * token first so unchanged polls answer 304 without building the list.
+ * Lists the guest session's own rounds with status and round number, and the open or acknowledged
+ * calls of its visit, checking the cheap change token first so unchanged polls answer 304 without
+ * building the list.
  */
 export async function readGuestRounds(
   db: PoolClient,
@@ -108,11 +120,16 @@ export async function readGuestRounds(
     return { notModified: true, etag };
   }
   const { rows } = await db.query<{
-    r: { token: string; rounds: GuestRoundDto[] } | null;
+    r: { token: string; rounds: GuestRoundDto[]; calls: GuestCallStatusDto[] } | null;
   }>('SELECT guest_rounds($1) AS r', [hash]);
   const payload = rows[0]?.r;
   if (!payload) throw unauthorized('SESSION_INVALID');
-  return { notModified: false, etag: `"${payload.token}"`, rounds: payload.rounds };
+  return {
+    notModified: false,
+    etag: `"${payload.token}"`,
+    rounds: payload.rounds,
+    calls: payload.calls,
+  };
 }
 
 /** Withdraws the guest session's own awaiting round (`AWAITING_*` → `WITHDRAWN`). */

@@ -36,6 +36,12 @@ export interface GuestCallDto {
   readonly withdrawnAt: string | null;
 }
 
+/** A call of the guest's table as the rounds answer lists it (open or acknowledged only). */
+export type GuestCallStatus = Pick<
+  GuestCallDto,
+  'id' | 'version' | 'kind' | 'state' | 'createdAt' | 'acknowledgedAt'
+>;
+
 export class GuestOpError extends ApiError {
   constructor(
     status: number,
@@ -53,6 +59,7 @@ export type RoundsFetchResult =
       readonly notModified: false;
       readonly etag: string | null;
       readonly rounds: readonly GuestRoundDto[];
+      readonly calls: readonly GuestCallStatus[];
     };
 
 function parseRetryAfter(header: string | null): number | undefined {
@@ -97,11 +104,15 @@ export async function fetchGuestRounds(
   });
   if (response.status === 304) return { notModified: true };
   if (!response.ok) throw await parseError(response);
-  const parsed = (await response.json()) as { rounds?: GuestRoundDto[] };
+  const parsed = (await response.json()) as {
+    rounds?: GuestRoundDto[];
+    calls?: GuestCallStatus[];
+  };
   return {
     notModified: false,
     etag: response.headers.get('etag'),
     rounds: Array.isArray(parsed.rounds) ? parsed.rounds : [],
+    calls: Array.isArray(parsed.calls) ? parsed.calls : [],
   };
 }
 

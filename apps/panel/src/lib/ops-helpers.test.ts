@@ -1,6 +1,7 @@
 import { OPERATION_LIMITS } from '@qr/domain';
 import { describe, expect, it } from 'vitest';
 import {
+  resolveStationSelection,
   canRevertTicket,
   canVoidTicket,
   detectNewTicketIds,
@@ -152,5 +153,65 @@ describe('device branch/station selection storage', () => {
     expect(readOpsSelection(storage)).toEqual({ branchId: b, stationId: s });
     writeOpsSelection({ branchId: 'not-a-uuid', stationId: null }, storage);
     expect(readOpsSelection(storage)).toEqual({ branchId: null, stationId: null });
+  });
+});
+
+describe('station selection across reloads (two windows on one device)', () => {
+  const branchId = 'b1';
+  const liveStationIds = ['bar', 'kitchen'];
+
+  it('takes the device default once, then keeps its own choice whatever storage says', () => {
+    // First load: storage (written by whichever window chose last) is the default.
+    expect(
+      resolveStationSelection({
+        initialized: false,
+        current: null,
+        saved: { branchId, stationId: 'kitchen' },
+        branchId,
+        liveStationIds,
+      }),
+    ).toBe('kitchen');
+    // This window picked the bar; the other window then wrote the kitchen to storage. A STATION
+    // or STOCK reload keeps the bar.
+    expect(
+      resolveStationSelection({
+        initialized: true,
+        current: 'bar',
+        saved: { branchId, stationId: 'kitchen' },
+        branchId,
+        liveStationIds,
+      }),
+    ).toBe('bar');
+    // "All stations" is a choice too, not an absence.
+    expect(
+      resolveStationSelection({
+        initialized: true,
+        current: null,
+        saved: { branchId, stationId: 'kitchen' },
+        branchId,
+        liveStationIds,
+      }),
+    ).toBeNull();
+  });
+
+  it("drops a choice whose station is gone, and ignores another branch's default", () => {
+    expect(
+      resolveStationSelection({
+        initialized: true,
+        current: 'bar',
+        saved: { branchId, stationId: 'kitchen' },
+        branchId,
+        liveStationIds: ['kitchen'],
+      }),
+    ).toBeNull();
+    expect(
+      resolveStationSelection({
+        initialized: false,
+        current: null,
+        saved: { branchId: 'b2', stationId: 'bar' },
+        branchId,
+        liveStationIds,
+      }),
+    ).toBeNull();
   });
 });

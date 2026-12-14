@@ -6,7 +6,10 @@ import { pathToFileURL } from 'node:url';
  * docs/kararlar.md 09). It forwards every request to `target` and overwrites `header` with the
  * address of the connection it accepted, so whatever a browser sent in that header is gone. The
  * web server's proxy reads the client address from this header only (QR_CLIENT_ADDRESS_HEADER).
- * Local use only: plain HTTP, no upgrades.
+ * Like a real load balancer it passes disconnects on in both directions: a browser that leaves
+ * (closing a tab, navigating away from a live stream) cancels the request upstream, and an
+ * upstream that breaks off mid-answer cuts the browser's response, so no stream outlives its
+ * client. Local use only: plain HTTP, no upgrades.
  */
 
 // Hop-by-hop headers describe one connection and are never forwarded (RFC 9110, 7.6.1).
@@ -44,11 +47,20 @@ export function startEdge({ host = '127.0.0.1', port, target, header }) {
       (answer) => {
         res.writeHead(answer.statusCode ?? 502, forwardable(answer.headers));
         answer.pipe(res);
+        // Upstream broke off before the end of its answer: the browser must see the break too.
+        answer.once('close', () => {
+          if (!answer.complete) res.destroy();
+        });
       },
     );
     forward.on('error', () => {
+      if (res.destroyed) return;
       if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain' });
       res.end('Bad gateway');
+    });
+    // The browser left before the answer ended: cancel the upstream request (and its stream).
+    res.once('close', () => {
+      if (!res.writableFinished) forward.destroy();
     });
     req.pipe(forward);
   });

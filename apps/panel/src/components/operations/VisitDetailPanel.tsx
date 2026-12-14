@@ -49,7 +49,11 @@ export function VisitDetailPanel({
   const closed = visit.closedAt !== null;
 
   return (
-    <section className={`${ui.card} ${ui.stack}`} data-testid="visit-detail">
+    <section
+      className={`${ui.card} ${ui.stack}`}
+      data-testid="visit-detail"
+      data-visit-id={visit.id}
+    >
       <div className={styles.ticketHeader}>
         <div>
           <h2 className={ui.sectionTitle}>
@@ -64,10 +68,7 @@ export function VisitDetailPanel({
                 type="button"
                 className={`${ui.button} ${ui.primary} ${styles.touchBtn}`}
                 disabled={busy}
-                onClick={() => {
-                  if (detail.dueMinor !== 0) setDialog({ kind: 'close', force: false });
-                  else onCloseVisit(null, false);
-                }}
+                onClick={() => setDialog({ kind: 'close', force: false })}
                 data-testid="close-visit-btn"
               >
                 {i18n.t('ops.checks.close')}
@@ -91,7 +92,15 @@ export function VisitDetailPanel({
       {dialog?.kind === 'close' && (
         <ReasonDialog
           title={i18n.t(dialog.force ? 'ops.checks.forceCloseTitle' : 'ops.checks.closeTitle')}
-          body={i18n.t(dialog.force ? 'ops.checks.forceCloseHint' : 'ops.checks.closeUnpaidHint')}
+          target={i18n.t('ops.checks.closeTarget', {
+            point: pointLabel,
+            count: detail.rounds.length,
+          })}
+          body={
+            dialog.force || detail.dueMinor !== 0
+              ? i18n.t(dialog.force ? 'ops.checks.forceCloseHint' : 'ops.checks.closeUnpaidHint')
+              : ''
+          }
           confirmLabel={i18n.t(dialog.force ? 'ops.checks.forceClose' : 'ops.checks.close')}
           required={dialog.force || detail.dueMinor !== 0}
           pending={busy}

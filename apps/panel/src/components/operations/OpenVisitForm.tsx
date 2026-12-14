@@ -3,6 +3,7 @@
 import { localize } from '@qr/domain';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useI18n } from '../../i18n/context';
+import { useActionLock } from '../../lib/action-lock';
 import { apiRequest } from '../../lib/client';
 import type { VisitDto } from '../../lib/ops-types';
 import { fetchAllPages } from '../../lib/pagination';
@@ -29,7 +30,8 @@ export function OpenVisitForm({
   const [pointId, setPointId] = useState('');
   const [mode, setMode] = useState<'STAFF' | 'STAY'>('STAFF');
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
+  const lock = useActionLock();
+  const busy = lock.busyId !== null;
   const [error, setError] = useState<unknown>(undefined);
 
   useEffect(() => {
@@ -64,20 +66,19 @@ export function OpenVisitForm({
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!pointId || busy) return;
-    setBusy(true);
-    setError(undefined);
-    try {
-      const { data } = await apiRequest<VisitDto>(`/points/${pointId}/visits`, {
-        method: 'POST',
-        body: { mode },
-      });
-      await onOpened(data);
-    } catch (err) {
-      setError(err);
-    } finally {
-      setBusy(false);
-    }
+    if (!pointId) return;
+    await lock.run('open', async () => {
+      setError(undefined);
+      try {
+        const { data } = await apiRequest<VisitDto>(`/points/${pointId}/visits`, {
+          method: 'POST',
+          body: { mode },
+        });
+        await onOpened(data);
+      } catch (err) {
+        setError(err);
+      }
+    });
   };
 
   return (

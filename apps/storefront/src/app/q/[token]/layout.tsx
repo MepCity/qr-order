@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation';
 import type { ReactNode } from 'react';
 import Storefront from '../../../components/Storefront';
 import { requestPreferences } from '../../../i18n/request';
+import { guestPollMs } from '../../../poll-config.mjs';
 import { settledMenu } from '../../../server/request-menu';
 
 /**
@@ -23,5 +24,13 @@ export default async function PointLayout({
   if (!menu) return children;
   if (menu.kind === 'invalid') notFound();
   const preferences = await requestPreferences();
-  return <Storefront key={token} token={token} preferences={preferences} initial={menu} />;
+  return (
+    <Storefront
+      key={token}
+      token={token}
+      preferences={preferences}
+      initial={menu}
+      pollMs={guestPollMs(process.env)}
+    />
+  );
 }

@@ -4,6 +4,7 @@ import { describeError, type LogSink } from '../logging.js';
 import type { FeedPageDto } from './boards.service.js';
 import type { FeedHub, StreamSubscriber } from './feed-hub.js';
 import { SseWriter, emitFeedPage, writeSseHeaders } from './sse-writer.js';
+import { StreamGateCancelled } from './stream-gate.js';
 
 /** Timings and bounds of one stream; FeedStreamService fills in the defaults. */
 export interface SubscriptionTimings {
@@ -27,8 +28,11 @@ export interface SubscriptionInit {
   readonly firstPage: FeedPageDto | null;
 }
 
-/** Reads the page after `cursor` under the stream's own session (validating it). */
-export type ReadPage = (cursor: bigint) => Promise<FeedPageDto>;
+/**
+ * Reads the page after `cursor` under the stream's own session (validating it). `signal` fires
+ * when the stream closes, so a read still waiting at the stream gate leaves its queue.
+ */
+export type ReadPage = (cursor: bigint, signal: AbortSignal) => Promise<FeedPageDto>;
 
 /**
  * One open SSE stream. It holds no database connection while idle; every read is a short passive
@@ -51,6 +55,7 @@ export class FeedSubscription {
   private revalidateTimer: ReturnType<typeof setTimeout> | null = null;
   private deadlineTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly writer: SseWriter;
+  private readonly gone = new AbortController();
 
   constructor(
     private readonly req: IncomingMessage,
@@ -106,6 +111,7 @@ export class FeedSubscription {
   close(destroy = false): void {
     if (this.closed) return;
     this.closed = true;
+    this.gone.abort();
     for (const timer of this.intervals.splice(0)) clearInterval(timer);
     this.disarm();
     this.writer.dispose();
@@ -156,7 +162,7 @@ export class FeedSubscription {
     try {
       while (!this.closed) {
         this.pending = false;
-        const page = await this.read(this.cursor);
+        const page = await this.read(this.cursor, this.gone.signal);
         if (this.closed) break;
         this.validatedAt = this.t.now();
         this.armRevalidation();
@@ -166,7 +172,7 @@ export class FeedSubscription {
     } catch (error) {
       if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
         this.close(false);
-      } else if (!this.closed) {
+      } else if (!this.closed && !(error instanceof StreamGateCancelled)) {
         this.log({ level: 'error', event: 'feed_stream_read_error', error: describeError(error) });
       }
     } finally {

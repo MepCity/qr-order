@@ -107,7 +107,7 @@ export class GuestController {
     }
     res.statusCode = 200;
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.end(JSON.stringify({ rounds: result.rounds }));
+    res.end(JSON.stringify({ rounds: result.rounds, calls: result.calls }));
   }
 
   @Post('rounds/:id/withdraw')

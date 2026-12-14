@@ -63,10 +63,12 @@ export const LIVE_TIMINGS = {
   coalesceMs: 120,
   /** Fallback polling interval when the API answers 429 STREAM_LIMIT. */
   streamLimitPollMs: 15_000,
-  /** Base reconnect delay and ceiling for exponential backoff. */
+  /** After STREAM_LIMIT the stream is tried again after Retry-After, or this, plus jitter. */
+  streamLimitRetryMs: 60_000,
+  streamLimitJitterMs: 15_000,
+  /** Base reconnect delay and ceiling for exponential backoff (full jitter below it). */
   reconnectBaseMs: 1_000,
   reconnectMaxMs: 30_000,
-  reconnectJitterMs: 500,
 } as const;
 
 export function initialLiveStreamState(hidden = false, online = true): LiveStreamState {
@@ -82,13 +84,31 @@ export function initialLiveStreamState(hidden = false, online = true): LiveStrea
   };
 }
 
-/** Exponential backoff with bounded jitter, injectable `random` for deterministic tests. */
+const unit = (random: () => number) => Math.max(0, Math.min(0.9999, random()));
+
+/**
+ * Exponential backoff with full jitter: a uniform delay in [0, min(30 s, 1 s × 2^attempt)), so
+ * many screens that lost the same server spread their reconnects instead of arriving together.
+ * Injectable `random` for deterministic tests.
+ */
 export function reconnectDelayMs(attempt: number, random: () => number = Math.random): number {
-  const exp = Math.min(LIVE_TIMINGS.reconnectMaxMs, LIVE_TIMINGS.reconnectBaseMs * 2 ** attempt);
-  const jitter = Math.floor(
-    Math.max(0, Math.min(0.9999, random())) * LIVE_TIMINGS.reconnectJitterMs,
+  const ceiling = Math.min(
+    LIVE_TIMINGS.reconnectMaxMs,
+    LIVE_TIMINGS.reconnectBaseMs * 2 ** Math.max(0, attempt),
   );
-  return exp + jitter;
+  return Math.floor(unit(random) * ceiling);
+}
+
+/** When to try the stream again after 429 STREAM_LIMIT: Retry-After (or 60 s) plus jitter. */
+export function streamLimitRetryMs(
+  retryAfterSeconds: number | undefined,
+  random: () => number = Math.random,
+): number {
+  const base =
+    retryAfterSeconds !== undefined && retryAfterSeconds > 0
+      ? retryAfterSeconds * 1000
+      : LIVE_TIMINGS.streamLimitRetryMs;
+  return base + Math.floor(unit(random) * LIVE_TIMINGS.streamLimitJitterMs);
 }
 
 export function liveStreamReducer(

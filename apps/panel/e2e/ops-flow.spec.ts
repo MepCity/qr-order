@@ -27,13 +27,11 @@ test.describe('operations core flow, inbox approval/rejection, withdraw, and man
     const guestPage = await guestCtx.newPage();
     try {
       await openOpsRoute(mgr.page, '/operasyon/istasyon', pt.branchId);
-      await placeGuestOrder(guestPage, pt.guestUrl);
+      const order = await placeGuestOrder(guestPage, pt.guestUrl);
+      const ofRound = `[data-round-id="${order.id}"]`;
 
-      // Ticket arrives on station board via SSE without reload within 3 s.
-      const card = mgr.page
-        .getByTestId('board-col-NEW')
-        .locator('[data-testid^="ticket-card-"]')
-        .first();
+      // This round's ticket arrives on station board via SSE without reload within 3 s.
+      const card = mgr.page.getByTestId('board-col-NEW').locator(ofRound);
       await expect(card).toBeVisible({ timeout: 3_000 });
       await expect(card).toContainText(pt.pointLabel);
 
@@ -42,18 +40,13 @@ test.describe('operations core flow, inbox approval/rejection, withdraw, and man
 
       // Advance NEW -> IN_PROGRESS.
       await card.locator('[data-testid^="advance-ticket-"]').click();
-      const inProgCard = mgr.page
-        .getByTestId('board-col-IN_PROGRESS')
-        .locator('[data-testid^="ticket-card-"]')
-        .first();
+      const inProgCard = mgr.page.getByTestId('board-col-IN_PROGRESS').locator(ofRound);
       await expect(inProgCard).toBeVisible();
       await expect(liveStatus).toHaveAttribute('data-status', 'PREPARING', { timeout: 15_000 });
 
       // Advance IN_PROGRESS -> READY.
       await inProgCard.locator('[data-testid^="advance-ticket-"]').click();
-      await expect(
-        mgr.page.getByTestId('board-col-READY').locator('[data-testid^="ticket-card-"]').first(),
-      ).toBeVisible();
+      await expect(mgr.page.getByTestId('board-col-READY').locator(ofRound)).toBeVisible();
       await expect(liveStatus).toHaveAttribute('data-status', 'READY', { timeout: 15_000 });
 
       // Open pass board and mark SERVED.
@@ -138,9 +131,14 @@ test.describe('operations core flow, inbox approval/rejection, withdraw, and man
       );
       await expect(r3Card).toHaveCount(0, { timeout: 5_000 });
 
-      // Accepted round 1 is on the station board.
+      // Accepted round 1 is on the station board; the rejected and withdrawn rounds are not.
       await openOpsRoute(mgr.page, '/operasyon/istasyon', pt.branchId);
-      await expect(mgr.page.getByTestId('board-col-NEW')).toContainText(pt.pointLabel);
+      const newCol = mgr.page.getByTestId('board-col-NEW');
+      await expect(newCol.locator(`[data-round-id="${r1}"]`)).toBeVisible();
+      await expect(newCol.locator(`[data-round-id="${r1}"]`)).toContainText(pt.pointLabel);
+      await expect(
+        mgr.page.locator(`[data-round-id="${r2}"], [data-round-id="${r3}"]`),
+      ).toHaveCount(0);
     } finally {
       await guestCtx.close();
       await mgr.close();
@@ -185,7 +183,9 @@ test.describe('operations core flow, inbox approval/rejection, withdraw, and man
       await expect(roundCard).toHaveCount(0);
 
       await openOpsRoute(mgr.page, '/operasyon/istasyon', pt.branchId);
-      await expect(mgr.page.getByTestId('board-col-NEW')).toContainText(pt.pointLabel);
+      await expect(
+        mgr.page.getByTestId('board-col-NEW').locator(`[data-round-id="${roundId}"]`),
+      ).toBeVisible();
     } finally {
       await guestCtx.close();
       await mgr.close();

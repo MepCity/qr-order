@@ -141,7 +141,10 @@ export async function createApp(config: AppConfig, options: AppOptions = {}) {
     log,
     options.feed?.listener,
   );
-  const feedStream = new FeedStreamService(staff, feedHub, log, options.feed?.stream);
+  const feedStream = new FeedStreamService(staff, feedHub, log, {
+    heartbeatMs: config.feed.heartbeatMs,
+    ...options.feed?.stream,
+  });
   @Module({
     controllers: [
       GuestController,

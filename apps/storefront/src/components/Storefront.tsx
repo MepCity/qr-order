@@ -38,11 +38,14 @@ export default function Storefront({
   token: code,
   preferences,
   initial,
+  pollMs,
 }: {
   token: string;
   /** From the request: the stored choice and Accept-Language (src/i18n/request.ts). */
   preferences: Preferences;
   initial: InitialMenu;
+  /** The guest status poll interval; only the lab shortens it (src/poll-config.mjs). */
+  pollMs?: number | undefined;
 }) {
   // 0 is the server's answer; every manual retry counts up and fetches in the browser.
   const [attempt, retry] = useState(0);
@@ -229,6 +232,7 @@ export default function Storefront({
       i18n={i18n}
       refreshMenu={refreshMenu}
       onTableBusy={() => setState('tableBusy')}
+      pollMs={pollMs}
     >
       {(props) => (
         <Menu

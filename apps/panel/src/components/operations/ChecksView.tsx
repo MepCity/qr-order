@@ -4,9 +4,8 @@ import { localize, type SettlementMethod } from '@qr/domain';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useI18n } from '../../i18n/context';
 import { apiRequest } from '../../lib/client';
-import { AdminApiError } from '../../lib/errors';
 import type { StreamChangedSignal } from '../../lib/live-stream';
-import type { OpenVisitsDto, RoundDetailDto, VisitDetailDto } from '../../lib/ops-types';
+import type { OpenVisitsDto, RoundDetailDto } from '../../lib/ops-types';
 import { useLiveView } from '../../lib/use-live-view';
 import { ErrorBanner, TruncatedNotice } from '../Feedback';
 import { useSession } from '../PanelShell';
@@ -15,6 +14,8 @@ import { OpenVisitForm } from './OpenVisitForm';
 import styles from './Operations.module.css';
 import { OperationsHeader } from './OperationsHeader';
 import { useBranchSelection } from './use-branch-selection';
+import { useOpsAction } from './use-ops-action';
+import { useVisitDetail } from './use-visit-detail';
 import { VisitDetailPanel } from './VisitDetailPanel';
 
 export function ChecksView() {
@@ -26,12 +27,7 @@ export function ChecksView() {
 
   const sel = useBranchSelection(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [detail, setDetail] = useState<VisitDetailDto | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
   const [openingNew, setOpeningNew] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [actionError, setActionError] = useState<unknown>(undefined);
-  const [notice, setNotice] = useState<string | null>(null);
 
   const fetchVisits = useCallback(
     async (signal: AbortSignal) => {
@@ -49,31 +45,17 @@ export function ChecksView() {
 
   const live = useLiveView(sel.branchId, 'visits', fetchVisits, shouldRefetch);
 
-  const loadDetail = useCallback(async (visitId: string | null) => {
-    if (!visitId) {
-      setDetail(null);
-      return;
-    }
-    setDetailLoading(true);
-    try {
-      const { data } = await apiRequest<VisitDetailDto>(`/visits/${visitId}`);
-      setDetail(data);
-    } catch (err) {
-      setActionError(err);
-    } finally {
-      setDetailLoading(false);
-    }
-  }, []);
+  // The detail follows the selection and every live change; only the selected visit's answer is
+  // ever shown, so actions below always address the visit on screen.
+  const visitDetail = useVisitDetail(selectedId, live.data?.seq);
+  const detail = visitDetail.detail;
+  const action = useOpsAction(live.reload);
+  const busy = action.busyId !== null;
 
   useEffect(() => {
     setSelectedId(null);
-    setDetail(null);
     setOpeningNew(false);
   }, [sel.branchId]);
-
-  useEffect(() => {
-    if (selectedId) void loadDetail(selectedId);
-  }, [selectedId, live.data?.seq, loadDetail]);
 
   const visits = useMemo(() => live.data?.visits ?? [], [live.data]);
   const openPointIds = useMemo(() => new Set(visits.map((v) => v.pointId)), [visits]);
@@ -81,57 +63,44 @@ export function ChecksView() {
   const defaultLocale = sel.activeBranch?.defaultLocale ?? 'tr';
   const selectedRow = visits.find((v) => v.id === selectedId) ?? null;
 
-  const runAction = async (fn: () => Promise<unknown>, clearOnDone = false) => {
-    if (busy) return;
-    setBusy(true);
-    setActionError(undefined);
-    setNotice(null);
-    try {
-      await fn();
-      if (clearOnDone) {
-        setSelectedId(null);
-        setDetail(null);
-      }
-      await live.reload();
-      if (!clearOnDone && selectedId) await loadDetail(selectedId);
-    } catch (err) {
-      if (err instanceof AdminApiError && err.status === 412) {
-        setNotice(i18n.t('ops.updatedElsewhere'));
-        await live.reload();
-        if (selectedId) await loadDetail(selectedId);
-      } else setActionError(err);
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const closeVisit = (reason: string | null, force: boolean) => {
-    if (!detail) return;
-    void runAction(
+    if (!detail || detail.visit.id !== selectedId) return;
+    const { id, version } = detail.visit;
+    void action.run(
+      id,
       () =>
-        apiRequest(`/visits/${detail.visit.id}/close`, {
+        apiRequest(`/visits/${id}/close`, {
           method: 'POST',
-          ifMatch: detail.visit.version,
+          ifMatch: version,
           body: { reason, force },
         }),
-      true,
+      () => {
+        setSelectedId((current) => (current === id ? null : current));
+        return Promise.resolve();
+      },
     );
   };
   const cancelRound = (r: RoundDetailDto, reason: string) =>
-    void runAction(() =>
-      apiRequest(`/rounds/${r.id}/cancel`, {
-        method: 'POST',
-        ifMatch: r.version,
-        body: { reason },
-      }),
+    void action.run(
+      r.id,
+      () =>
+        apiRequest(`/rounds/${r.id}/cancel`, {
+          method: 'POST',
+          ifMatch: r.version,
+          body: { reason },
+        }),
+      visitDetail.reload,
     );
   const settleRound = (r: RoundDetailDto, method: SettlementMethod, reference: string | null) =>
-    void runAction(() =>
-      apiRequest(`/rounds/${r.id}/settlement`, {
-        method: 'POST',
-        ifMatch: r.version,
-        body: { method, amountMinor: r.dueMinor, reference },
-      }),
+    void action.run(
+      r.id,
+      () =>
+        apiRequest(`/rounds/${r.id}/settlement`, {
+          method: 'POST',
+          ifMatch: r.version,
+          body: { method, amountMinor: r.dueMinor, reference },
+        }),
+      visitDetail.reload,
     );
 
   return (
@@ -156,7 +125,10 @@ export function ChecksView() {
         }
       />
       <TruncatedNotice truncated={sel.truncated} />
-      <ErrorBanner error={actionError ?? live.error ?? sel.error} message={notice} />
+      <ErrorBanner
+        error={action.actionError ?? visitDetail.error ?? live.error ?? sel.error}
+        message={action.notice}
+      />
 
       {openingNew && sel.branchId && (
         <OpenVisitForm
@@ -215,10 +187,11 @@ export function ChecksView() {
           </section>
 
           <div>
-            {detailLoading && !detail ? (
+            {visitDetail.loading && !detail ? (
               <p className={ui.muted}>{i18n.t('app.loading')}</p>
             ) : detail ? (
               <VisitDetailPanel
+                key={detail.visit.id}
                 detail={detail}
                 currency={currency}
                 pointLabel={

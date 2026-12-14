@@ -51,6 +51,22 @@ export function attachLiveListeners<T extends LiveViewPayload>(
   };
 }
 
+/** A value read for one view key (branch + view). */
+export interface Keyed<V> {
+  readonly key: string;
+  readonly value: V;
+}
+
+/** The view key: a value read for another key is never shown under this one. */
+export function liveViewKey(branchId: string | null, viewKey: string): string | null {
+  return branchId === null ? null : branchId + '\u0000' + viewKey;
+}
+
+/** `entry`'s value if it was read for `key`, else undefined (another branch or station). */
+export function valueFor<V>(entry: Keyed<V> | null, key: string | null): V | undefined {
+  return entry !== null && key !== null && entry.key === key ? entry.value : undefined;
+}
+
 /**
  * Loads a branch-scoped operations view and keeps it current via `/api/admin/branches/:id/stream`.
  * Cleans up the stream, timers, and browser visibility/network listeners on unmount or key change.
@@ -62,10 +78,16 @@ export function useLiveView<T extends LiveViewPayload>(
   shouldRefetch?: (signal: StreamChangedSignal) => boolean,
 ): LiveViewResult<T> {
   const router = useRouter();
-  const [data, setData] = useState<T | null>(null);
-  const [loading, setLoading] = useState<boolean>(branchId !== null);
-  const [error, setError] = useState<unknown>(undefined);
+  const key = liveViewKey(branchId, viewKey);
+  // Data and errors are kept with the key they were read for: when the branch or station changes,
+  // the old view disappears in the same render, so its tickets are never shown or actionable
+  // under the new header while the new view loads.
+  const [dataEntry, setDataEntry] = useState<Keyed<T> | null>(null);
+  const [errorEntry, setErrorEntry] = useState<Keyed<unknown> | null>(null);
   const [stream, setStream] = useState<LiveStreamState>(() => initialLiveStreamState());
+  const data = valueFor(dataEntry, key) ?? null;
+  const error = valueFor(errorEntry, key);
+  const loading = key !== null && data === null && error === undefined;
 
   const fetchRef = useRef(fetchView);
   fetchRef.current = fetchView;
@@ -74,29 +96,20 @@ export function useLiveView<T extends LiveViewPayload>(
   const controllerRef = useRef<LiveStreamController<T> | null>(null);
 
   useEffect(() => {
-    if (!branchId) {
-      setData(null);
-      setLoading(false);
-      setError(undefined);
-      setStream(initialLiveStreamState());
-      return;
-    }
-    setLoading(true);
-    setError(undefined);
+    setDataEntry(null);
+    setErrorEntry(null);
+    setStream(initialLiveStreamState());
+    if (!branchId || key === null) return;
     const controller = new LiveStreamController<T>({
       branchId,
       fetchView: (signal) => fetchRef.current(signal),
       shouldRefetch: (sig) => (filterRef.current ? filterRef.current(sig) : true),
       onData: (next) => {
-        setData(next);
-        setLoading(false);
-        setError(undefined);
+        setDataEntry({ key, value: next });
+        setErrorEntry(null);
       },
       onStateChange: (next) => setStream(next),
-      onLoadError: (err) => {
-        setError(err);
-        setLoading(false);
-      },
+      onLoadError: (err) => setErrorEntry({ key, value: err }),
       onUnauthorized: () => router.replace('/giris'),
       isHidden: () => (typeof document === 'undefined' ? false : document.hidden),
       isOnline: () => (typeof navigator === 'undefined' ? true : navigator.onLine),
@@ -110,7 +123,7 @@ export function useLiveView<T extends LiveViewPayload>(
       detach();
       if (controllerRef.current === controller) controllerRef.current = null;
     };
-  }, [branchId, viewKey, router]);
+  }, [branchId, key, router]);
 
   const reload = useCallback(async () => {
     await controllerRef.current?.reload();

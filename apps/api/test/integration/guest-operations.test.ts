@@ -190,6 +190,38 @@ describe('guest operations: rounds status, ETag/304, withdraw and calls', () => 
     expect(cBill.status).toBe(200);
     expect(cBill.data.id).not.toBe(c1.data.id);
 
+    // The guest reads its visit's calls with its rounds; the ETag follows them. Another table's
+    // guest sees none of them.
+    const listed = await gApi.request(fx.token, 'rounds', 'GET', g1);
+    expect(listed.status).toBe(200);
+    expect(listed.data.calls).toEqual([
+      {
+        id: c1.data.id,
+        version: c1.data.version,
+        kind: 'WAITER',
+        state: 'OPEN',
+        createdAt: c1.data.createdAt,
+        acknowledgedAt: null,
+      },
+      {
+        id: cBill.data.id,
+        version: cBill.data.version,
+        kind: 'BILL',
+        state: 'OPEN',
+        createdAt: cBill.data.createdAt,
+        acknowledgedAt: null,
+      },
+    ]);
+    const listedTag = listed.headers.get('etag');
+    const unchanged = await fetch(`${api.origin}/v1/q/${fx.token}/rounds`, {
+      headers: { Authorization: 'Bearer ' + g1, 'If-None-Match': listedTag ?? '' },
+    });
+    expect(unchanged.status).toBe(304);
+    expect(unchanged.headers.get('etag')).toBe(listedTag);
+    const otherTable = await gApi.request(fx.tokens['masa-2']!, 'rounds', 'GET', gOther);
+    expect(otherTable.status).toBe(200);
+    expect(otherTable.data.calls).toEqual([]);
+
     // Another visit's guest cannot withdraw c1 -> 404.
     const crossWithdraw = await gApi.request(
       fx.tokens['masa-2']!,
@@ -212,6 +244,15 @@ describe('guest operations: rounds status, ETag/304, withdraw and calls', () => 
     const wAck = await gApi.request(fx.token, `calls/${cBill.data.id}`, 'DELETE', g1);
     expect(wAck.status).toBe(409);
     expect(wAck.data.message).toBe('INVALID_TRANSITION');
+    // The guest sees it acknowledged (the withdrawn WAITER call is gone) under a new ETag.
+    const seen = await gApi.request(fx.token, 'rounds', 'GET', g1, undefined, undefined, {
+      'If-None-Match': listedTag ?? '',
+    });
+    expect(seen.status).toBe(200);
+    expect(seen.headers.get('etag')).not.toBe(listedTag);
+    expect(seen.data.calls).toMatchObject([{ id: cBill.data.id, state: 'ACKNOWLEDGED' }]);
+    expect(seen.data.calls[0].acknowledgedAt).not.toBeNull();
+    expect(seen.data.calls[0]).not.toHaveProperty('acknowledgedBy');
 
     // Per-visit 10 calls in 10 minutes bound (`service_calls_rate` -> 429 RATE_LIMITED + Retry-After).
     // Already created 2 calls (c1, cBill); create + withdraw 8 more to hit 10, then 11th fails.
@@ -339,6 +380,7 @@ describe('guest operations: rounds status, ETag/304, withdraw and calls', () => 
     const rounds = await gApi.request(fx.token, 'rounds', 'GET', fresh);
     expect(rounds.status).toBe(200);
     expect(rounds.data.rounds).toEqual([]);
+    expect(rounds.data.calls).toEqual([]);
     const oldRound = await gApi.request(
       fx.token,
       `rounds/${round.data.id}/withdraw`,

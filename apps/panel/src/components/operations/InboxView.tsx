@@ -4,7 +4,6 @@ import type { SettlementMethod } from '@qr/domain';
 import { useCallback, useState } from 'react';
 import { useI18n } from '../../i18n/context';
 import { apiRequest } from '../../lib/client';
-import { AdminApiError } from '../../lib/errors';
 import type { StreamChangedSignal } from '../../lib/live-stream';
 import type { BoardCallDto, InboxDto, InboxRoundDto } from '../../lib/ops-types';
 import { useLiveView } from '../../lib/use-live-view';
@@ -18,6 +17,7 @@ import { OperationsHeader } from './OperationsHeader';
 import { ReasonDialog } from './ReasonDialog';
 import { SettleRoundDialog } from './SettleRoundDialog';
 import { useBranchSelection } from './use-branch-selection';
+import { useOpsAction } from './use-ops-action';
 
 type InboxDialog =
   | null
@@ -32,9 +32,6 @@ export function InboxView() {
   const canSettle = hasPermission('orders.settle');
 
   const sel = useBranchSelection(false);
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<unknown>(undefined);
-  const [notice, setNotice] = useState<string | null>(null);
   const [dialog, setDialog] = useState<InboxDialog>(null);
 
   const fetchInbox = useCallback(
@@ -52,27 +49,10 @@ export function InboxView() {
   );
 
   const live = useLiveView(sel.branchId, 'inbox', fetchInbox, shouldRefetch);
+  const action = useOpsAction(live.reload);
+  const busyId = action.busyId;
+  const runAction = (id: string, fn: () => Promise<unknown>) => action.run(id, fn);
   const defaultLocale = sel.activeBranch?.defaultLocale ?? 'tr';
-
-  const runAction = async (id: string, fn: () => Promise<unknown>) => {
-    if (busyId) return;
-    setBusyId(id);
-    setActionError(undefined);
-    setNotice(null);
-    try {
-      await fn();
-      await live.reload();
-    } catch (err) {
-      if (err instanceof AdminApiError && err.status === 412) {
-        setNotice(i18n.t('ops.updatedElsewhere'));
-        await live.reload();
-      } else {
-        setActionError(err);
-      }
-    } finally {
-      setBusyId(null);
-    }
-  };
 
   const acceptRound = (round: InboxRoundDto) =>
     void runAction(round.id, () =>
@@ -114,7 +94,7 @@ export function InboxView() {
         stream={live.stream}
       />
       <TruncatedNotice truncated={sel.truncated} />
-      <ErrorBanner error={actionError ?? live.error ?? sel.error} message={notice} />
+      <ErrorBanner error={action.actionError ?? live.error ?? sel.error} message={action.notice} />
 
       {dialog?.kind === 'reject' && (
         <ReasonDialog

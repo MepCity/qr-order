@@ -11,7 +11,7 @@ import {
 } from '../../src/admin/feed-hub.js';
 import { FeedListener, type ListenClient } from '../../src/admin/feed-listener.js';
 import { parseItemNo, parseSeq } from '../../src/admin/operations-validation.js';
-import { StreamGate } from '../../src/admin/stream-gate.js';
+import { StreamGate, StreamGateCancelled } from '../../src/admin/stream-gate.js';
 import { matchesIfNoneMatch } from '../../src/guest-operations.js';
 
 const dbConfig: DatabaseConfig = {
@@ -215,8 +215,67 @@ describe('StreamGate', () => {
     expect(peak).toBe(2);
     expect(order).toEqual([0, 1, 2, 3, 4, 5]);
     expect(results[3]).toMatchObject({ status: 'rejected' });
-    expect(gate.stats()).toEqual({ active: 0, waiting: 0, peak: 2, runs: 6 });
+    expect(gate.stats()).toEqual({
+      active: 0,
+      waiting: 0,
+      peak: 2,
+      runs: 6,
+      refused: 0,
+      cancelled: 0,
+    });
     expect(() => new StreamGate(0)).toThrow(RangeError);
+    expect(() => new StreamGate(1, -1)).toThrow(RangeError);
+    // By default as many reads may wait as the process holds streams.
+    expect(new StreamGate().maxWaiting).toBe(DEFAULT_MAX_STREAMS_TOTAL);
+  });
+
+  it('takes a waiting read off the queue when its signal fires, without running it', async () => {
+    const gate = new StreamGate(1);
+    let release: () => void = () => undefined;
+    const first = gate.run(() => new Promise<void>((resolve) => (release = resolve)));
+    const ran: string[] = [];
+    const gone = new AbortController();
+    const waiting = gate.run(() => {
+      ran.push('cancelled one');
+      return Promise.resolve();
+    }, gone.signal);
+    const next = gate.run(() => {
+      ran.push('next');
+      return Promise.resolve();
+    });
+    expect(gate.stats()).toMatchObject({ active: 1, waiting: 2 });
+    gone.abort();
+    await expect(waiting).rejects.toBeInstanceOf(StreamGateCancelled);
+    expect(gate.stats()).toMatchObject({ active: 1, waiting: 1, cancelled: 1 });
+    release();
+    await first;
+    await next;
+    expect(ran).toEqual(['next']);
+    expect(gate.stats()).toMatchObject({ active: 0, waiting: 0, runs: 2 });
+    // A signal that already fired never queues.
+    await expect(gate.run(() => Promise.resolve(1), gone.signal)).rejects.toBeInstanceOf(
+      StreamGateCancelled,
+    );
+    // Aborting after the read got its slot changes nothing.
+    const late = new AbortController();
+    const done = gate.run(() => Promise.resolve('ran'), late.signal);
+    late.abort();
+    await expect(done).resolves.toBe('ran');
+  });
+
+  it('refuses a read beyond the queue bound with 429 STREAM_LIMIT instead of queueing it', async () => {
+    const gate = new StreamGate(1, 2);
+    let release: () => void = () => undefined;
+    const busy = gate.run(() => new Promise<void>((resolve) => (release = resolve)));
+    const queued = [gate.run(() => Promise.resolve(1)), gate.run(() => Promise.resolve(2))];
+    const refused = gate.run(() => Promise.resolve(3));
+    await expect(refused).rejects.toMatchObject({ status: 429, code: 'STREAM_LIMIT' });
+    expect(gate.stats()).toMatchObject({ waiting: 2, refused: 1 });
+    release();
+    await busy;
+    await expect(Promise.all(queued)).resolves.toEqual([1, 2]);
+    // Room again once the queue drained.
+    await expect(gate.run(() => Promise.resolve(4))).resolves.toBe(4);
   });
 });
 

@@ -140,3 +140,23 @@ export function detectNewTicketIds(
   }
   return added;
 }
+
+/**
+ * The station a board shows after its branch's stations were (re)loaded. Device storage is only
+ * the first default: once this screen chose (a station, or all of them), that in-memory choice
+ * stays while the station exists, so two windows on one device (bar and kitchen) never take each
+ * other's station when a STATION or STOCK change reloads the list.
+ */
+export function resolveStationSelection(input: {
+  readonly initialized: boolean;
+  readonly current: string | null;
+  readonly saved: { readonly branchId: string | null; readonly stationId: string | null };
+  readonly branchId: string;
+  readonly liveStationIds: readonly string[];
+}): string | null {
+  const live = (id: string | null) => id !== null && input.liveStationIds.includes(id);
+  if (input.initialized) return live(input.current) ? input.current : null;
+  return input.saved.branchId === input.branchId && live(input.saved.stationId)
+    ? input.saved.stationId
+    : null;
+}

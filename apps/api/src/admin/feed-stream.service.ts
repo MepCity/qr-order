@@ -9,7 +9,7 @@ import { callOp, parseSeq, streamQuery } from './operations-validation.js';
 import { DEFAULT_MAX_QUEUE_BYTES, DEFAULT_MAX_QUEUE_CHUNKS } from './sse-writer.js';
 import type { StaffContext, StaffDatabase } from './staff-database.js';
 import { requirePermission } from './staff-errors.js';
-import { StreamGate } from './stream-gate.js';
+import { StreamGate, StreamGateCancelled } from './stream-gate.js';
 import { parseAdmin, parseUuid } from './validation.js';
 
 export const DEFAULT_HEARTBEAT_MS = 20_000;
@@ -85,31 +85,46 @@ export class FeedStreamService {
       res.setHeader('Allow', 'GET');
       throw new ApiError(405, 'METHOD_NOT_ALLOWED');
     }
-    const opened = await this.gate.run(() =>
-      this.db.withStaffPassive(token, correlation, async (db, context): Promise<Opened> => {
-        const tenantId = this.authorise(context);
-        const branchId = parseUuid(rawBranchId, 'id');
-        const query = parseAdmin(streamQuery, rawQuery);
-        const after = resolveAfter(lastEventId, query.after);
-        if (after === undefined) {
-          const position = await callOp<{ seq: number }>(db, 'SELECT feed_position($1) AS r', [
-            branchId,
-          ]);
-          return {
-            context: { ...context, tenantId },
-            branchId,
-            cursor: BigInt(position.seq),
-            firstPage: null,
-          };
-        }
-        const page = await callOp<FeedPageDto>(db, 'SELECT feed_read($1, $2::bigint, $3) AS r', [
-          branchId,
-          after.toString(),
-          this.pageSize,
-        ]);
-        return { context: { ...context, tenantId }, branchId, cursor: after, firstPage: page };
-      }),
-    );
+    // A client that leaves while the opening read still waits at the gate takes it off the queue
+    // (the response closes before it ends only when the connection went away).
+    const left = new AbortController();
+    const onLeave = () => left.abort();
+    res.once('close', onLeave);
+    const opened = await this.gate
+      .run(
+        () =>
+          this.db.withStaffPassive(token, correlation, async (db, context): Promise<Opened> => {
+            const tenantId = this.authorise(context);
+            const branchId = parseUuid(rawBranchId, 'id');
+            const query = parseAdmin(streamQuery, rawQuery);
+            const after = resolveAfter(lastEventId, query.after);
+            if (after === undefined) {
+              const position = await callOp<{ seq: number }>(db, 'SELECT feed_position($1) AS r', [
+                branchId,
+              ]);
+              return {
+                context: { ...context, tenantId },
+                branchId,
+                cursor: BigInt(position.seq),
+                firstPage: null,
+              };
+            }
+            const page = await callOp<FeedPageDto>(
+              db,
+              'SELECT feed_read($1, $2::bigint, $3) AS r',
+              [branchId, after.toString(), this.pageSize],
+            );
+            return { context: { ...context, tenantId }, branchId, cursor: after, firstPage: page };
+          }),
+        left.signal,
+      )
+      .catch((error: unknown) => {
+        // The client left while the read waited: nobody is there to answer.
+        if (error instanceof StreamGateCancelled) return null;
+        throw error;
+      })
+      .finally(() => res.off('close', onLeave));
+    if (opened === null) return;
     if (req.destroyed || res.destroyed || res.writableEnded) return;
     const { context, branchId } = opened;
     const subscription = new FeedSubscription(
@@ -123,8 +138,16 @@ export class FeedStreamService {
         cursor: opened.cursor,
         firstPage: opened.firstPage,
       },
-      (cursor) =>
-        this.readNext(token, context.sessionId, context.tenantId, branchId, cursor, correlation),
+      (cursor, signal) =>
+        this.readNext(
+          token,
+          context.sessionId,
+          context.tenantId,
+          branchId,
+          cursor,
+          correlation,
+          signal,
+        ),
       this.timings,
       this.log,
     );
@@ -145,18 +168,21 @@ export class FeedStreamService {
     branchId: string,
     cursor: bigint,
     correlation: string | undefined,
+    signal: AbortSignal,
   ): Promise<FeedPageDto> {
-    return this.gate.run(() =>
-      this.db.withStaffPassive(token, correlation, async (db, context) => {
-        if (this.authorise(context) !== tenantId || context.sessionId !== sessionId) {
-          throw forbidden('PERMISSION_DENIED');
-        }
-        return callOp<FeedPageDto>(db, 'SELECT feed_read($1, $2::bigint, $3) AS r', [
-          branchId,
-          cursor.toString(),
-          this.pageSize,
-        ]);
-      }),
+    return this.gate.run(
+      () =>
+        this.db.withStaffPassive(token, correlation, async (db, context) => {
+          if (this.authorise(context) !== tenantId || context.sessionId !== sessionId) {
+            throw forbidden('PERMISSION_DENIED');
+          }
+          return callOp<FeedPageDto>(db, 'SELECT feed_read($1, $2::bigint, $3) AS r', [
+            branchId,
+            cursor.toString(),
+            this.pageSize,
+          ]);
+        }),
+      signal,
     );
   }
 }

@@ -1,22 +1,16 @@
 'use client';
 
-import { useEffect, useState } from 'react';
 import { formatAge } from '../../lib/ops-helpers';
+import { useNow } from '../../lib/ticker';
 import styles from './Operations.module.css';
 
 /**
- * Isolated elapsed-time badge: ticks its own interval so updating ages never re-renders the
- * parent ticket card or station board. Cleans up its timer on unmount.
+ * Elapsed-time badge. Every badge reads the one shared clock (lib/ticker.ts): a single interval
+ * per page, paused while the tab is hidden, instead of one interval per ticket card. Only the
+ * badges re-render on a tick, never the card or the board.
  */
 export function TicketAge({ since }: { readonly since: string }) {
-  const [now, setNow] = useState<number>(() => Date.now());
-
-  useEffect(() => {
-    setNow(Date.now());
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [since]);
-
+  const now = useNow();
   return (
     <time dateTime={since} className={styles.ageTimer} data-testid="ticket-age">
       {formatAge(since, now)}

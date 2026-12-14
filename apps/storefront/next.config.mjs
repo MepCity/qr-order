@@ -1,4 +1,5 @@
 import { ORDER_BODY_LIMIT_BYTES } from '@qr/domain';
+import { guestPollMs } from './src/poll-config.mjs';
 import { proxyTrust } from './src/proxy-config.mjs';
 
 // /api/v1 is forwarded to QR_API_ORIGIN by src/proxy.ts at request time, not by `rewrites`:
@@ -6,6 +7,8 @@ import { proxyTrust } from './src/proxy-config.mjs';
 // The proxy trust settings are read the same way; checking them here makes `next start` fail at
 // once on an inconsistent pair instead of serving with weaker rate limits.
 proxyTrust(process.env);
+// The lab's shorter guest poll (QR_GUEST_POLL_MS) refuses to start outside local mode.
+guestPollMs(process.env);
 
 export default {
   distDir: process.env.QR_NEXT_DIST_DIR || '.next',

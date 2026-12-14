@@ -38,6 +38,8 @@ export interface Props {
   refreshMenu: () => Promise<boolean>;
   /** Called when joining the table fails with 409 TABLE_BUSY. */
   onTableBusy?: () => void;
+  /** The guest status poll interval; only the lab shortens it (QR_GUEST_POLL_MS). */
+  pollMs?: number | undefined;
   children: (props: {
     onSelect: (p: Product) => void;
     onQuickAdd: (p: Product) => void;
@@ -53,7 +55,16 @@ export default function Shopping(props: Props) {
   return <ShoppingAtPoint key={props.code} {...props} />;
 }
 
-function ShoppingAtPoint({ data, code, slot, i18n, refreshMenu, onTableBusy, children }: Props) {
+function ShoppingAtPoint({
+  data,
+  code,
+  slot,
+  i18n,
+  refreshMenu,
+  onTableBusy,
+  pollMs,
+  children,
+}: Props) {
   const products = useMemo(() => new Map(data.items.map((p) => [p.id, p])), [data.items]);
   const [cart, setCart] = useState<cartStore.Cart>(cartStore.emptyCart);
   // Async handlers read the latest persisted cart here, not the render they started in.
@@ -160,6 +171,7 @@ function ShoppingAtPoint({ data, code, slot, i18n, refreshMenu, onTableBusy, chi
     token: cart.token,
     i18n,
     onSessionEnded: handleSessionEnded,
+    activeMs: pollMs,
   });
 
   const waiterCall = useWaiterCall({
@@ -169,6 +181,8 @@ function ShoppingAtPoint({ data, code, slot, i18n, refreshMenu, onTableBusy, chi
     onTokenOpened: handleTokenOpened,
     onSessionEnded: handleSessionEnded,
     onTableBusy: handleTableBusy,
+    serverCalls: guestRounds.calls,
+    onLocalChange: guestRounds.noteLocalChange,
   });
 
   const receiptId = cart.receipt?.id;

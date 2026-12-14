@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from './cart';
-import type { GuestRoundDto, RoundsFetchResult } from './guestApi';
+import type { GuestCallStatus, GuestRoundDto, RoundsFetchResult } from './guestApi';
 import {
   ROUND_POLL_INTERVALS,
   RoundPoller,
@@ -68,12 +68,18 @@ describe('RoundPoller', () => {
   it('polls with ETag/304 every 10 s while active, pauses when hidden, and stops when served', async () => {
     const etags: (string | null)[] = [];
     const responses: RoundsFetchResult[] = [
-      { notModified: false, etag: '"e1"', rounds: [makeRound({ status: 'PREPARING' })] },
+      {
+        notModified: false,
+        etag: '"e1"',
+        rounds: [makeRound({ status: 'PREPARING' })],
+        calls: [],
+      },
       { notModified: true },
       {
         notModified: false,
         etag: '"e2"',
         rounds: [makeRound({ state: 'COMPLETED', status: 'SERVED' })],
+        calls: [],
       },
     ];
     const updates: number[] = [];
@@ -116,7 +122,7 @@ describe('RoundPoller', () => {
     const poller = new RoundPoller({
       fetchRounds: () => {
         calls++;
-        return Promise.resolve({ notModified: false, etag: '"empty"', rounds: [] });
+        return Promise.resolve({ notModified: false, etag: '"empty"', rounds: [], calls: [] });
       },
       onRounds: () => {},
       onSessionEnded: () => {},
@@ -164,5 +170,170 @@ describe('RoundPoller', () => {
     poller.dispose();
     expect(aborted).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+function makeCall(overrides: Partial<GuestCallStatus> = {}): GuestCallStatus {
+  return {
+    id: 'c1',
+    version: 1,
+    kind: 'WAITER',
+    state: 'OPEN',
+    createdAt: '2026-12-14T10:00:00.000Z',
+    acknowledgedAt: null,
+    ...overrides,
+  };
+}
+
+/** A fetch whose answers the test releases one by one. */
+function controlledFetch() {
+  const pending: ((result: RoundsFetchResult) => void)[] = [];
+  const etags: (string | null)[] = [];
+  return {
+    pending,
+    etags,
+    fetchRounds: (etag: string | null) => {
+      etags.push(etag);
+      return new Promise<RoundsFetchResult>((resolve) => pending.push(resolve));
+    },
+  };
+}
+
+describe('RoundPoller ordering and calls', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('drops a poll answer that started before a local change, then polls afresh', async () => {
+    const io = controlledFetch();
+    const seen: string[] = [];
+    const poller = new RoundPoller({
+      fetchRounds: io.fetchRounds,
+      onRounds: (rounds) => seen.push(rounds.map((r) => r.state).join(',')),
+      onSessionEnded: () => {},
+    });
+    poller.start();
+    expect(io.pending).toHaveLength(1);
+    // The guest withdraws while that poll is on the wire; the screen shows WITHDRAWN.
+    poller.markLocalChange();
+    poller.triggerNow();
+    expect(io.pending).toHaveLength(1);
+    // The old answer (still AWAITING) arrives late: dropped, not shown.
+    io.pending[0]?.({ notModified: false, etag: '"old"', rounds: [makeRound()], calls: [] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen).toEqual([]);
+    // A fresh poll ran at once, still without the dropped answer's ETag.
+    expect(io.pending).toHaveLength(2);
+    expect(io.etags).toEqual([null, null]);
+    io.pending[1]?.({
+      notModified: false,
+      etag: '"new"',
+      rounds: [makeRound({ state: 'WITHDRAWN', status: 'WITHDRAWN' })],
+      calls: [],
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen).toEqual(['WITHDRAWN']);
+    poller.dispose();
+  });
+
+  it('remembers a trigger that arrives during a poll and runs it right after', async () => {
+    const io = controlledFetch();
+    const poller = new RoundPoller({
+      fetchRounds: io.fetchRounds,
+      onRounds: () => {},
+      onSessionEnded: () => {},
+    });
+    poller.start();
+    poller.triggerNow();
+    poller.triggerNow();
+    expect(io.pending).toHaveLength(1);
+    io.pending[0]?.({ notModified: false, etag: '"e1"', rounds: [makeRound()], calls: [] });
+    await vi.advanceTimersByTimeAsync(0);
+    // Exactly one follow-up, carrying the answer's ETag; no stray timer runs twice.
+    expect(io.pending).toHaveLength(2);
+    expect(io.etags).toEqual([null, '"e1"']);
+    io.pending[1]?.({ notModified: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(io.pending).toHaveLength(2);
+    expect(vi.getTimerCount()).toBe(1);
+    poller.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('a trigger while hidden runs when the tab shows again, even if every round is finished', async () => {
+    let hidden = false;
+    const io = controlledFetch();
+    const poller = new RoundPoller({
+      fetchRounds: io.fetchRounds,
+      onRounds: () => {},
+      onSessionEnded: () => {},
+      isHidden: () => hidden,
+    });
+    poller.start();
+    io.pending[0]?.({
+      notModified: false,
+      etag: '"done"',
+      rounds: [makeRound({ state: 'COMPLETED', status: 'SERVED' })],
+      calls: [],
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(0);
+    hidden = true;
+    poller.setHidden(true);
+    poller.triggerNow();
+    expect(io.pending).toHaveLength(1);
+    hidden = false;
+    poller.setHidden(false);
+    expect(io.pending).toHaveLength(2);
+    poller.dispose();
+  });
+
+  it('keeps polling on the active interval while a call is open, and lists the calls', async () => {
+    const io = controlledFetch();
+    const calls: string[] = [];
+    const poller = new RoundPoller({
+      fetchRounds: io.fetchRounds,
+      onRounds: (_rounds, list) => calls.push(list.map((c) => c.state).join(',')),
+      onSessionEnded: () => {},
+      activeMs: 1_000,
+    });
+    poller.start();
+    // Every round finished, but the waiter call is still open: keep asking.
+    io.pending[0]?.({
+      notModified: false,
+      etag: '"a"',
+      rounds: [makeRound({ state: 'COMPLETED', status: 'SERVED' })],
+      calls: [makeCall()],
+    });
+    await vi.advanceTimersByTimeAsync(999);
+    expect(io.pending).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(io.pending).toHaveLength(2);
+    io.pending[1]?.({
+      notModified: false,
+      etag: '"b"',
+      rounds: [makeRound({ state: 'COMPLETED', status: 'SERVED' })],
+      calls: [makeCall({ state: 'ACKNOWLEDGED', acknowledgedAt: '2026-12-14T10:01:00.000Z' })],
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(io.pending).toHaveLength(3);
+    // The call is done: it drops out, and with nothing left the polling stops.
+    io.pending[2]?.({
+      notModified: false,
+      etag: '"c"',
+      rounds: [makeRound({ state: 'COMPLETED', status: 'SERVED' })],
+      calls: [],
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toEqual(['OPEN', 'ACKNOWLEDGED', '']);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(
+      nextPollDelayMs({ hasToken: true, hidden: false, rounds: [], idleStep: 5, openCalls: 1 }),
+    ).toBe(ROUND_POLL_INTERVALS.activeMs);
+    poller.dispose();
   });
 });

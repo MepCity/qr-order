@@ -1334,9 +1334,21 @@ AS $$
       FROM public.lines AS l WHERE (l.tenant_id, l.round_id) = (rnd.tenant_id, rnd.id)))
 $$;
 
--- Changes whenever anything the guest's round list shows changes (round or ticket versions):
--- the API's ETag, cheap enough to answer a poll with 304 before building the list. NULL for a
--- session that is unknown or expired, or whose visit closed or went idle (as guest_rounds).
+-- What a guest sees of one service call: no staff identities.
+CREATE FUNCTION guest_call_json(cal public.service_calls) RETURNS jsonb
+LANGUAGE sql STABLE SET search_path = pg_catalog
+AS $$
+  SELECT jsonb_build_object('id', cal.id, 'version', cal.version, 'kind', cal.kind,
+    'state', cal.state, 'createdAt', cal.created_at, 'acknowledgedAt', cal.acknowledged_at)
+$$;
+
+-- Changes whenever anything the guest's answer shows changes: round and ticket versions, and the
+-- visit's calls still open or acknowledged (a call that ends drops out of the set). Calls are the
+-- table's, not the session's: any session of the visit sees them, as guest_create_call returns
+-- the visit's open call of a kind and guest_withdraw_call takes back any call of the visit; no
+-- other visit's call is ever counted. The API's ETag, cheap enough to answer a poll with 304
+-- before building the list. NULL for a session that is unknown or expired, or whose visit closed
+-- or went idle (as guest_rounds).
 CREATE FUNCTION guest_rounds_token(session_hash text) RETURNS text
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog
 AS $$
@@ -1350,11 +1362,17 @@ BEGIN
     SELECT string_agg(r.id::text || '.' || r.version || coalesce((
         SELECT string_agg('.' || t.version, '' ORDER BY t.id) FROM public.tickets AS t
         WHERE (t.tenant_id, t.round_id) = (r.tenant_id, r.id)), ''), ',' ORDER BY r.created_at, r.id)
-    FROM public.rounds AS r WHERE (r.tenant_id, r.guest_id) = (me.tenant_id, me.id)), ''));
+    FROM public.rounds AS r WHERE (r.tenant_id, r.guest_id) = (me.tenant_id, me.id)), '')
+    || '|' || coalesce((
+    SELECT string_agg(c.id::text || '.' || c.version, ',' ORDER BY c.created_at, c.id)
+    FROM public.service_calls AS c
+    WHERE (c.tenant_id, c.visit_id) = (me.tenant_id, me.visit_id)
+      AND c.state IN ('OPEN', 'ACKNOWLEDGED')), ''));
 END
 $$;
 
--- The session's own rounds, oldest first, with the token above.
+-- The session's own rounds, oldest first, the visit's open or acknowledged calls, oldest first,
+-- and the token above.
 CREATE FUNCTION guest_rounds(session_hash text) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog
 AS $$
@@ -1366,7 +1384,11 @@ BEGIN
   END IF;
   RETURN jsonb_build_object('token', public.guest_rounds_token(session_hash),
     'rounds', coalesce((SELECT jsonb_agg(public.guest_round_json(r) ORDER BY r.created_at, r.id)
-      FROM public.rounds AS r WHERE (r.tenant_id, r.guest_id) = (me.tenant_id, me.id)), '[]'));
+      FROM public.rounds AS r WHERE (r.tenant_id, r.guest_id) = (me.tenant_id, me.id)), '[]'),
+    'calls', coalesce((SELECT jsonb_agg(public.guest_call_json(c) ORDER BY c.created_at, c.id)
+      FROM public.service_calls AS c
+      WHERE (c.tenant_id, c.visit_id) = (me.tenant_id, me.visit_id)
+        AND c.state IN ('OPEN', 'ACKNOWLEDGED')), '[]'));
 END
 $$;
 
@@ -1496,7 +1518,7 @@ REVOKE ALL ON FUNCTION round_transition_allowed(text, text), ticket_transition_a
   operations_void_items(uuid, uuid[], integer[], text, uuid, boolean),
   operations_hold_round(uuid, integer, boolean), operations_hold_ticket(uuid, integer),
   operations_hold_call(uuid, integer), guest_session(text), guest_live_session(text),
-  guest_round_json(rounds)
+  guest_round_json(rounds), guest_call_json(service_calls)
   FROM PUBLIC;
 -- qr_directory closes a visit's calls (visit_closed), which runs the call transition rule.
 GRANT EXECUTE ON FUNCTION call_transition_allowed(text, text) TO qr_directory;

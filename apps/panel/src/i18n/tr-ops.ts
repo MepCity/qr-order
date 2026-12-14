@@ -123,6 +123,7 @@ export const trOps = {
   'ops.checks.forceClose': 'Zorla kapat',
   'ops.checks.closeTitle': 'Adisyonu kapat',
   'ops.checks.forceCloseTitle': 'Adisyonu zorla kapat',
+  'ops.checks.closeTarget': { other: 'Etkilenecek: {point} · {count} tur' },
   'ops.checks.closeUnpaidHint': 'Kalan borç varken kapatmak için neden yazmanız zorunludur.',
   'ops.checks.forceCloseHint':
     'Bekleyen turlar reddedilecek, canlı fişler iptal edilecek. Neden zorunludur.',

@@ -93,6 +93,12 @@ export interface StaffConfig {
   readonly mail: 'log' | 'disabled';
 }
 
+/** Live stream settings (docs/api.md, canlı akış). */
+export interface FeedConfig {
+  /** Heartbeat comment interval; 20 s, shortened only by the lab (QR_FEED_HEARTBEAT_MS). */
+  readonly heartbeatMs: number;
+}
+
 export interface AppConfig {
   readonly mode: 'local';
   readonly host: '127.0.0.1';
@@ -103,6 +109,7 @@ export interface AppConfig {
   readonly rateLimits: RateLimitConfig;
   readonly proxy: ProxyTrustConfig;
   readonly staff: StaffConfig;
+  readonly feed: FeedConfig;
 }
 
 export const RATE_LIMIT_DEFAULTS: RateLimitConfig = Object.freeze({
@@ -127,7 +134,10 @@ export const ADMIN_LIMIT_DEFAULTS: AdminLimitConfig = Object.freeze({
  * Settings that weaken security for local development and tests. Any mode but `local` refuses
  * to start with one of them set, whatever its value; checked before anything else.
  */
-export const LOCAL_ONLY_VARIABLES = ['QR_STAFF_COOKIE_INSECURE'] as const;
+export const LOCAL_ONLY_VARIABLES = ['QR_STAFF_COOKIE_INSECURE', 'QR_FEED_HEARTBEAT_MS'] as const;
+
+/** The production heartbeat of the live stream (docs/operasyon.md, kabul ölçütleri). */
+export const FEED_HEARTBEAT_MS = 20_000;
 
 const postgresUrl = z
   .string()
@@ -153,6 +163,9 @@ const environment = z.object({
   QR_PANEL_ORIGIN: origin,
   QR_STAFF_COOKIE_INSECURE: z.literal('1').optional(),
   QR_MAIL_MODE: z.enum(['log', 'disabled']).default('disabled'),
+  // Lab only: a shorter stream heartbeat, so the browser tests can measure several heartbeats
+  // through the panel proxy in seconds. Never longer than the production interval.
+  QR_FEED_HEARTBEAT_MS: z.coerce.number().int().min(250).max(FEED_HEARTBEAT_MS).optional(),
   PORT: z.coerce.number().int().min(1).max(65535).default(3180),
   // Multiplies every rate limit. The local lab raises it because all browsers share 127.0.0.1.
   QR_RATE_LIMIT_FACTOR: z.coerce.number().min(0.01).max(1000).default(1),
@@ -267,5 +280,6 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): A
       }),
       mail: result.data.QR_MAIL_MODE,
     }),
+    feed: Object.freeze({ heartbeatMs: result.data.QR_FEED_HEARTBEAT_MS ?? FEED_HEARTBEAT_MS }),
   });
 }

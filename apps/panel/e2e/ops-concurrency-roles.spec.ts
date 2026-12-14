@@ -1,5 +1,12 @@
 import { expect, test } from './fixtures';
-import { createMemberContext, openOpsRoute, placeGuestOrder, setupOpsPoint } from './ops-helpers';
+import {
+  createMemberContext,
+  minorFromTurkish,
+  openOpsRoute,
+  placeGuestOrder,
+  setupOpsPoint,
+} from './ops-helpers';
+import { probeStreams, probedStreams } from './stream-probe';
 
 test.describe('operations concurrency (412), stream interruption, and STAFF/MANAGER roles', () => {
   test('(d) two panel contexts advance same ticket -> one gets 412 message and fresh state', async ({
@@ -38,34 +45,22 @@ test.describe('operations concurrency (412), stream interruption, and STAFF/MANA
       await openOpsRoute(mgr.page, '/operasyon/istasyon', pt.branchId);
       await openOpsRoute(page2, '/operasyon/istasyon', pt.branchId);
 
-      await placeGuestOrder(guestPage, pt.guestUrl);
+      const order = await placeGuestOrder(guestPage, pt.guestUrl);
+      const ofRound = `[data-round-id="${order.id}"]`;
 
-      const p1Card = mgr.page
-        .getByTestId('board-col-NEW')
-        .locator('[data-testid^="ticket-card-"]')
-        .first();
-      const p2Card = page2
-        .getByTestId('board-col-NEW')
-        .locator('[data-testid^="ticket-card-"]')
-        .first();
+      const p1Card = mgr.page.getByTestId('board-col-NEW').locator(ofRound);
+      const p2Card = page2.getByTestId('board-col-NEW').locator(ofRound);
       await expect(p1Card).toBeVisible({ timeout: 5_000 });
       await expect(p2Card).toBeVisible({ timeout: 5_000 });
 
       holdBoard = true;
       await p1Card.locator('[data-testid^="advance-ticket-"]').click();
-      await expect(
-        mgr.page
-          .getByTestId('board-col-IN_PROGRESS')
-          .locator('[data-testid^="ticket-card-"]')
-          .first(),
-      ).toBeVisible();
+      await expect(mgr.page.getByTestId('board-col-IN_PROGRESS').locator(ofRound)).toBeVisible();
 
       holdBoard = false;
       await p2Card.locator('[data-testid^="advance-ticket-"]').click();
       await expect(page2.getByTestId('error-banner')).toContainText('Başka bir cihaz güncelledi');
-      await expect(
-        page2.getByTestId('board-col-IN_PROGRESS').locator('[data-testid^="ticket-card-"]').first(),
-      ).toBeVisible();
+      await expect(page2.getByTestId('board-col-IN_PROGRESS').locator(ofRound)).toBeVisible();
     } finally {
       await guestCtx.close();
       await ctx2.close();
@@ -73,7 +68,7 @@ test.describe('operations concurrency (412), stream interruption, and STAFF/MANA
     }
   });
 
-  test('(e) stream interruption shows reconnecting, converges on restore back to live', async ({
+  test('(e) stream interruption shows reconnecting, resumes from Last-Event-ID back to live', async ({
     browser,
     ownerPage,
     baseURL,
@@ -98,6 +93,7 @@ test.describe('operations concurrency (412), stream interruption, and STAFF/MANA
     await mgr.page.route(`**/api/admin/branches/${pt.branchId}/stream*`, (route) =>
       blockStream ? route.abort('connectionreset') : route.continue(),
     );
+    await probeStreams(mgr.page);
 
     const guestCtx = await browser.newContext();
     const guestPage = await guestCtx.newPage();
@@ -107,20 +103,46 @@ test.describe('operations concurrency (412), stream interruption, and STAFF/MANA
       await expect(conn).toHaveAttribute('data-mode', 'live');
       await expect(conn).toContainText('Canlı');
 
+      // A first order arrives live; its events are what the panel has seen.
+      const first = await placeGuestOrder(guestPage, pt.guestUrl);
+      await expect(
+        mgr.page.getByTestId('board-col-NEW').locator(`[data-round-id="${first.id}"]`),
+      ).toBeVisible({ timeout: 5_000 });
+      const seenIds = (await probedStreams(mgr.page)).flatMap((s) => s.eventIds);
+      expect(seenIds.length).toBeGreaterThan(0);
+      await guestPage.getByTestId('back-to-menu').click();
+
       blockStream = true;
       await mgr.ctx.setOffline(true);
       await mgr.ctx.setOffline(false);
       await expect(conn).toHaveAttribute('data-mode', 'reconnecting', { timeout: 10_000 });
       await expect(conn).toContainText('Yeniden bağlanıyor');
 
-      await placeGuestOrder(guestPage, pt.guestUrl);
+      const missed = await placeGuestOrder(guestPage, pt.guestUrl, { navigate: false });
 
       blockStream = false;
       await expect(conn).toHaveAttribute('data-mode', 'live', { timeout: 15_000 });
       await expect(conn).toContainText('Canlı');
-      await expect(mgr.page.getByTestId('board-col-NEW')).toContainText(pt.pointLabel, {
+      const newCol = mgr.page.getByTestId('board-col-NEW');
+      await expect(newCol.locator(`[data-round-id="${missed.id}"]`)).toBeVisible({
         timeout: 10_000,
       });
+      await expect(newCol.locator(`[data-round-id="${first.id}"]`)).toHaveCount(1);
+
+      // The reopened stream resumed after the last change the panel had (Last-Event-ID) and
+      // replayed only what it missed: the second order's changes, none it had already seen.
+      const reopened = (await probedStreams(mgr.page)).filter((s) => s.status === 200).at(-1)!;
+      expect(reopened.lastEventId).not.toBeNull();
+      const resumeFrom = Number(reopened.lastEventId);
+      expect(resumeFrom).toBeGreaterThanOrEqual(Math.max(...seenIds));
+      await expect
+        .poll(async () => (await probedStreams(mgr.page)).at(-1)!.eventIds.length, {
+          timeout: 5_000,
+        })
+        .toBeGreaterThan(0);
+      const replayed = (await probedStreams(mgr.page)).filter((s) => s.status === 200).at(-1)!;
+      expect(replayed.eventIds.every((id) => id > resumeFrom)).toBe(true);
+      expect(replayed.eventIds.some((id) => seenIds.includes(id))).toBe(false);
     } finally {
       await guestCtx.close();
       await mgr.close();
@@ -152,11 +174,15 @@ test.describe('operations concurrency (412), stream interruption, and STAFF/MANA
       const order = await placeGuestOrder(guestPage, pt.guestUrl, {
         products: ['iced-latte', 'espresso'],
       });
-      const initialMajor = String(Math.round(order.totalMinor / 100));
-      const remainingMajor = String(
-        Math.round(((order.items[0]?.unitMinor ?? 0) * (order.items[0]?.quantity ?? 1)) / 100),
+      // Two lines, iced latte then espresso; after the void only the first line is owed.
+      expect(order.items).toHaveLength(2);
+      const [latte, espresso] = order.items;
+      expect(order.totalMinor).toBe(
+        latte!.unitMinor * latte!.quantity + espresso!.unitMinor * espresso!.quantity,
       );
-      await expect(guestPage.getByTestId('receipt-total')).toContainText(initialMajor);
+      const remainingMinor = latte!.unitMinor * latte!.quantity;
+      const receiptTotal = guestPage.getByTestId('receipt-total');
+      expect(minorFromTurkish(await receiptTotal.innerText())).toBe(order.totalMinor);
 
       // STAFF cannot see force-close or settle on checks.
       await openOpsRoute(staff.page, '/operasyon/adisyonlar', pt.branchId);
@@ -169,36 +195,33 @@ test.describe('operations concurrency (412), stream interruption, and STAFF/MANA
       await openOpsRoute(staff.page, '/operasyon/istasyon', pt.branchId);
       const newCard = staff.page
         .getByTestId('board-col-NEW')
-        .locator('[data-testid^="ticket-card-"]')
-        .first();
+        .locator(`[data-round-id="${order.id}"]`);
       await expect(newCard).toBeVisible();
       await expect(newCard.locator('[data-testid^="cancel-ticket-"]')).toBeVisible();
       await newCard.locator('[data-testid^="advance-ticket-"]').click();
 
       const startedForStaff = staff.page
         .getByTestId('board-col-IN_PROGRESS')
-        .locator('[data-testid^="ticket-card-"]')
-        .first();
+        .locator(`[data-round-id="${order.id}"]`);
       await expect(startedForStaff).toBeVisible();
       await expect(startedForStaff.locator('[data-testid^="cancel-ticket-"]')).toHaveCount(0);
       await expect(startedForStaff.locator('[data-testid^="void-item-"]')).toHaveCount(0);
 
-      // MANAGER voids item 2 (espresso, 100 TRY) on the started ticket with a reason.
+      // MANAGER voids item 2 (espresso) on the started ticket with a reason.
       await openOpsRoute(manager.page, '/operasyon/istasyon', pt.branchId);
       const startedForMgr = manager.page
         .getByTestId('board-col-IN_PROGRESS')
-        .locator('[data-testid^="ticket-card-"]')
-        .first();
+        .locator(`[data-round-id="${order.id}"]`);
       await expect(startedForMgr).toBeVisible();
       await startedForMgr.locator('[data-testid^="void-item-"]').nth(1).click();
       await manager.page.getByTestId('reason-dialog-input').fill('Kalem kalmadı');
       await manager.page.getByTestId('reason-dialog-submit').click();
       await expect(startedForMgr.locator('[data-item-status="VOIDED"]')).toHaveCount(1);
 
-      // Guest total reflects the voided item (item 2 removed).
-      await expect(guestPage.getByTestId('receipt-total')).toContainText(remainingMajor, {
-        timeout: 15_000,
-      });
+      // Guest total reflects the voided item to the cent (item 2 removed).
+      await expect
+        .poll(async () => minorFromTurkish(await receiptTotal.innerText()), { timeout: 15_000 })
+        .toBe(remainingMinor);
     } finally {
       await guestCtx.close();
       await staff.close();

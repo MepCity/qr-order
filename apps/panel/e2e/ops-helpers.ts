@@ -1,5 +1,5 @@
 import { expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
-import { seedRecord, signIn, waitForMailLink } from './fixtures';
+import { seedRecord, signIn, waitForMailLink, type StorageState } from './fixtures';
 import { createIsolatedPoint, panelApi, type IsolatedPoint } from './helpers';
 
 const OPS_STORAGE_KEY = 'qr:panel:ops-device:v1';
@@ -21,7 +21,10 @@ export interface OpsCtxOptions {
 export interface MemberSession {
   readonly ctx: BrowserContext;
   readonly page: Page;
-  /** Signs out (closing any streams held by lab-edge.mjs in FeedHub) and closes the context. */
+  /**
+   * Closes the context. No sign-out: the lab edge passes the browser's disconnect on, so the
+   * API releases the session's streams like it would behind a real load balancer.
+   */
   readonly close: () => Promise<void>;
 }
 
@@ -105,9 +108,14 @@ export async function placeGuestOrder(
   return body;
 }
 
+// One signed-in member per role and worker: none of the operations tests needs a member of its
+// own (they work on their own branch and point), and inviting, accepting and signing in again for
+// every test cost seconds each. Every test still gets its own browser context.
+const memberSessions = new Map<string, StorageState>();
+
 /**
- * Invites a fresh `STAFF` or `MANAGER` member and signs in on an isolated context.
- * Calling `close()` signs out first so FeedHub immediately releases its streams.
+ * A browser context signed in as this worker's `STAFF` or `MANAGER` member (invited and signed
+ * in on first use, `tag` naming it).
  */
 export async function createMemberContext(
   ownerPage: Page,
@@ -116,18 +124,27 @@ export async function createMemberContext(
   tag: string,
   ctxOptions: OpsCtxOptions,
 ): Promise<MemberSession> {
+  const options = {
+    ...(ctxOptions.baseURL ? { baseURL: ctxOptions.baseURL } : {}),
+    ...(ctxOptions.viewport ? { viewport: ctxOptions.viewport } : {}),
+    ...(ctxOptions.isMobile !== undefined ? { isMobile: ctxOptions.isMobile } : {}),
+    ...(ctxOptions.hasTouch !== undefined ? { hasTouch: ctxOptions.hasTouch } : {}),
+  };
+  const key = role + '|' + (ctxOptions.baseURL ?? '');
+  const known = memberSessions.get(key);
+  if (known) {
+    const ctx = await browser.newContext({ ...options, storageState: known });
+    const page = await ctx.newPage();
+    await page.goto('/');
+    return { ctx, page, close: () => ctx.close() };
+  }
   const email = `${role.toLowerCase()}-${tag}@luwi.example`;
   const password = `${role}-Ops-Pass-9876!`;
   const invite = await panelApi(ownerPage, 'POST', '/invitations', { body: { email, role } });
   expect(invite.status).toBe(201);
   const link = await waitForMailLink('INVITATION', email);
 
-  const ctx = await browser.newContext({
-    ...(ctxOptions.baseURL ? { baseURL: ctxOptions.baseURL } : {}),
-    ...(ctxOptions.viewport ? { viewport: ctxOptions.viewport } : {}),
-    ...(ctxOptions.isMobile !== undefined ? { isMobile: ctxOptions.isMobile } : {}),
-    ...(ctxOptions.hasTouch !== undefined ? { hasTouch: ctxOptions.hasTouch } : {}),
-  });
+  const ctx = await browser.newContext(options);
   const page = await ctx.newPage();
   await page.goto(link);
   await page.getByLabel(/Ad soyad|Full name/i).fill(`Test ${role}`);
@@ -135,17 +152,24 @@ export async function createMemberContext(
   await page.getByRole('button', { name: /Hesap oluştur|Create account/i }).click();
   await expect(page.getByTestId('success-banner')).toBeVisible();
   await signIn(page, email, password);
+  memberSessions.set(key, await ctx.storageState());
 
   return {
     ctx,
     page,
-    close: async () => {
-      try {
-        await panelApi(page, 'POST', '/auth/logout');
-      } catch {
-        // Ignore teardown errors if the context was offline or already signed out.
-      }
-      await ctx.close();
-    },
+    close: () => ctx.close(),
   };
+}
+
+/**
+ * The exact amount in minor units of a TRY price as Turkish formatting writes it (`₺1.234,50`,
+ * `₺185`), so totals are compared to the cent instead of by a substring of the major part.
+ */
+export function minorFromTurkish(text: string): number {
+  const number = text
+    .replace(/[^\d.,-]/g, '')
+    .replace(/\./g, '')
+    .replace(',', '.');
+  expect(number, `no amount in "${text}"`).toMatch(/^-?\d+(\.\d{1,2})?$/);
+  return Math.round(Number(number) * 100);
 }

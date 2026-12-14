@@ -4,7 +4,6 @@ import { LIVE_TICKET_STATES } from '@qr/domain';
 import { useCallback, useMemo, useState } from 'react';
 import { useI18n } from '../../i18n/context';
 import { apiRequest } from '../../lib/client';
-import { AdminApiError } from '../../lib/errors';
 import type { StreamChangedSignal } from '../../lib/live-stream';
 import { groupBoardTickets } from '../../lib/ops-helpers';
 import type { StationBoardDto, TicketCardDto, TicketItemDto } from '../../lib/ops-types';
@@ -19,6 +18,7 @@ import { StockOutsSection } from './StockOutsSection';
 import { TicketCard } from './TicketCard';
 import { useBranchSelection } from './use-branch-selection';
 import { useNewTicketAlert } from './use-new-ticket-alert';
+import { useOpsAction } from './use-ops-action';
 
 type TicketDialog =
   | null
@@ -32,9 +32,6 @@ export function StationBoardView() {
   const canVoid = hasPermission('orders.void');
 
   const sel = useBranchSelection(true);
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<unknown>(undefined);
-  const [notice, setNotice] = useState<string | null>(null);
   const [dialog, setDialog] = useState<TicketDialog>(null);
 
   const fetchBoard = useCallback(
@@ -74,25 +71,10 @@ export function StationBoardView() {
     `${sel.branchId ?? ''}:${sel.stationId ?? ''}`,
   );
 
-  const runTicketAction = async (ticket: TicketCardDto, fn: () => Promise<unknown>) => {
-    if (busyId) return;
-    setBusyId(ticket.id);
-    setActionError(undefined);
-    setNotice(null);
-    try {
-      await fn();
-      await live.reload();
-    } catch (err) {
-      if (err instanceof AdminApiError && err.status === 412) {
-        setNotice(i18n.t('ops.updatedElsewhere'));
-        await live.reload();
-      } else {
-        setActionError(err);
-      }
-    } finally {
-      setBusyId(null);
-    }
-  };
+  const action = useOpsAction(live.reload);
+  const busyId = action.busyId;
+  const runTicketAction = (ticket: TicketCardDto, fn: () => Promise<unknown>) =>
+    action.run(ticket.id, fn);
 
   const columns = useMemo(() => groupBoardTickets(live.data?.tickets ?? []), [live.data]);
   const defaultLocale = sel.activeBranch?.defaultLocale ?? 'tr';
@@ -122,7 +104,7 @@ export function StationBoardView() {
       />
 
       <TruncatedNotice truncated={sel.truncated} />
-      <ErrorBanner error={actionError ?? live.error ?? sel.error} message={notice} />
+      <ErrorBanner error={action.actionError ?? live.error ?? sel.error} message={action.notice} />
 
       {dialog?.kind === 'cancel' && (
         <ReasonDialog

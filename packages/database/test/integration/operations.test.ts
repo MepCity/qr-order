@@ -312,6 +312,60 @@ describe('rounds', () => {
     expect(await asGuest(runtime, g, 'guest_rounds($1)', ['0'.repeat(64)])).toBe(null);
   });
 
+  it("show the visit's open and acknowledged calls, to every session of that visit only", async () => {
+    // Two sessions at the same table (the same visit) and a guest at another table.
+    const table = nextPoint++;
+    const g = await guestAt(owner, a, table);
+    const mate = await guestAt(owner, a, table);
+    expect(mate.visit).toBe(g.visit);
+    const stranger = await freshGuest();
+    const read = (who = g) => asGuest(runtime, who, 'guest_rounds($1)', [who.hash]);
+    const token = (who = g) => asGuest(runtime, who, 'guest_rounds_token($1)', [who.hash]);
+    const before = await read();
+    expect(before.calls).toEqual([]);
+
+    const call = await asGuest(runtime, g, "guest_create_call($1, 'WAITER')", [g.hash]);
+    const opened = await read();
+    expect(opened.token).not.toBe(before.token);
+    expect(await token()).toBe(opened.token);
+    expect(opened.calls).toEqual([
+      {
+        id: call.id,
+        version: call.version,
+        kind: 'WAITER',
+        state: 'OPEN',
+        createdAt: call.createdAt,
+        acknowledgedAt: null,
+      },
+    ]);
+    // The table's call: the other session of the visit sees it; no other visit does.
+    expect((await read(mate)).calls).toMatchObject([{ id: call.id, state: 'OPEN' }]);
+    expect((await read(stranger)).calls).toEqual([]);
+    const strangerToken = await token(stranger);
+
+    const seen = await op(staff, as.staff, 'acknowledge_call($1, $2)', [call.id, call.version]);
+    const acknowledged = await read();
+    expect(acknowledged.token).not.toBe(opened.token);
+    expect(acknowledged.calls).toMatchObject([
+      { id: call.id, state: 'ACKNOWLEDGED', version: seen.version },
+    ]);
+    expect(acknowledged.calls[0].acknowledgedAt).not.toBeNull();
+    expect(JSON.stringify(acknowledged.calls)).not.toContain('acknowledgedBy');
+
+    await op(staff, as.staff, 'finish_call($1, $2)', [call.id, seen.version]);
+    const done = await read();
+    expect(done.calls).toEqual([]);
+    expect(done.token).not.toBe(acknowledged.token);
+    // Nothing of that visit moved the stranger's token.
+    expect(await token(stranger)).toBe(strangerToken);
+
+    // A withdrawn call drops out as well.
+    const bill = await asGuest(runtime, mate, "guest_create_call($1, 'BILL')", [mate.hash]);
+    expect((await read()).calls).toMatchObject([{ id: bill.id, kind: 'BILL', state: 'OPEN' }]);
+    await asGuest(runtime, g, 'guest_withdraw_call($1, $2)', [g.hash, bill.id]);
+    expect((await read()).calls).toEqual([]);
+  });
+
   it('waiting for payment are settled by hand for exactly what they owe, once', async () => {
     const g = await freshGuest();
     const round = await place(runtime, g, { method: 'ONLINE', lines: [TEA, BURGER] });

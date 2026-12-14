@@ -33,6 +33,10 @@ const CLEANUP_INTERVAL_MS = 60_000;
 // Staff mail (invitations, password resets) is delivered this often in the demo and e2e.
 const MAIL_INTERVAL_MS = 10_000;
 const E2E_MAIL_INTERVAL_MS = 400;
+// Browser test runs only (both refused outside QR_MODE=local): the stream heartbeat and the
+// guest status poll, shortened so tests measure them in seconds instead of waiting 20 s / 10 s.
+const E2E_HEARTBEAT_MS = 2_000;
+const E2E_GUEST_POLL_MS = 1_000;
 
 function docker(...args) {
   return execFileSync('docker', args, {
@@ -539,6 +543,13 @@ async function runLocked(mode, e2e) {
     panelEnv.QR_PROXY_SECRET = proxySecret;
     panelEnv.QR_CLIENT_ADDRESS_HEADER = LAB_CLIENT_HEADER;
     if (e2e) {
+      // Test runs only, both refused outside local mode: a 2 s stream heartbeat, so the browser
+      // tests measure several heartbeats through the panel proxy in seconds (production: 20 s,
+      // apps/api/src/config.ts), and a 1 s guest status poll (production: 10 s,
+      // apps/storefront/src/poll-config.mjs), so guest-side assertions do not wait for it.
+      env.QR_FEED_HEARTBEAT_MS = String(E2E_HEARTBEAT_MS);
+      webEnv.QR_MODE = 'local';
+      webEnv.QR_GUEST_POLL_MS = String(E2E_GUEST_POLL_MS);
       // Test runs only: a cheap scrypt cost so Playwright auth flows finish quickly.
       execFileSync(
         process.execPath,
@@ -693,6 +704,11 @@ async function runLocked(mode, e2e) {
       QR_MAIL_LOG: mailLog,
       QR_PANEL_E2E_FILE: panelE2eFile,
       QR_NEXT_DIST_DIR: E2E_DIST,
+      // What the stack runs with, for the tests that measure it (live-stream.spec.ts). Other
+      // names than the servers' own: tests that start their own web server pass their
+      // environment on, and those servers do not run in local mode.
+      QR_E2E_HEARTBEAT_MS: String(E2E_HEARTBEAT_MS),
+      QR_E2E_GUEST_POLL_MS: String(E2E_GUEST_POLL_MS),
     };
     for (const pkg of e2eSuites) {
       suite = spawn('pnpm', ['--filter', pkg, 'exec', 'playwright', 'test', ...extraArgs], {

@@ -123,6 +123,10 @@ export const enOps: Readonly<Record<keyof typeof trOps, Message>> = {
   'ops.checks.forceClose': 'Force close',
   'ops.checks.closeTitle': 'Close check',
   'ops.checks.forceCloseTitle': 'Force close check',
+  'ops.checks.closeTarget': {
+    one: 'Affects: {point} · {count} round',
+    other: 'Affects: {point} · {count} rounds',
+  },
   'ops.checks.closeUnpaidHint': 'A reason is required to close a check with an unpaid balance.',
   'ops.checks.forceCloseHint':
     'Awaiting rounds will be rejected and live tickets voided. Reason required.',

@@ -3,6 +3,7 @@ import Storefront from '../../../components/Storefront';
 import { createI18n, menuTitle } from '../../../i18n';
 import { guessUi } from '../../../i18n/messages';
 import { requestPreferences } from '../../../i18n/request';
+import { guestPollMs } from '../../../poll-config.mjs';
 import { requestMenu } from '../../../server/request-menu';
 import { UNKNOWN_POINT_TITLE } from './titles';
 
@@ -30,5 +31,13 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function Page({ params }: Props) {
   const { token } = await params;
   const [menu, preferences] = await Promise.all([requestMenu(token), requestPreferences()]);
-  return <Storefront key={token} token={token} preferences={preferences} initial={menu} />;
+  return (
+    <Storefront
+      key={token}
+      token={token}
+      preferences={preferences}
+      initial={menu}
+      pollMs={guestPollMs(process.env)}
+    />
+  );
 }

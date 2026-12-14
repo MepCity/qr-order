@@ -157,6 +157,23 @@ describe('FeedSubscription', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('aborts the signal of a read still waiting when the stream closes', async () => {
+    const signals: AbortSignal[] = [];
+    const { res, sub } = open(
+      (_cursor, signal) => {
+        signals.push(signal);
+        return new Promise<FeedPageDto>(() => undefined);
+      },
+      timings({ fallbackPollMs: 10_000_000, revalidateMs: 1_000 }),
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(signals).toHaveLength(1);
+    expect(signals[0]?.aborted).toBe(false);
+    sub.close();
+    expect(signals[0]?.aborted).toBe(true);
+    expect(res.writableEnded).toBe(true);
+  });
+
   it('keeps a stream open through a failed read that is not about the session', async () => {
     let fail = true;
     const { res, sub } = open(

@@ -1,56 +1,33 @@
 import { AdminApiError } from './errors';
 import {
   LIVE_TIMINGS,
-  initialLiveStreamState,
-  liveStreamReducer,
-  parseChangedHint,
-  parseResetSeq,
   reconnectDelayMs,
   type LiveControllerOptions,
-  type LiveStreamAction,
-  type LiveStreamState,
   type LiveViewPayload,
 } from './live-stream';
-import {
-  fetchStreamFactory,
-  type SseEvent,
-  type StreamConnection,
-  type StreamFactory,
-} from './sse-transport';
+import { LiveStreamCore } from './live-stream-core';
 
 export type { LiveControllerOptions, LiveViewPayload };
 
-const defaultOnline = () =>
-  typeof navigator === 'undefined' || typeof navigator.onLine !== 'boolean' || navigator.onLine;
-
-/** Orchestrates initial fetch, SSE stream, coalesced refetches, silence recovery, and fallback polling. */
-export class LiveStreamController<T extends LiveViewPayload> {
-  private state: LiveStreamState;
-  private disposed = false;
-  private stream: StreamConnection | null = null;
+/**
+ * Orchestrates the view read, SSE stream, coalesced refetches, silence recovery, and fallback
+ * polling. The stream opens after a successful read whenever none is open and the mode allows
+ * it; a first read that fails transiently is retried with backoff and full jitter, so a single
+ * 502 at start never leaves the screen non-live. After 429 STREAM_LIMIT the screen polls and
+ * tries the stream again after Retry-After (or ~60 s) plus jitter.
+ */
+export class LiveStreamController<T extends LiveViewPayload> extends LiveStreamCore<T> {
   private fetchController: AbortController | null = null;
   private fetching = false;
   private refetchQueued = false;
-  private hasOpenedOnce = false;
-  private timers: Partial<
-    Record<'silence' | 'reconnect' | 'coalesce' | 'poll', ReturnType<typeof setTimeout>>
-  > = {};
-  private readonly streamFactory: StreamFactory;
-  private readonly now: () => number;
-  private readonly random: () => number;
-  private readonly isOnline: () => boolean;
-  constructor(private readonly opts: LiveControllerOptions<T>) {
-    this.streamFactory = opts.streamFactory ?? fetchStreamFactory;
-    this.now = opts.now ?? Date.now;
-    this.random = opts.random ?? Math.random;
-    this.isOnline = opts.isOnline ?? defaultOnline;
-    this.state = initialLiveStreamState(opts.isHidden ? opts.isHidden() : false, this.isOnline());
-  }
-  getState = (): LiveStreamState => this.state;
+  private loaded = false;
+  private readAttempt = 0;
+
   async start(): Promise<void> {
     this.opts.onStateChange(this.state);
-    if ((await this.runFetch(true)) && !this.disposed && this.isOnline()) this.openStream();
+    await this.runFetch(true);
   }
+
   async reload(): Promise<void> {
     if (!this.disposed) await this.runFetch(false);
   }
@@ -59,16 +36,19 @@ export class LiveStreamController<T extends LiveViewPayload> {
     if (this.disposed) return;
     const wasHidden = this.state.hidden;
     this.dispatch({ type: 'VISIBILITY_CHANGED', hidden });
-    if (wasHidden && !hidden && (this.state.dirtyWhileHidden || this.state.mode === 'polling')) {
+    if (!wasHidden || hidden) return;
+    // A change seen or a refetch queued while hidden, or polling mode: read now.
+    if (this.state.dirtyWhileHidden || this.refetchQueued || this.state.mode === 'polling') {
       this.dispatch({ type: 'DIRTY_CONSUMED' });
-      void this.runFetch(false);
+      this.refetchQueued = false;
+      void this.runFetch(!this.loaded);
     }
   }
 
   handleOffline(): void {
     if (this.disposed) return;
     this.closeStream();
-    this.clearTimers('reconnect', 'poll');
+    this.timers.clear('reconnect', 'poll', 'retry', 'streamRetry');
     this.dispatch({ type: 'OFFLINE' });
   }
 
@@ -79,24 +59,19 @@ export class LiveStreamController<T extends LiveViewPayload> {
       return;
     }
     this.dispatch({ type: 'ONLINE' });
-    this.clearTimers('reconnect');
-    this.openStream();
+    this.timers.clear('reconnect');
+    // Nothing shown yet: read first, the stream follows the read.
+    if (!this.loaded) void this.runFetch(true);
+    else this.openStream();
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     this.closeStream();
-    this.clearTimers('reconnect', 'coalesce', 'poll');
+    this.timers.clearAll();
     this.fetchController?.abort();
     this.fetchController = null;
-  }
-
-  private dispatch(action: LiveStreamAction): void {
-    const next = liveStreamReducer(this.state, action);
-    if (next === this.state) return;
-    this.state = next;
-    this.opts.onStateChange(this.state);
   }
 
   private async runFetch(initial: boolean): Promise<boolean> {
@@ -107,17 +82,22 @@ export class LiveStreamController<T extends LiveViewPayload> {
     }
     this.fetching = true;
     this.refetchQueued = false;
+    this.timers.clear('retry');
     const controller = new AbortController();
     this.fetchController = controller;
     try {
       const data = await this.opts.fetchView(controller.signal);
       if (this.disposed || controller.signal.aborted) return false;
+      const first = !this.loaded;
+      this.loaded = true;
+      this.readAttempt = 0;
       this.opts.onData(data);
       this.dispatch({
-        type: initial ? 'INITIAL_LOADED' : 'REFETCH_LOADED',
+        type: initial || first ? 'INITIAL_LOADED' : 'REFETCH_LOADED',
         seq: data.seq,
         at: this.now(),
       });
+      this.openStreamIfAllowed();
       return true;
     } catch (error) {
       if (this.disposed || controller.signal.aborted) return false;
@@ -126,16 +106,22 @@ export class LiveStreamController<T extends LiveViewPayload> {
         this.opts.onUnauthorized();
         return false;
       }
+      // 403 and 404 are answers about the session or the branch: retrying cannot change them.
       if (error instanceof AdminApiError && (error.status === 403 || error.status === 404)) {
         this.closeStream();
-        this.clearTimers('poll');
+        this.timers.clear('poll', 'streamRetry');
         this.dispatch({ type: 'STREAM_FATAL', error });
+      } else if (!this.loaded && this.isOnline()) {
+        // The first read failed (502, network): try again, spread out, until it works.
+        const delay = reconnectDelayMs(this.readAttempt++, this.random);
+        this.timers.timeout('retry', delay, () => void this.runFetch(true));
       }
       this.opts.onLoadError(error);
       return false;
     } finally {
       this.fetching = false;
       if (this.fetchController === controller) this.fetchController = null;
+      // Hidden: the queued refetch stays queued and runs when the tab shows again.
       if (this.refetchQueued && !this.disposed && !this.state.hidden) {
         this.refetchQueued = false;
         void this.runFetch(false);
@@ -143,105 +129,16 @@ export class LiveStreamController<T extends LiveViewPayload> {
     }
   }
 
-  private scheduleRefetch(): void {
-    if (this.disposed || this.state.hidden || this.timers.coalesce) return;
-    this.timers.coalesce = setTimeout(() => {
-      delete this.timers.coalesce;
-      if (!this.disposed && !this.state.hidden) void this.runFetch(false);
-    }, LIVE_TIMINGS.coalesceMs);
-  }
-
-  private openStream(): void {
-    if (this.disposed || this.state.mode === 'error' || this.state.mode === 'polling') return;
-    this.closeStream();
-    const after = this.state.lastEventId;
-    const qs = after !== null ? `?after=${encodeURIComponent(after)}` : '';
-    const url = `/api/admin/branches/${encodeURIComponent(this.opts.branchId)}/stream${qs}`;
-    this.stream = this.streamFactory(url, after, {
-      onOpen: () => {
-        if (this.disposed) return;
-        const reconnected = this.hasOpenedOnce;
-        this.hasOpenedOnce = true;
-        this.dispatch({ type: 'STREAM_OPENED' });
-        this.resetSilenceTimer();
-        if (reconnected && !this.state.hidden) this.scheduleRefetch();
-      },
-      onHeartbeat: () => !this.disposed && this.resetSilenceTimer(),
-      onEvent: (ev) => this.handleEvent(ev),
-      onHttpError: (err) => this.handleStreamHttpError(err),
-      onDisconnect: () => this.handleDisconnect(false),
+  protected scheduleRefetch(): void {
+    if (this.disposed || this.state.hidden || this.timers.has('coalesce')) return;
+    this.timers.timeout('coalesce', LIVE_TIMINGS.coalesceMs, () => {
+      if (this.disposed) return;
+      if (this.state.hidden) this.refetchQueued = true;
+      else void this.runFetch(false);
     });
   }
 
-  private handleEvent(ev: SseEvent): void {
-    if (this.disposed) return;
-    this.resetSilenceTimer();
-    if (ev.event === 'reset') {
-      this.dispatch({ type: 'STREAM_RESET', seq: parseResetSeq(ev.data) });
-      if (!this.state.hidden) this.scheduleRefetch();
-    } else if (ev.event === 'changed') {
-      const hint = parseChangedHint(ev.id, ev.data);
-      const relevant = this.opts.shouldRefetch ? this.opts.shouldRefetch(hint) : true;
-      this.dispatch({ type: 'STREAM_CHANGED', eventId: ev.id, relevant });
-      if (relevant && !this.state.hidden) this.scheduleRefetch();
-    }
-  }
-
-  private handleStreamHttpError(err: AdminApiError): void {
-    if (this.disposed) return;
-    this.closeStream();
-    if (err.status === 401) {
-      this.dispose();
-      return this.opts.onUnauthorized();
-    }
-    if (err.status === 403 || err.status === 404) {
-      this.dispatch({ type: 'STREAM_FATAL', error: err });
-      return this.opts.onLoadError(err);
-    }
-    if (err.status === 429 && err.code === 'STREAM_LIMIT') {
-      this.dispatch({ type: 'STREAM_LIMIT' });
-      this.clearTimers('poll');
-      this.timers.poll = setInterval(() => {
-        if (!this.disposed && !this.state.hidden && this.isOnline()) void this.runFetch(false);
-      }, LIVE_TIMINGS.streamLimitPollMs);
-      return;
-    }
-    this.handleDisconnect(false);
-  }
-
-  private handleDisconnect(silent: boolean): void {
-    if (this.disposed) return;
-    this.closeStream();
-    const online = this.isOnline();
-    this.dispatch({ type: silent ? 'STREAM_SILENT' : 'STREAM_DISCONNECTED', online });
-    if (!online) return;
-    const delay = reconnectDelayMs(Math.max(0, this.state.reconnectAttempt - 1), this.random);
-    this.clearTimers('reconnect');
-    this.timers.reconnect = setTimeout(() => {
-      delete this.timers.reconnect;
-      if (!this.disposed && this.isOnline()) this.openStream();
-    }, delay);
-  }
-
-  private resetSilenceTimer(): void {
-    this.clearTimers('silence');
-    this.timers.silence = setTimeout(() => {
-      delete this.timers.silence;
-      this.handleDisconnect(true);
-    }, LIVE_TIMINGS.silenceTimeoutMs);
-  }
-  private closeStream(): void {
-    this.clearTimers('silence');
-    this.stream?.close();
-    this.stream = null;
-  }
-  private clearTimers(...kinds: ('silence' | 'reconnect' | 'coalesce' | 'poll')[]): void {
-    for (const k of kinds) {
-      const h = this.timers[k];
-      if (!h) continue;
-      if (k === 'poll') clearInterval(h);
-      else clearTimeout(h);
-      delete this.timers[k];
-    }
+  protected pollRead(): void {
+    void this.runFetch(false);
   }
 }

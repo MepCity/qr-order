@@ -1,6 +1,12 @@
 import { expect, test } from './fixtures';
 import { panelApi } from './helpers';
-import { createMemberContext, openOpsRoute, placeGuestOrder, setupOpsPoint } from './ops-helpers';
+import {
+  createMemberContext,
+  minorFromTurkish,
+  openOpsRoute,
+  placeGuestOrder,
+  setupOpsPoint,
+} from './ops-helpers';
 
 test.describe('operations waiter calls, stock-outs, and checks (visits)', () => {
   test('(h) waiter call appears on pass board, ack/done/withdraw work, disabled point hides buttons', async ({
@@ -42,8 +48,18 @@ test.describe('operations waiter calls, stock-outs, and checks (visits)', () => 
       await expect(waiterCard).toHaveAttribute('data-call-state', 'OPEN');
       await waiterCard.locator('[data-testid^="ack-call-"]').click();
       await expect(waiterCard).toHaveAttribute('data-call-state', 'ACKNOWLEDGED');
+
+      // The guest learns that staff saw the call (its status poll), also after a reload.
+      const waiterChip = guestPage.getByTestId('call-status-WAITER');
+      await expect(waiterChip).toContainText('Görüldü', { timeout: 10_000 });
+      await guestPage.reload();
+      await expect(waiterChip).toContainText('Görüldü', { timeout: 10_000 });
+
       await waiterCard.locator('[data-testid^="done-call-"]').click();
       await expect(mgr.page.locator('[data-testid^="call-card-"]')).toHaveCount(0);
+      // Done: the chip goes away on the guest side too, and the button is back.
+      await expect(waiterChip).toHaveCount(0, { timeout: 10_000 });
+      await expect(guestPage.getByTestId('call-waiter-btn')).toBeVisible();
 
       // Guest asks for bill then withdraws it -> disappears from pass board.
       await guestPage.getByTestId('call-bill-btn').click();
@@ -145,17 +161,24 @@ test.describe('operations waiter calls, stock-outs, and checks (visits)', () => 
     const guest1Page = await guest1Ctx.newPage();
     try {
       const order = await placeGuestOrder(guest1Page, pt.guestUrl, { products: ['iced-latte'] });
-      const expectedMajor = String(Math.round(order.totalMinor / 100));
 
       await openOpsRoute(mgr.page, '/operasyon/adisyonlar', pt.branchId);
       const visitRow = mgr.page.locator('[data-testid^="visit-row-"]').first();
       await expect(visitRow).toBeVisible();
       await visitRow.click();
 
-      await expect(mgr.page.getByTestId('visit-spend')).toContainText(expectedMajor);
-      await expect(mgr.page.getByTestId('visit-due')).toContainText(expectedMajor);
+      const spend = mgr.page.getByTestId('visit-spend');
+      await expect(spend).toBeVisible();
+      expect(minorFromTurkish(await spend.innerText())).toBe(order.totalMinor);
+      expect(minorFromTurkish(await mgr.page.getByTestId('visit-due').innerText())).toBe(
+        order.totalMinor,
+      );
 
+      // The confirmation names the check it closes: its point and its round count.
       await mgr.page.getByTestId('close-visit-btn').click();
+      await expect(mgr.page.getByTestId('reason-dialog-target')).toHaveText(
+        `Etkilenecek: ${pt.pointLabel} · 1 tur`,
+      );
       await mgr.page.getByTestId('reason-dialog-input').fill('Erken kapama');
       await mgr.page.getByTestId('reason-dialog-submit').click();
       await expect(mgr.page.getByTestId('error-banner')).toContainText('adisyon kapatılamaz');

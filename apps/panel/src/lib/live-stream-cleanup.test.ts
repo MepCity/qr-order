@@ -7,7 +7,7 @@ import {
   parseResetSeq,
 } from './live-stream';
 import { fetchStreamFactory } from './sse-transport';
-import { attachLiveListeners, type LiveEventTargets } from './use-live-view';
+import { attachLiveListeners, liveViewKey, valueFor, type LiveEventTargets } from './use-live-view';
 
 describe('liveStreamReducer pure transitions', () => {
   it('transitions through connecting, live, reconnecting, polling, offline, and error', () => {
@@ -152,5 +152,20 @@ describe('fetchStreamFactory transport', () => {
 
     conn.close();
     expect(aborted).toBe(true);
+  });
+});
+
+describe('live view data is kept with its branch and station', () => {
+  it("never returns another branch's or station's view under the new key", () => {
+    const kitchenA = liveViewKey('branch-a', 'board:kitchen');
+    const entry = { key: kitchenA!, value: { seq: 3, tickets: ['A-1'] } };
+    expect(valueFor(entry, kitchenA)).toEqual({ seq: 3, tickets: ['A-1'] });
+    // Switching branch or station hides the old tickets in the same render.
+    expect(valueFor(entry, liveViewKey('branch-b', 'board:kitchen'))).toBeUndefined();
+    expect(valueFor(entry, liveViewKey('branch-a', 'board:bar'))).toBeUndefined();
+    expect(valueFor(entry, liveViewKey(null, 'board:kitchen'))).toBeUndefined();
+    expect(valueFor(null, kitchenA)).toBeUndefined();
+    // Keys cannot collide by concatenation.
+    expect(liveViewKey('a', 'bc')).not.toBe(liveViewKey('ab', 'c'));
   });
 });

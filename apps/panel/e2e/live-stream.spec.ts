@@ -1,9 +1,15 @@
 import { expect, seedRecord, test } from './fixtures';
 import { createIsolatedPoint, panelApi } from './helpers';
 
-// The live feed through the real lab stack: browser -> panel origin (Next route handler proxy)
-// -> API -> PostgreSQL LISTEN/NOTIFY. Proves the stream is neither compressed nor buffered on
-// the way: the first byte arrives at once, a guest order shows up within 2 s, heartbeats flow.
+// The live feed through the real lab stack: browser -> panel origin (lab edge -> Next route
+// handler proxy) -> API -> PostgreSQL LISTEN/NOTIFY. Proves the stream is neither compressed nor
+// buffered on the way: the first byte arrives at once, a guest order shows up within 2 s, and
+// heartbeats arrive one by one at their interval. The lab runs the API with a 2 s heartbeat
+// (QR_FEED_HEARTBEAT_MS, local mode only; production 20 s) and tells the tests so
+// (QR_E2E_HEARTBEAT_MS), so the test measures several.
+const HEARTBEAT_MS = Number(process.env.QR_E2E_HEARTBEAT_MS || 20_000);
+// Scheduling slack on a busy test machine; a buffering hop would hold heartbeats far longer.
+const HEARTBEAT_SLACK_MS = 1_500;
 
 interface StreamState {
   status: number;
@@ -12,6 +18,7 @@ interface StreamState {
   firstByteAt: number | null;
   text: string;
   changedAt: number[];
+  heartbeatAt: number[];
 }
 
 declare global {
@@ -26,10 +33,14 @@ test.describe('live operations stream via the panel origin', () => {
     browser,
     ownerPage,
   }, info) => {
-    // The production heartbeat is every 20 s; the test waits for one.
-    test.setTimeout(90_000);
+    // Three heartbeats plus setup; generous for a 20 s heartbeat outside the lab, too.
+    test.setTimeout(30_000 + 4 * HEARTBEAT_MS);
+    // The page is on the panel origin, so the relative stream URL below goes through the edge
+    // and the Next proxy, not to the API directly.
     const tag = `live-${info.project.name}-${Date.now().toString(36)}`;
     const pt = await createIsolatedPoint(ownerPage, tag);
+    const panelOrigin = process.env.QR_PANEL_ORIGIN;
+    if (panelOrigin) expect(new URL(ownerPage.url()).origin).toBe(new URL(panelOrigin).origin);
     const menuId = seedRecord().menus.luwi?.atasehir;
     expect(menuId).toBeTruthy();
     const bound = await panelApi(ownerPage, 'PUT', `/menu-bindings/point/${pt.pointId}`, {
@@ -48,6 +59,7 @@ test.describe('live operations stream via the panel origin', () => {
         firstByteAt: null,
         text: '',
         changedAt: [],
+        heartbeatAt: [],
       };
       window.__qrStream = state;
       window.__qrStreamStop = () => controller.abort();
@@ -72,6 +84,9 @@ test.describe('live operations stream via the panel origin', () => {
             state.text += text;
             for (let i = text.split('event: changed').length - 1; i > 0; i--) {
               state.changedAt.push(performance.now());
+            }
+            for (let i = text.split(': heartbeat').length - 1; i > 0; i--) {
+              state.heartbeatAt.push(performance.now());
             }
           }
         } catch {
@@ -112,13 +127,21 @@ test.describe('live operations stream via the panel origin', () => {
     expect(after.changedAt[before]! - submitted).toBeLessThan(2000);
     await guestCtx.close();
 
-    // Heartbeats keep the connection alive (every 20 s).
+    // Heartbeats keep the connection alive: they arrive separately, each about one interval after
+    // the last (a buffering proxy would deliver them late and in bunches).
+    const seen = (await read()).heartbeatAt.length;
     await expect
-      .poll(async () => (await read()).text.includes(': heartbeat'), {
-        timeout: 25_000,
-        intervals: [500],
+      .poll(async () => (await read()).heartbeatAt.length - seen, {
+        timeout: 3 * HEARTBEAT_MS + 5_000,
+        intervals: [100],
       })
-      .toBe(true);
+      .toBeGreaterThanOrEqual(3);
+    const beats = (await read()).heartbeatAt.slice(seen);
+    for (let i = 1; i < 3; i++) {
+      const gap = beats[i]! - beats[i - 1]!;
+      expect(gap).toBeGreaterThan(HEARTBEAT_MS - HEARTBEAT_SLACK_MS);
+      expect(gap).toBeLessThan(HEARTBEAT_MS + HEARTBEAT_SLACK_MS);
+    }
     await ownerPage.evaluate(() => window.__qrStreamStop?.());
   });
 });

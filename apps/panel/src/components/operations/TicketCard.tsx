@@ -51,6 +51,7 @@ export function TicketCard({
       aria-busy={pending || undefined}
       data-testid={`ticket-card-${ticket.id}`}
       data-ticket-state={ticket.state}
+      data-round-id={ticket.roundId}
       data-new-ticket={isNew ? 'true' : undefined}
     >
       <div className={styles.ticketHeader}>

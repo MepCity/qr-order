@@ -1,9 +1,8 @@
 'use client';
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useI18n } from '../../i18n/context';
 import { apiRequest } from '../../lib/client';
-import { AdminApiError } from '../../lib/errors';
 import type { StreamChangedSignal } from '../../lib/live-stream';
 import { groupReadyByPoint } from '../../lib/ops-helpers';
 import type { BoardCallDto, PassBoardDto, TicketCardDto } from '../../lib/ops-types';
@@ -16,6 +15,7 @@ import styles from './Operations.module.css';
 import { OperationsHeader } from './OperationsHeader';
 import { TicketAge } from './TicketAge';
 import { useBranchSelection } from './use-branch-selection';
+import { useOpsAction } from './use-ops-action';
 
 export function PassBoardView() {
   const { i18n } = useI18n();
@@ -23,9 +23,6 @@ export function PassBoardView() {
   const canManage = hasPermission('orders.manage');
 
   const sel = useBranchSelection(false);
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<unknown>(undefined);
-  const [notice, setNotice] = useState<string | null>(null);
 
   const fetchPass = useCallback(
     async (signal: AbortSignal) => {
@@ -42,28 +39,11 @@ export function PassBoardView() {
   );
 
   const live = useLiveView(sel.branchId, 'pass', fetchPass, shouldRefetch);
+  const action = useOpsAction(live.reload);
+  const busyId = action.busyId;
+  const runAction = (id: string, fn: () => Promise<unknown>) => action.run(id, fn);
   const groups = useMemo(() => groupReadyByPoint(live.data?.tickets ?? []), [live.data]);
   const defaultLocale = sel.activeBranch?.defaultLocale ?? 'tr';
-
-  const runAction = async (id: string, fn: () => Promise<unknown>) => {
-    if (busyId) return;
-    setBusyId(id);
-    setActionError(undefined);
-    setNotice(null);
-    try {
-      await fn();
-      await live.reload();
-    } catch (err) {
-      if (err instanceof AdminApiError && err.status === 412) {
-        setNotice(i18n.t('ops.updatedElsewhere'));
-        await live.reload();
-      } else {
-        setActionError(err);
-      }
-    } finally {
-      setBusyId(null);
-    }
-  };
 
   const serveTicket = (ticket: TicketCardDto) =>
     void runAction(ticket.id, () =>
@@ -91,7 +71,7 @@ export function PassBoardView() {
       />
 
       <TruncatedNotice truncated={sel.truncated} />
-      <ErrorBanner error={actionError ?? live.error ?? sel.error} message={notice} />
+      <ErrorBanner error={action.actionError ?? live.error ?? sel.error} message={action.notice} />
 
       {sel.loadingBranches || live.loading ? (
         <p className={ui.muted}>{i18n.t('app.loading')}</p>
