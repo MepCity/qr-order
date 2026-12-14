@@ -216,6 +216,19 @@ Bağımsız Opus incelemesi commit öncesinde yapıldı; K2 ve K3 yönetim kodun
 | M5  | D    | Ürün araması dizinsiz; birkaç bin ürüne kadar yeterli.                           | Gerekirse arama sütunu.           | I     | Açık  |
 | M6  | D    | Ürünün sipariş edilebilirlik uyarısı menüye özel ezmeleri hesaba katmıyor.       | Menü bağlamında hesap.            | F     | Açık  |
 
+## D aşaması kapanışı (`64ec13f`, 14 Aralık 2026)
+
+Bağımsız Opus incelemesi kritik bulgu çıkarmadı. Yüksek ve orta bulgular aynı commit içinde kapatıldı: panelin QR kodu bağımsız çözücüyle (jsQR) ve Chrome okuyucusuyla sınanır (önceki Chrome denetimi sessizce atlanıyordu), panel yerel kip dışında adres ve vekil ayarı olmadan açılmaz, güvenlik ve denetim kaydı testleri rota tablosundan üretilir, istek anahtarı girdi değişince yenilenir, davet tekrarı kimlikle aranır, sayfalama yarışı giderildi.
+
+| No  | Önem | Bulgu                                                                                                                 | Çözüm                                                                   | Aşama | Durum |
+| --- | ---- | --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ----- | ----- |
+| P1  | D    | Panelin yerel kip dışındaki açılış denetimi yalnız birim testiyle sınandı; gerçek `next start` denemesi yok.          | Dağıtım provasında denenir.                                             | I     | Açık  |
+| P2  | D    | Alan hatalarının çevirisi API ileti metnine dayanıyor; ileti değişirse genel iletiye düşer.                           | API alan hatalarına kod ekler.                                          | F     | Açık  |
+| P3  | D    | Oluşturma başarılı olup yanıt kaybolursa ve kullanıcı formu değiştirirse kayıt iki kez oluşabilir.                    | Kabul edilen sonuç; benzersizlik kuralları çoğu durumu 409 ile yakalar. | -     | Kabul |
+| P4  | D    | Denetim kaydında ayrılmış personelin adı görünmez (yalnız kimliği).                                                   | Ad denetim satırına kopyalanır.                                         | I     | Açık  |
+| P5  | D    | Panelin görünümü bilerek sade; marka ve tasarım yönü belirlenmedi.                                                    | F aşaması.                                                              | F     | Açık  |
+| P6  | D    | Bu kapanış düzeltmeleri ayrıca bağımsız incelemeden geçmedi (yeni veritabanı işlevi `identity.get_invitation` dahil). | E kapanış incelemesinin kapsamına alınır.                               | E     | Açık  |
+
 ## Dış denetim (`a91ada8`, 14 Aralık 2026)
 
 İkinci yapay zekânın bağımsız denetimi. Dört bulgu kendi testleriyle gösterildi; ilgili kod ana oturumca okunarak doğrulandı. C aşaması bu kalemler kapanmadan kapatılmaz.
