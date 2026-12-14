@@ -6,7 +6,8 @@
 --                 sessions across tenants, nothing else
 --   qr_directory  NOLOGIN; owns the two cross-tenant lookups (resolve_qr_link, guest_has_rounds)
 --                 and may read exactly the columns they need, nothing else
---   qr_staff      NOLOGIN placeholder for the staff API (stage D): no grants yet
+--   qr_staff      staff API (stage D): its grants and policies are in 0006_identity.sql
+--   qr_identity   NOLOGIN; owns the identity tables and functions (0006_identity.sql)
 --
 -- Every INSERT and UPDATE grant is column-level: columns the server decides (created_at,
 -- opened_at, expires_at, attempts, processed_at, …) keep their defaults and cannot be chosen.

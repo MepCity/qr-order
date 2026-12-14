@@ -17,6 +17,8 @@ import { afterAll, beforeAll, expect } from 'vitest';
 import { createApp } from '../../src/app.js';
 import { loadConfig, type AppConfig } from '../../src/config.js';
 import type { LogEntry } from '../../src/logging.js';
+import type { AdminLimiters } from '../../src/admin/admin-limits.js';
+import type { DeriveKey } from '../../src/admin/derivations.js';
 import type { RateLimiters } from '../../src/rate-limit/rate-limits.js';
 
 /**
@@ -51,7 +53,15 @@ export function tokenOf(alias: string): string {
 export const tenantOf = (alias: string) => seed.points[alias]?.tenantId ?? '';
 
 /** Starts an API on a free port for one test file and an owner connection for fixtures. */
-export function useApi(options: { config?: AppConfig; limiters?: RateLimiters } = {}) {
+export function useApi(
+  options: {
+    config?: AppConfig;
+    limiters?: RateLimiters;
+    adminLimiters?: AdminLimiters;
+    deriveKey?: DeriveKey;
+    adminSleep?: (ms: number) => Promise<unknown>;
+  } = {},
+) {
   const ctx = {
     admin: new Client({ connectionString: ownerUrl }),
     logs: [] as LogEntry[],
@@ -63,6 +73,9 @@ export function useApi(options: { config?: AppConfig; limiters?: RateLimiters } 
     ctx.app = await createApp(options.config ?? config, {
       log: (entry) => ctx.logs.push(entry),
       ...(options.limiters ? { limiters: options.limiters } : {}),
+      ...(options.adminLimiters ? { adminLimiters: options.adminLimiters } : {}),
+      ...(options.deriveKey ? { deriveKey: options.deriveKey } : {}),
+      ...(options.adminSleep ? { adminSleep: options.adminSleep } : {}),
     });
     ctx.app.useLogger(false);
     await ctx.app.listen(0, '127.0.0.1');

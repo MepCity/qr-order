@@ -1,13 +1,22 @@
 import { cp, mkdtemp, readdir, rm, writeFile, appendFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { MIGRATIONS_DIR, MigrationError, migrate, readMigrations } from '../../src/index.js';
-import { connect, scratchDatabase, type Scratch } from './support.js';
+import { connect, holdMigrationWindow, scratchDatabase, type Scratch } from './support.js';
 
 const cleanup: (() => Promise<void>)[] = [];
+// Migrations hand functions to the definer roles, which qr_owner may only do in the window.
+let closeWindow: () => Promise<void> = async () => {};
+beforeEach(async () => {
+  closeWindow = await holdMigrationWindow();
+});
 afterEach(async () => {
-  for (const step of cleanup.splice(0).reverse()) await step();
+  try {
+    for (const step of cleanup.splice(0).reverse()) await step();
+  } finally {
+    await closeWindow();
+  }
 });
 
 async function fresh(): Promise<Scratch> {

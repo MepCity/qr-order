@@ -12,7 +12,11 @@ export interface RolePasswords {
   readonly owner: string;
   readonly runtime: string;
   readonly worker: string;
+  readonly staff: string;
 }
+
+/** NOLOGIN roles that own SECURITY DEFINER functions (and, for qr_identity, the identity tables). */
+const DEFINER_ROLES = ['qr_directory', 'qr_identity'] as const;
 
 async function exec(client: ClientBase, template: string, ...args: string[]): Promise<void> {
   // DDL takes no bind parameters; format() quotes identifiers (%I) and literals (%L) server-side.
@@ -37,27 +41,102 @@ async function ensureRole(client: ClientBase, name: string, attributes: string, 
 }
 
 /**
- * Creates or updates the cluster-wide roles. Safe to run again.
+ * Creates or updates the cluster-wide roles and opens the migration window. Safe to run again.
  *
- * - qr_owner: owns every object and runs migrations. Not a superuser, cannot bypass RLS.
+ * - qr_owner: owns every object but schema identity and runs migrations. Not a superuser,
+ *   cannot bypass RLS.
  * - qr_runtime: the guest API. Login, no BYPASSRLS, grants come from migrations.
- * - qr_directory: NOLOGIN owner of resolve_qr_link. qr_owner may SET ROLE to it to transfer the
- *   function, but does not inherit its rights (INHERIT FALSE), so its policy never applies to
- *   the owner.
  * - qr_worker: the cleanup job (apps/worker). Login, no BYPASSRLS; its migration grants and
  *   policies cover exactly the rows the job closes or deletes, in every tenant.
- * - qr_staff: NOLOGIN placeholder for the staff API (stage D).
+ * - qr_staff: the admin API. Login, no BYPASSRLS; sees rows only through a live staff session.
+ *   The server never logs its bind parameters (session tokens and derived keys travel there),
+ *   whatever the logging configuration of the cluster or the database says.
+ * - qr_directory: NOLOGIN owner of the guest API's definer functions in schema public.
+ * - qr_identity: NOLOGIN owner of schema identity and of everything in it (tables, functions,
+ *   trigger functions). qr_owner holds either only while the migration window is open (below).
+ * - qr_platform: NOLOGIN, no table rights; holds the platform tooling qr_owner may execute of
+ *   schema identity (create_first_owner, disable_staff_user). qr_owner inherits it permanently but
+ *   may not SET ROLE to it.
  */
 export async function provisionRoles(client: ClientBase, passwords: RolePasswords): Promise<void> {
-  for (const secret of [passwords.owner, passwords.runtime, passwords.worker])
+  for (const secret of [passwords.owner, passwords.runtime, passwords.worker, passwords.staff])
     if (!SECRET.test(secret)) throw new Error('Role passwords must be 32–128 letters or digits');
   const locked = 'NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS';
   await ensureRole(client, 'qr_owner', 'LOGIN ' + locked, passwords.owner);
   await ensureRole(client, 'qr_runtime', 'LOGIN ' + locked, passwords.runtime);
   await ensureRole(client, 'qr_worker', 'LOGIN ' + locked, passwords.worker);
-  for (const name of ['qr_directory', 'qr_staff'])
+  await ensureRole(client, 'qr_staff', 'LOGIN ' + locked, passwords.staff);
+  for (const name of [...DEFINER_ROLES, 'qr_platform'])
     await ensureRole(client, name, 'NOLOGIN ' + locked);
+  await client.query('GRANT qr_platform TO qr_owner WITH INHERIT TRUE, SET FALSE');
+  // Role-level settings override the server and database configuration for these sessions.
+  for (const setting of ['log_parameter_max_length', 'log_parameter_max_length_on_error'])
+    await exec(client, 'ALTER ROLE qr_staff SET %I = 0', setting);
+  await openMigrationWindow(client);
+}
+
+/**
+ * The migration window: qr_owner may act as the definer roles while migrations run.
+ *
+ * - qr_identity WITH INHERIT TRUE, SET TRUE: a migration creates, replaces and alters objects of
+ *   schema identity (owned by qr_identity) and hands new ones over (ALTER … OWNER needs SET).
+ *   While the window is open qr_owner has every right of qr_identity, its row policies included.
+ * - qr_directory WITH INHERIT FALSE, SET TRUE: only the hand-over of definer functions; its
+ *   cross-tenant policies never apply to qr_owner.
+ *
+ * Opening needs a superuser (the platform operator, never the application or a migration), but no
+ * new role passwords: `provision.js --open-migration-window` (cli/provision.ts) runs only this.
+ */
+export async function openMigrationWindow(client: ClientBase): Promise<void> {
+  await client.query('GRANT qr_identity TO qr_owner WITH INHERIT TRUE, SET TRUE');
   await client.query('GRANT qr_directory TO qr_owner WITH INHERIT FALSE, SET TRUE');
+}
+
+/** Whether qr_owner currently holds a definer role (the window is open). */
+export async function migrationWindowOpen(client: ClientBase): Promise<boolean> {
+  const { rows } = await client.query<{ open: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM pg_auth_members AS m
+       WHERE m.member = 'qr_owner'::regrole
+         AND m.roleid IN ('qr_identity'::regrole, 'qr_directory'::regrole)
+     ) AS open`,
+  );
+  return rows[0]?.open === true;
+}
+
+export class MigrationWindowError extends Error {
+  constructor(readonly strays: readonly string[]) {
+    super('Objects of schema identity not owned by qr_identity: ' + strays.join(', '));
+    this.name = 'MigrationWindowError';
+  }
+}
+
+/**
+ * Takes the definer roles away from qr_owner after the migrations ran (debt item Q2). Always
+ * revokes first; then refuses (MigrationWindowError) when a migration left an object in schema
+ * identity that qr_identity does not own, since qr_owner could still change it. Run while
+ * connected to the migrated database.
+ */
+export async function closeMigrationWindow(client: ClientBase): Promise<void> {
+  await client.query(`REVOKE ${DEFINER_ROLES.join(', ')} FROM qr_owner`);
+  const { rows } = await client.query<{ name: string }>(
+    `SELECT format('%s %s', kind, name) AS name FROM (
+       SELECT 'schema' AS kind, n.nspname::text AS name, n.nspowner AS owner
+       FROM pg_namespace AS n WHERE n.nspname = 'identity'
+       UNION ALL
+       SELECT 'relation', c.oid::regclass::text, c.relowner FROM pg_class AS c
+       WHERE c.relnamespace = to_regnamespace('identity')
+       UNION ALL
+       SELECT 'function', p.oid::regprocedure::text, p.proowner FROM pg_proc AS p
+       WHERE p.pronamespace = to_regnamespace('identity')
+       UNION ALL
+       SELECT 'type', t.oid::regtype::text, t.typowner FROM pg_type AS t
+       WHERE t.typnamespace = to_regnamespace('identity')
+     ) AS o
+     WHERE o.owner <> 'qr_identity'::regrole
+     ORDER BY 1`,
+  );
+  if (rows.length > 0) throw new MigrationWindowError(rows.map((row) => row.name));
 }
 
 /**
@@ -67,6 +146,51 @@ export async function provisionRoles(client: ClientBase, passwords: RolePassword
 export async function provisionDatabase(client: ClientBase, database: string): Promise<void> {
   await exec(client, 'ALTER DATABASE %I OWNER TO qr_owner', database);
   await exec(client, 'REVOKE ALL ON DATABASE %I FROM PUBLIC', database);
-  await exec(client, 'GRANT CONNECT ON DATABASE %I TO qr_runtime, qr_worker', database);
+  await exec(client, 'GRANT CONNECT ON DATABASE %I TO qr_runtime, qr_worker, qr_staff', database);
   await client.query('REVOKE CREATE ON SCHEMA public FROM PUBLIC');
+  await installAuditGuard(client);
+}
+
+/**
+ * The event trigger that keeps the audit trail attached (docs/veri-modeli.md). qr_owner owns the
+ * audited tables, so it could drop or disable their `audit` trigger; outside the migration window
+ * any DDL that leaves an audited table (identity.audited_tables) without an enabled `audit` trigger
+ * calling a qr_identity function of schema identity is rolled back. Event triggers and their
+ * functions belong to a superuser: qr_owner can neither drop nor replace them. Not covered:
+ * TRUNCATE (no row triggers fire), which the trail therefore does not record.
+ */
+async function installAuditGuard(client: ClientBase): Promise<void> {
+  await client.query('CREATE SCHEMA IF NOT EXISTS qr_guard');
+  await client.query('REVOKE ALL ON SCHEMA qr_guard FROM PUBLIC');
+  await client.query(`
+    CREATE OR REPLACE FUNCTION qr_guard.keep_audit() RETURNS event_trigger
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+    AS $guard$
+    DECLARE
+      missing text;
+    BEGIN
+      IF to_regclass('identity.audited_tables') IS NULL
+         OR pg_has_role('qr_owner', 'qr_identity', 'MEMBER') THEN
+        RETURN;
+      END IF;
+      SELECT string_agg(a.table_name, ', ' ORDER BY a.table_name) INTO missing
+      FROM identity.audited_tables AS a
+      WHERE NOT EXISTS (
+        SELECT 1 FROM pg_trigger AS t JOIN pg_proc AS p ON p.oid = t.tgfoid
+        WHERE t.tgrelid = to_regclass(CASE WHEN strpos(a.table_name, '.') > 0
+                                       THEN a.table_name ELSE 'public.' || a.table_name END)
+          AND t.tgname = 'audit' AND t.tgenabled IN ('O', 'A')
+          AND p.pronamespace = 'identity'::regnamespace AND p.proowner = 'qr_identity'::regrole
+      );
+      IF missing IS NOT NULL THEN
+        RAISE EXCEPTION 'the audit trigger of % must stay in place', missing
+          USING ERRCODE = 'insufficient_privilege';
+      END IF;
+    END
+    $guard$`);
+  await client.query('REVOKE ALL ON FUNCTION qr_guard.keep_audit() FROM PUBLIC');
+  await client.query('DROP EVENT TRIGGER IF EXISTS qr_keep_audit');
+  await client.query(
+    'CREATE EVENT TRIGGER qr_keep_audit ON ddl_command_end EXECUTE FUNCTION qr_guard.keep_audit()',
+  );
 }

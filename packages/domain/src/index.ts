@@ -9,3 +9,5 @@ export * from './settings.js';
 export * from './canonical.js';
 export * from './options.js';
 export * from './order-body.js';
+export * from './staff.js';
+export * from './password-policy.js';

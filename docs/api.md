@@ -202,6 +202,12 @@ Her hata aynı gövdeyle döner: `{ "statusCode": 409, "message": "PRICE_CHANGED
 | ---- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | 400  | `INVALID_REQUEST`, `INVALID_JSON`               | Alan, tip, istek anahtarı, adet, satır sayısı veya `locale` biçimini düzeltin.                       |
 | 401  | `SESSION_REQUIRED`, `SESSION_INVALID`           | Oturum yok, süre dolmuş, ziyaret kapanmış veya konum değişmiş. Eski siparişi otomatik tekrarlamayın. |
+| 401  | `LOGIN_FAILED`                                  | Yönetim: e-posta veya parola hatalı ya da hesap kapalı (ayırt edilmez).                              |
+| 403  | `ORIGIN_REFUSED`, `PASSWORD_INCORRECT`          | Yönetim: istek panel kaynağından değil; parola değişiminde mevcut parola yanlış.                     |
+| 403  | `TENANT_REQUIRED`, `PERMISSION_DENIED`          | Yönetim: önce işletme seçin; rolün bu işleme izni yok (veritabanı da reddeder).                      |
+| 409  | `LAST_OWNER`, `CONFLICT`                        | Yönetim: işletmenin son sahibi düşürülemez; çakışan kayıt (benzersizlik, yabancı anahtar, kural).    |
+| 409  | `TRY_AGAIN`                                     | Yönetim: eşzamanlı işlemle çakıştı. `Retry-After` sonrası aynı isteği yeniden deneyin.               |
+| 412  | `VERSION_MISMATCH`                              | Yönetim: kayıt siz okuduktan sonra değişti. Yeniden okuyup tekrar deneyin.                           |
 | 404  | `UNKNOWN_POINT`, `ORDER_NOT_FOUND`, `NOT_FOUND` | Anahtar, oturuma ait sipariş veya yol bulunamadı.                                                    |
 | 409  | `PRICE_CHANGED`, `ITEM_UNAVAILABLE`             | `details.items` içindeki ürünleri gösterin, menüyü yenileyin ve tekrar onay isteyin.                 |
 | 409  | `POLICY_CHANGED`, `METHOD_UNAVAILABLE`          | Menüyü yenileyin, ödeme yöntemini yeniden seçtirin.                                                  |
@@ -216,6 +222,7 @@ Her hata aynı gövdeyle döner: `{ "statusCode": 409, "message": "PRICE_CHANGED
 | 422  | `TOTAL_LIMIT`                                   | Tur toplamı üst sınırı aşıyor. Sepeti bölün.                                                         |
 | 422  | `SPEND_LIMIT`                                   | Ziyaretin toplam harcama limiti aşılıyor (`settings.ordering.spendLimitMinor`).                      |
 | 422  | `NOTES_DISABLED`                                | Bu noktada not kabul edilmiyor (`settings.ordering.notes=false`). Notları kaldırın.                  |
+| 422  | `WEAK_PASSWORD`                                 | Yönetim: yeni parola kurala uymuyor; neden `details.reason` içinde.                                  |
 | 429  | `RATE_LIMITED`                                  | Hız sınırı aşıldı. `Retry-After` saniye bekleyin; otomatik tekrar sınırlı tutulmalı.                 |
 | 500  | `INTERNAL`                                      | Durum belirsizse aynı istek anahtarıyla yeniden deneyin.                                             |
 
@@ -278,3 +285,47 @@ Nedenler: `UNKNOWN_GROUP` (grup bu ürünün bu menüdeki grubu değil; başka i
 Bu yollar `/v1` dışındadır ve misafir sözleşmesine dahil değildir. Her yanıt `X-Request-Id` başlığı taşır. İstekte gelen değer `[A-Za-z0-9][A-Za-z0-9._-]{0,63}` kalıbına uyuyorsa aynen döner, uymuyorsa sunucu yeni bir UUID üretir. Sunucu her istek için bu kimliği içeren tek satırlık JSON kayıt yazar. Sorun bildirirken bu kimliği iletin.
 
 `AWAITING_STAFF` personel, `AWAITING_PAYMENT` ödeme, `AWAITING_ROOM_APPROVAL` konaklama onayı bekler; başlangıç durumu ödeme yönteminden çıkar. Her tur için veritabanı aynı işlemde `outbox` tablosuna bir `ROUND_SUBMITTED` olayı yazar (`roundId`, `visitId`, `pointId`, `totalMinor`, `state`); API bu tabloya yazamaz. Olayı ileride bir çalışan süreç işleyecek. Bu olay üretim izni değildir.
+
+## Yönetim API’si: kimlik (K1)
+
+Personel uçları `/v1/admin/auth` altındadır; misafir uçlarıyla aynı uygulamada, ayrı modül ve ayrı bağlantı havuzuyla (`qr_staff`) çalışır. Yollar aynı izin listesindedir, birebir eşleşir ve kayda yalnız kalıp yazılır (`/v1/admin/auth/sessions/:id`). Hata gövdesi misafir API’siyle aynıdır.
+
+| Yöntem | Yol            | Davranış                                                                                                |
+| ------ | -------------- | ------------------------------------------------------------------------------------------------------- |
+| POST   | /login         | `{ email, password }`. Başarıda 200, profil gövdesi ve yeni oturum çerezi. Her hata 401 `LOGIN_FAILED`. |
+| POST   | /logout        | Oturumu kapatır, çerezi siler. Oturum zaten geçersizse de 204.                                          |
+| GET    | /me            | `user`, `memberships`, seçili `tenant`, `role`, `permissions` (`@qr/domain` `can` tablosundan).         |
+| POST   | /tenant        | `{ tenantId }`. Yalnız etkin üyeliği olan işletme seçilir; değilse 404 `NOT_FOUND`. Profil döner.       |
+| GET    | /sessions      | Kişinin canlı oturumları: `id`, `tenantId`, `createdAt`, `lastSeenAt`, `expiresAt`, `current`.          |
+| DELETE | /sessions      | Bu oturum dışındakilerin hepsini kapatır: `{ revoked }`.                                                |
+| DELETE | /sessions/{id} | Kişinin kendi oturumlarından birini kapatır (204); başkasınınki veya bilinmeyen 404.                    |
+| POST   | /password      | `{ currentPassword, newPassword }`. Başarıda 204 ve kişinin öteki oturumları kapanır.                   |
+
+- **Çerez:** `__Host-qr-staff`, `HttpOnly; Secure; SameSite=Lax; Path=/`, `Domain` yok, `Max-Age` 30 gün (sunucu 12 saat boşta ve 30 gün mutlak süreyle ayrıca keser). Anahtar yalnız çerezdedir; gövdede, yolda veya kayıtta yer almaz. Aynı ad iki kez gelirse hiçbiri kabul edilmez. Yerel denemede http üzerinde çalışabilmek için `QR_STAFF_COOKIE_INSECURE=1` çerezi `qr-staff` adıyla ve `Secure` olmadan verir; bu ayar yalnız `QR_MODE=local` ve geri döngü adresli http panel kaynağıyla kabul edilir.
+- **Önek sınırı:** `/v1/admin/` altındaki her istek, yönlendirmeden önce aynı ara katmandan geçer (`admin/admin-http.ts`): her yanıt `Cache-Control: no-store` taşır; `GET`/`HEAD` dışındaki her istek `Origin` başlığının `QR_PANEL_ORIGIN` ile birebir aynı olmasını ve `X-QR-Panel: 1` taşımasını ister, değilse gövde okunmadan 403 `ORIGIN_REFUSED`; ardından adres başına yönetim kovası uygulanır. Bu, rota başına değil önek başınadır: öneke eklenen yeni bir uç korumasız kalamaz (birim testi izin listesindeki her yolu ve listede olmayan bir öneki dener). CORS yanıtı verilmez, `OPTIONS` 404 alır.
+- **Giriş sınırı:** gövde okunmadan önce adres başına kova (10, dakikada 5); türetmeden önce hesap ve adres başına kova (5, dakikada 1; yazılan e-postanın özeti ve istemci adresi), aşımda 429 `RATE_LIMITED` ve `Retry-After`. Hesabın bütün adreslerden toplamı için çok daha geniş bir kova (50, dakikada 10) yalnız yavaşlatır: boşsa giriş en çok 5 saniye bekletilir, reddedilmez; başka adreslerden gelen sel sahibini dışarıda bırakamaz. Veritabanı ayrıca hesap başına yavaşlatır (bkz. [kararlar.md](kararlar.md) 15). Parola türetme aynı anda en çok iki tanedir, en çok 16 istek bekler; kuyruk doluysa 429. Hesap kilitlenmez.
+- **Maliyet veritabanındadır:** scrypt maliyeti `identity.kdf_policy` satırıdır (varsayılan N=2^17, r=8, p=1). API maliyet seçmez: giriş tuzu ve maliyeti `identity.login_challenge(email)` verir (bilinmeyen veya kapalı adreste sahte tuz ve politika maliyeti), parola değişimi yeni anahtarı politika maliyetiyle türetir. Eski maliyetle saklanmış hesap, başarılı girişten hemen sonra aynı parolayla yeniden türetilir (`rehash_staff_password`).
+- **Tek tip hata:** bilinmeyen, devre dışı ve yanlış parolalı giriş aynı gövdeyi ve başlıkları alır ve aynı işi yapar (aynı uzunlukta tuz, aynı maliyetle bir türetme, bir veritabanı karşılaştırması; test bunları birebir karşılaştırır).
+- **Parola kuralı:** NFC sonrası 12–128 kod noktası, yaygın listede değil, e-postanın yerel kısmını içermez; aksi 422 `WEAK_PASSWORD` ve `details.reason` (`TOO_SHORT`, `TOO_LONG`, `TOO_COMMON`, `CONTAINS_EMAIL`). Kural türetmeden önce denetlenir. Yanlış mevcut parola 403 `PASSWORD_INCORRECT`.
+- **Yapılandırma:** `QR_STAFF_DATABASE` (zorunlu, `qr_staff` bağlantısı), `QR_PANEL_ORIGIN` (zorunlu, https; yalnız kaynak). `QR_STAFF_COOKIE_INSECURE`, `QR_MODE` `local` değilse değerinden bağımsız olarak açılışta reddedilir. Test kurulumu maliyeti veritabanında düşürür (`provision --test-staff-kdf`, yalnız süper kullanıcı).
+- İlk `OWNER`: `QR_STAFF_CREATE_DATABASE=<qr_owner bağlantısı> pnpm staff:create --tenant <id> --email <adres> --name <ad>`. Parola komut satırından değil, terminalden gizli olarak (iki kez) veya standart girdinin ilk satırından okunur. Hesabı olan bir adres reddedilir (`staff_users_email_exists`) ve o hesabın parolasına dokunulmaz; başka işletmeye katılmak davetle olur (K4). `pnpm demo` her çalıştırmada `sahip@luwi.example` için rastgele bir parola üretir ve bir kez yazdırır.
+
+### K2 ve sonrası: yönetim ucu yazmak
+
+Her uç tek bir işlemde çalışır ve izni ilk sorgudan önce sorar; veritabanı aynı izni kendi kurallarıyla yeniden uygular:
+
+```ts
+return this.staff.withStaff(token, requestId, async (db, context) => {
+  requirePermission(context, 'menu.write'); // 403 TENANT_REQUIRED / PERMISSION_DENIED
+  const { rowCount } = await db.query(
+    'UPDATE products SET name = $1 WHERE tenant_id = $2 AND id = $3 AND version = $4',
+    [name, context.tenantId, id, version],
+  );
+  const exists = (await db.query('SELECT 1 FROM products WHERE id = $1', [id])).rowCount === 1;
+  expectOneRow(rowCount, exists); // 412 VERSION_MISMATCH / 404 NOT_FOUND
+});
+```
+
+- İşletme `context.tenantId`’dir (giriş işleminde sabitlenir, işlem boyunca değişmez); istekten işletme alınmaz.
+- Veritabanı hataları `withStaff` içinde tek bir eşlemeden geçer (`admin/staff-errors.ts`): `42501` → 403 `PERMISSION_DENIED`; bilinen kısıt adları kendi kodlarına (ör. `memberships_last_owner` → 409 `LAST_OWNER`); öteki `23xxx` → 409 `CONFLICT`; `22xxx` → 400 `INVALID_REQUEST`; `40001`, `40P01`, `55P03` → 409 `TRY_AGAIN` (`Retry-After: 1`); gerisi 500. Yeni bir kısıt adı kullanıcıya özel bir yanıt gerektiriyorsa oraya eklenir.
+- Yol `/v1/admin/` altında ve `http.ts` izin listesinde olmalıdır; önek sınırı (no-store, kaynak denetimi, hız sınırı) kendiliğinden uygulanır.

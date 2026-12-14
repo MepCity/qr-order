@@ -1,14 +1,35 @@
 import pg from 'pg';
-import { provisionDatabase, provisionRoles } from '../provision.js';
+import {
+  closeMigrationWindow,
+  openMigrationWindow,
+  provisionDatabase,
+  provisionRoles,
+} from '../provision.js';
 
 // Local and test runs only (see scripts/lab.mjs). Secrets come from the environment, never argv.
+// `provision.js` creates the roles, hands the database over and opens the migration window;
+// `provision.js --close-migration-window` closes it once the migrations ran (and refuses when a
+// migration left an object of schema identity with another owner);
+// `provision.js --open-migration-window` reopens it for a later release, without touching any
+// role password: run it, migrate, close it again;
+// `provision.js --test-staff-kdf` lowers the staff scrypt cost for test runs (never a real one).
+// All of them need a superuser connection, i.e. the platform operator.
 const url = process.env.QR_PROVISION_DATABASE;
+const OPTIONS = ['--close-migration-window', '--open-migration-window', '--test-staff-kdf'];
+const option = process.argv[2];
+if (process.argv.length > 3 || (option !== undefined && !OPTIONS.includes(option))) {
+  console.error('Unknown arguments. Options (one at most): ' + OPTIONS.join(', ') + '.');
+  process.exit(2);
+}
+const closing = option !== undefined;
 const owner = process.env.QR_OWNER_PASSWORD;
 const runtime = process.env.QR_RUNTIME_PASSWORD;
 const worker = process.env.QR_WORKER_PASSWORD;
-if (!url || !URL.canParse(url) || !owner || !runtime || !worker) {
+const staff = process.env.QR_STAFF_PASSWORD;
+if (!url || !URL.canParse(url) || (!closing && (!owner || !runtime || !worker || !staff))) {
   console.error(
-    'Set QR_PROVISION_DATABASE (superuser), QR_OWNER_PASSWORD, QR_RUNTIME_PASSWORD and QR_WORKER_PASSWORD.',
+    'Set QR_PROVISION_DATABASE (superuser), QR_OWNER_PASSWORD, QR_RUNTIME_PASSWORD, ' +
+      'QR_WORKER_PASSWORD and QR_STAFF_PASSWORD.',
   );
   process.exit(2);
 }
@@ -20,8 +41,21 @@ if (!['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname)) {
 const client = new pg.Client({ connectionString: url });
 await client.connect();
 try {
-  await provisionRoles(client, { owner, runtime, worker });
-  await provisionDatabase(client, decodeURIComponent(target.pathname.slice(1)));
+  if (option === '--close-migration-window') {
+    await closeMigrationWindow(client);
+  } else if (option === '--open-migration-window') {
+    await openMigrationWindow(client);
+  } else if (option === '--test-staff-kdf') {
+    await client.query('UPDATE identity.kdf_policy SET log_n = 10, r = 8, p = 1');
+  } else {
+    await provisionRoles(client, {
+      owner: owner ?? '',
+      runtime: runtime ?? '',
+      worker: worker ?? '',
+      staff: staff ?? '',
+    });
+    await provisionDatabase(client, decodeURIComponent(target.pathname.slice(1)));
+  }
 } finally {
   await client.end();
 }

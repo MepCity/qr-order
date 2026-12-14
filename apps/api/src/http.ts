@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Catch, type ArgumentsHost, type ExceptionFilter } from '@nestjs/common';
 import { isQrToken } from '@qr/database';
+import type { AdminLimit } from './admin/admin-limits.js';
 import { fromBodyParserError, toErrorResponse } from './error-response.js';
 import { ApiError } from './errors.js';
 import { sha256Hex } from './hash.js';
@@ -9,6 +10,8 @@ import { describeError, type LogSink } from './logging.js';
 import type { GuestLimit, RateLimits } from './rate-limit/rate-limits.js';
 
 export const REQUEST_ID_HEADER = 'X-Request-Id';
+/** Every staff route lives under this prefix; admin/admin-http.ts guards it as a whole. */
+export const ADMIN_PREFIX = '/v1/admin/';
 const safeRequestId = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 /** Accepts a caller-supplied correlation id only if it cannot corrupt logs or headers. */
@@ -44,6 +47,47 @@ const ROUTES: readonly Route[] = [
     route: '/v1/q/:token/orders/:id',
     limit: 'guest',
   },
+  // Admin routes carry no token in the path: the session is the cookie. Ids are not captured.
+  // Every route under ADMIN_PREFIX is in the admin limit family unless it names another one.
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/auth\/login$/,
+    route: '/v1/admin/auth/login',
+    admin: 'login',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/auth\/logout$/,
+    route: '/v1/admin/auth/logout',
+  },
+  { verb: 'GET', pattern: /^\/v1\/admin\/auth\/me$/, route: '/v1/admin/auth/me' },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/auth\/tenant$/,
+    route: '/v1/admin/auth/tenant',
+  },
+  {
+    verb: 'GET',
+    pattern: /^\/v1\/admin\/auth\/sessions$/,
+    route: '/v1/admin/auth/sessions',
+  },
+  {
+    verb: 'DELETE',
+    pattern: /^\/v1\/admin\/auth\/sessions$/,
+    route: '/v1/admin/auth/sessions',
+  },
+  {
+    verb: 'DELETE',
+    pattern: /^\/v1\/admin\/auth\/sessions\/[^/]+$/,
+    route: '/v1/admin/auth/sessions/:id',
+  },
+  // Two derivations per request: counted with the logins.
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/auth\/password$/,
+    route: '/v1/admin/auth/password',
+    admin: 'login',
+  },
   { verb: 'GET', pattern: /^\/healthz$/, route: '/healthz' },
   { verb: 'GET', pattern: /^\/readyz$/, route: '/readyz' },
 ];
@@ -54,6 +98,8 @@ interface Route {
   readonly route: string;
   /** Guest routes: which rate-limit family applies (see rate-limit/rate-limits.ts). */
   readonly limit?: GuestLimit;
+  /** Admin routes: a rate-limit family other than the default `admin` (admin/admin-limits.ts). */
+  readonly admin?: AdminLimit;
 }
 
 export const UNMATCHED_ROUTE = 'UNMATCHED';
@@ -71,19 +117,26 @@ export interface MatchedRoute extends LoggedRoute {
   /** The raw token segment of a guest route, exactly as it appears in the path. */
   readonly token?: string;
   readonly limit?: GuestLimit;
+  /** Set for every route under ADMIN_PREFIX, and only for those. */
+  readonly admin?: AdminLimit;
 }
+
+/** The served routes, for tests that check them all. */
+export const SERVED_ROUTES: readonly { readonly verb: string; readonly route: string }[] =
+  ROUTES.map(({ verb, route }) => ({ verb, route }));
 
 /** Matches a request against ROUTES. The query string never counts. */
 export function matchRoute(method: string | undefined, url: string | undefined): MatchedRoute {
   const path = (url ?? '').split('?')[0] ?? '';
   // The router answers HEAD with the GET handler.
   const wanted = method === 'HEAD' ? 'GET' : method;
-  for (const { verb, pattern, route, limit } of ROUTES) {
+  for (const { verb, pattern, route, limit, admin } of ROUTES) {
     if (verb !== wanted) continue;
     const match = pattern.exec(path);
     if (!match) continue;
     const token = match[1];
-    if (token === undefined) return { route };
+    const family = admin ?? (route.startsWith(ADMIN_PREFIX) ? 'admin' : undefined);
+    if (token === undefined) return family ? { route, admin: family } : { route };
     return {
       route,
       token,

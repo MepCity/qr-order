@@ -21,7 +21,7 @@ CREATE TABLE tenants (
 );
 CREATE TRIGGER touch BEFORE UPDATE ON tenants FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 ALTER TABLE tenants ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
-CREATE POLICY tenant_scope ON tenants USING (id = current_tenant());
+CREATE POLICY tenant_scope ON tenants USING (id = (SELECT current_tenant()));
 
 CREATE TABLE brands (
   tenant_id uuid NOT NULL REFERENCES tenants (id),
@@ -40,7 +40,7 @@ CREATE TRIGGER touch BEFORE UPDATE ON brands FOR EACH ROW EXECUTE FUNCTION touch
 CREATE TRIGGER version BEFORE INSERT OR UPDATE ON brands
   FOR EACH ROW EXECUTE FUNCTION next_row_version();
 ALTER TABLE brands ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
-CREATE POLICY tenant_scope ON brands USING (tenant_id = current_tenant());
+CREATE POLICY tenant_scope ON brands USING (tenant_id = (SELECT current_tenant()));
 
 CREATE TABLE branches (
   tenant_id uuid NOT NULL,
@@ -68,7 +68,7 @@ CREATE TRIGGER touch BEFORE UPDATE ON branches FOR EACH ROW EXECUTE FUNCTION tou
 CREATE TRIGGER version BEFORE INSERT OR UPDATE ON branches
   FOR EACH ROW EXECUTE FUNCTION next_row_version();
 ALTER TABLE branches ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
-CREATE POLICY tenant_scope ON branches USING (tenant_id = current_tenant());
+CREATE POLICY tenant_scope ON branches USING (tenant_id = (SELECT current_tenant()));
 
 -- An area or a service point stays in the branch it was created in. Moving one would carry its
 -- open visit into a branch with another currency past branches_currency_guard (0004_ordering.sql)
@@ -107,7 +107,7 @@ CREATE TRIGGER version BEFORE INSERT OR UPDATE ON areas
 CREATE TRIGGER branch_fixed BEFORE UPDATE OF branch_id ON areas
   FOR EACH ROW EXECUTE FUNCTION keep_branch();
 ALTER TABLE areas ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
-CREATE POLICY tenant_scope ON areas USING (tenant_id = current_tenant());
+CREATE POLICY tenant_scope ON areas USING (tenant_id = (SELECT current_tenant()));
 
 CREATE TABLE service_points (
   tenant_id uuid NOT NULL,
@@ -140,7 +140,7 @@ CREATE TRIGGER version BEFORE INSERT OR UPDATE ON service_points
 CREATE TRIGGER branch_fixed BEFORE UPDATE OF branch_id ON service_points
   FOR EACH ROW EXECUTE FUNCTION keep_branch();
 ALTER TABLE service_points ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
-CREATE POLICY tenant_scope ON service_points USING (tenant_id = current_tenant());
+CREATE POLICY tenant_scope ON service_points USING (tenant_id = (SELECT current_tenant()));
 
 CREATE TABLE qr_links (
   tenant_id uuid NOT NULL,
@@ -161,7 +161,7 @@ CREATE INDEX qr_links_point ON qr_links (tenant_id, point_id);
 CREATE TRIGGER version BEFORE INSERT OR UPDATE ON qr_links
   FOR EACH ROW EXECUTE FUNCTION next_row_version();
 ALTER TABLE qr_links ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
-CREATE POLICY tenant_scope ON qr_links USING (tenant_id = current_tenant());
+CREATE POLICY tenant_scope ON qr_links USING (tenant_id = (SELECT current_tenant()));
 
 -- At most one settings document per node. The document schema is SettingsDocument in
 -- @qr/domain, validated on every write and read. The generated columns turn the polymorphic
@@ -193,12 +193,12 @@ CREATE INDEX settings_area ON settings (tenant_id, area_id) WHERE area_id IS NOT
 CREATE INDEX settings_point ON settings (tenant_id, point_id) WHERE point_id IS NOT NULL;
 CREATE TRIGGER touch BEFORE UPDATE ON settings FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 ALTER TABLE settings ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
-CREATE POLICY tenant_scope ON settings USING (tenant_id = current_tenant());
+CREATE POLICY tenant_scope ON settings USING (tenant_id = (SELECT current_tenant()));
 
 -- Every change of a settings row, written by the triggers below in the same transaction, whoever
 -- writes settings and however (putSettings, a direct INSERT, UPDATE or DELETE). Append-only: the
 -- append_only triggers refuse UPDATE, DELETE and TRUNCATE for every role. Only a table owner can
--- disable triggers; separating the owner from the writers is stage D work (docs/veri-modeli.md).
+-- disable triggers; staff write as qr_staff, which owns nothing (docs/veri-modeli.md).
 CREATE TABLE settings_history (
   tenant_id uuid NOT NULL REFERENCES tenants (id),
   id bigint GENERATED ALWAYS AS IDENTITY,
@@ -210,8 +210,9 @@ CREATE TABLE settings_history (
   old_document jsonb CHECK (old_document IS NULL OR jsonb_typeof(old_document) = 'object'),
   -- NULL when the document was deleted.
   new_document jsonb CHECK (new_document IS NULL OR jsonb_typeof(new_document) = 'object'),
-  -- Who changed it (current_actor()). Unknown until staff accounts exist (stage D), which will add
-  -- the reference.
+  -- Who changed it (current_actor()): the staff user of the live session in a staff transaction
+  -- (0006_identity.sql), else what owner tooling stated, else NULL. No foreign key: owner tooling
+  -- and platform operators (stage I) are not staff users.
   actor_id uuid,
   changed_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (tenant_id, id),
@@ -223,7 +224,7 @@ CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON settings_history
 CREATE TRIGGER append_only_truncate BEFORE TRUNCATE ON settings_history
   FOR EACH STATEMENT EXECUTE FUNCTION reject_change();
 ALTER TABLE settings_history ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
-CREATE POLICY tenant_scope ON settings_history USING (tenant_id = current_tenant());
+CREATE POLICY tenant_scope ON settings_history USING (tenant_id = (SELECT current_tenant()));
 
 -- Every write moves settings.version forward. A node whose document was deleted and written again
 -- continues after its history, so (node, version) stays unique in settings_history.

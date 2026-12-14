@@ -34,7 +34,7 @@ CREATE INDEX visits_point ON visits (tenant_id, point_id, opened_at);
 -- The cleanup job scans open AUTO visits of every tenant by age.
 CREATE INDEX visits_idle ON visits (last_activity_at) WHERE closed_at IS NULL AND mode = 'AUTO';
 ALTER TABLE visits ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
-CREATE POLICY tenant_scope ON visits USING (tenant_id = current_tenant());
+CREATE POLICY tenant_scope ON visits USING (tenant_id = (SELECT current_tenant()));
 
 -- Activity only moves forward, and never past the database clock: an update may not make a visit
 -- look idle (or busy in the future). When the clock steps back, an update keeps the later stamp
@@ -126,7 +126,7 @@ CREATE TABLE guests (
 -- The cleanup job deletes expired sessions of every tenant.
 CREATE INDEX guests_expiry ON guests (expires_at);
 ALTER TABLE guests ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
-CREATE POLICY tenant_scope ON guests USING (tenant_id = current_tenant());
+CREATE POLICY tenant_scope ON guests USING (tenant_id = (SELECT current_tenant()));
 
 -- A round keeps everything needed to explain it later without the live configuration: where it
 -- was ordered (branch, area, point and its label at that time), which menu priced it, the
@@ -185,7 +185,7 @@ CREATE INDEX rounds_point ON rounds (tenant_id, point_id, created_at);
 CREATE INDEX rounds_branch ON rounds (tenant_id, branch_id, created_at);
 CREATE INDEX rounds_menu ON rounds (tenant_id, menu_id);
 ALTER TABLE rounds ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
-CREATE POLICY tenant_scope ON rounds USING (tenant_id = current_tenant());
+CREATE POLICY tenant_scope ON rounds USING (tenant_id = (SELECT current_tenant()));
 
 -- Admits a new round only for an open, usable visit at its point and a live session of that visit
 -- (the visit row is locked FOR NO KEY UPDATE until commit, so nobody closes it meanwhile and a
@@ -302,7 +302,7 @@ CREATE TABLE lines (
 );
 CREATE INDEX lines_product ON lines (tenant_id, product_id);
 ALTER TABLE lines ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
-CREATE POLICY tenant_scope ON lines USING (tenant_id = current_tenant());
+CREATE POLICY tenant_scope ON lines USING (tenant_id = (SELECT current_tenant()));
 -- A recorded line never changes, the owner's writes included (removing one breaks the round
 -- total and its selections' foreign key). It also makes xmin the line's inserter, which
 -- line_selection_admission relies on.
@@ -341,7 +341,7 @@ CREATE INDEX line_selections_choice ON line_selections (tenant_id, group_id, cho
 CREATE INDEX line_selections_product ON line_selections (tenant_id, product_id)
   WHERE product_id IS NOT NULL;
 ALTER TABLE line_selections ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
-CREATE POLICY tenant_scope ON line_selections USING (tenant_id = current_tenant());
+CREATE POLICY tenant_scope ON line_selections USING (tenant_id = (SELECT current_tenant()));
 
 -- Selections are written with their line, never added to a recorded line later. A new
 -- selection's line must have been inserted by the current transaction: its row's xmin (the
@@ -435,7 +435,7 @@ CREATE TABLE outbox (
 );
 CREATE INDEX outbox_pending ON outbox (created_at) WHERE processed_at IS NULL;
 ALTER TABLE outbox ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
-CREATE POLICY tenant_scope ON outbox USING (tenant_id = current_tenant());
+CREATE POLICY tenant_scope ON outbox USING (tenant_id = (SELECT current_tenant()));
 
 -- The ROUND_SUBMITTED event of every round, written by the database from the round row itself, so
 -- no writer can forge its content (the total is the round's, which must match its lines at

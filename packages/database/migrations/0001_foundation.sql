@@ -10,6 +10,8 @@ ALTER DEFAULT PRIVILEGES FOR ROLE qr_owner REVOKE EXECUTE ON FUNCTIONS FROM PUBL
 -- The tenant a transaction is scoped to. Only two helpers ever set it: scopeToTenantOf in
 -- apps/api/src/database.ts (guest API) and withTenant in packages/database/src/tenant-context.ts
 -- (owner tooling: seed, fixtures). Unset means no tenant: every policy then matches no row.
+-- 0006_identity.sql replaces it: in a staff transaction the tenant comes from the live staff
+-- session, and a qr_staff connection never gets it from the setting.
 CREATE FUNCTION current_tenant() RETURNS uuid
 LANGUAGE sql STABLE PARALLEL SAFE
 AS $$ SELECT NULLIF(pg_catalog.current_setting('qr.tenant', true), '')::uuid $$;
@@ -71,7 +73,8 @@ END
 $$;
 
 -- The actor of a change, for audit trails (settings_history). Set transaction-locally by withTenant
--- (packages/database/src/tenant-context.ts); unset (NULL) until staff accounts exist (stage D).
+-- (packages/database/src/tenant-context.ts) for owner tooling. 0006_identity.sql replaces it: in a
+-- staff transaction the actor is the staff user of the live session, never the setting.
 CREATE FUNCTION current_actor() RETURNS uuid
 LANGUAGE sql STABLE PARALLEL SAFE
 AS $$ SELECT NULLIF(pg_catalog.current_setting('qr.actor', true), '')::uuid $$;

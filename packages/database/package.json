@@ -21,7 +21,8 @@
     "test": "vitest run test/unit",
     "integration": "vitest run test/integration",
     "migrate": "node dist/cli/migrate.js",
-    "provision:local": "node dist/cli/provision.js"
+    "provision:local": "node dist/cli/provision.js",
+    "staff:create": "node dist/cli/staff-create.js"
   },
   "dependencies": {
     "@qr/domain": "workspace:*",

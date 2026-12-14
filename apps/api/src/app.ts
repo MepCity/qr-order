@@ -2,6 +2,12 @@ import 'reflect-metadata';
 import { Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { ExpressAdapter, type NestExpressApplication } from '@nestjs/platform-express';
+import { adminBoundary } from './admin/admin-http.js';
+import { AdminAuth } from './admin/admin-auth.js';
+import { AdminAuthController, STAFF_COOKIE } from './admin/admin-auth.controller.js';
+import { AdminLimits, memoryAdminLimiters, type AdminLimiters } from './admin/admin-limits.js';
+import { Derivations, type DeriveKey } from './admin/derivations.js';
+import { StaffDatabase } from './admin/staff-database.js';
 import type { AppConfig } from './config.js';
 import { Database } from './database.js';
 import { GuestController } from './guest.controller.js';
@@ -22,6 +28,12 @@ export interface AppOptions {
   readonly log?: LogSink;
   /** Rate limiter stores. Defaults to in-memory buckets sized by `config.rateLimits`. */
   readonly limiters?: RateLimiters;
+  /** Admin rate limiter stores. Defaults to in-memory buckets sized by `config.staff.limits`. */
+  readonly adminLimiters?: AdminLimiters;
+  /** Password key derivation. Defaults to scrypt; tests count calls through it. */
+  readonly deriveKey?: DeriveKey;
+  /** How a slowed login waits. Defaults to a timer; tests record the wait instead. */
+  readonly adminSleep?: (ms: number) => Promise<unknown>;
 }
 
 export async function createApp(config: AppConfig, options: AppOptions = {}) {
@@ -34,11 +46,26 @@ export async function createApp(config: AppConfig, options: AppOptions = {}) {
     config.proxy,
     (token) => database.pointOf(token),
   );
+  const staff = new StaffDatabase(config.staff.database, log);
+  const adminLimits = new AdminLimits(
+    options.adminLimiters ?? memoryAdminLimiters(config.staff.limits),
+    config.proxy,
+    options.adminSleep,
+  );
+  const auth = new AdminAuth(
+    staff,
+    adminLimits,
+    new Derivations(config.staff.derivations, options.deriveKey),
+    log,
+  );
   @Module({
-    controllers: [GuestController, HealthController],
+    controllers: [GuestController, HealthController, AdminAuthController],
     providers: [
       { provide: Database, useFactory: () => database },
+      { provide: StaffDatabase, useFactory: () => staff },
       { provide: RateLimits, useValue: limits },
+      { provide: AdminAuth, useValue: auth },
+      { provide: STAFF_COOKIE, useValue: config.staff.cookie },
     ],
   })
   class ApiModule {}
@@ -54,7 +81,9 @@ export async function createApp(config: AppConfig, options: AppOptions = {}) {
   app.use(requestLogger(log, (req) => resolveClient(req, config.proxy).source));
   // Routing is exact: `/V1/Q/…`, `/v1/q/…/menu/` and the like are 404, not aliases.
   app.use(exactRoutes);
-  // Rate limits apply before the body is read and parsed.
+  // Everything under /v1/admin/: no-store, forged writes refused, per-client limits; before the
+  // body is read and parsed. Guest limits likewise.
+  app.use(adminBoundary(config.staff.panelOrigin, adminLimits));
   app.use(guestRateLimit(limits));
   app.useBodyParser('json', { limit: config.bodyLimit });
   app.use(bodyParserErrors);

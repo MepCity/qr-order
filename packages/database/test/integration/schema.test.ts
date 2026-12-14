@@ -8,7 +8,6 @@ import {
   closeVisit,
   createQrLink,
   hashQrToken,
-  migrate,
   openVisit,
   putSettings,
   revokeQrLink,
@@ -17,7 +16,13 @@ import {
   type TenantDefinition,
   type WrittenTenant,
 } from '../../src/index.js';
-import { connect, scratchDatabase, type Scratch } from './support.js';
+import {
+  connect,
+  migrateScratch,
+  scratchDatabase,
+  withMigrationWindow,
+  type Scratch,
+} from './support.js';
 
 const definition = (name: string): TenantDefinition => ({
   name,
@@ -84,7 +89,7 @@ const definition = (name: string): TenantDefinition => ({
 let db: Scratch, owner: pg.Client, a: WrittenTenant, b: WrittenTenant;
 beforeAll(async () => {
   db = await scratchDatabase();
-  await migrate({ connectionString: db.owner });
+  await migrateScratch(db);
   owner = await connect(db.owner);
   a = await writeTenant(owner, definition('a'));
   b = await writeTenant(owner, definition('b'));
@@ -104,41 +109,72 @@ async function attempt(tenant: string, sql: string, params: unknown[] = []) {
   }
 }
 
+/** Schema identity: owned by qr_identity, reachable only through its functions (0006). */
+const IDENTITY_TABLES = [
+  'identity.audit_log',
+  'identity.audited_tables',
+  'identity.auth_events',
+  'identity.identity_keys',
+  'identity.kdf_policy',
+  'identity.login_throttle',
+  'identity.memberships',
+  'identity.staff_sessions',
+  'identity.staff_users',
+  'identity.tenant_locks',
+];
+
+/** Tables owned by qr_owner, each scoped to a tenant by its tenant_scope policy. */
 async function tenantTables(): Promise<string[]> {
   const { rows } = await owner.query<{ name: string }>(
     `SELECT c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
      WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname <> 'schema_migrations'
+       AND c.relname <> ALL ($1::text[])
      ORDER BY 1`,
+    [IDENTITY_TABLES],
   );
   return rows.map((r) => r.name);
 }
 
 describe('roles', () => {
-  it('provisions non-superuser login roles for owner, runtime and worker, placeholders without', async () => {
+  it('provisions non-superuser login roles for owner, runtime, worker and staff, definer owners without', async () => {
     const { rows } = await owner.query(
       `SELECT rolname, rolsuper, rolbypassrls, rolcanlogin, rolcreaterole, rolcreatedb
        FROM pg_roles WHERE rolname LIKE 'qr\\_%' ORDER BY rolname`,
     );
     expect(rows).toEqual(
-      ['qr_directory', 'qr_owner', 'qr_runtime', 'qr_staff', 'qr_worker'].map((rolname) => ({
+      [
+        'qr_directory',
+        'qr_identity',
+        'qr_owner',
+        'qr_platform',
+        'qr_runtime',
+        'qr_staff',
+        'qr_worker',
+      ].map((rolname) => ({
         rolname,
         rolsuper: false,
         rolbypassrls: false,
-        rolcanlogin: ['qr_owner', 'qr_runtime', 'qr_worker'].includes(rolname),
+        rolcanlogin: !['qr_directory', 'qr_identity', 'qr_platform'].includes(rolname),
         rolcreaterole: false,
         rolcreatedb: false,
       })),
     );
-    const owned = await owner.query(
-      `SELECT DISTINCT pg_get_userbyid(c.relowner) AS owner FROM pg_class c
-       JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public'`,
+    // qr_owner owns all of schema public; schema identity is qr_identity's, everything in it.
+    const owners = await owner.query(
+      `SELECT n.nspname AS schema, pg_get_userbyid(n.nspowner) AS schema_owner,
+              array(SELECT DISTINCT pg_get_userbyid(c.relowner)::text FROM pg_class c
+                    WHERE c.relnamespace = n.oid ORDER BY 1) AS relation_owners
+       FROM pg_namespace n WHERE n.nspname IN ('public', 'identity') ORDER BY 1`,
     );
-    expect(owned.rows).toEqual([{ owner: 'qr_owner' }]);
-    const staff = await owner.query(
-      `SELECT count(*)::int AS n FROM pg_class c, aclexplode(c.relacl) AS acl
-       WHERE acl.grantee = (SELECT oid FROM pg_roles WHERE rolname = 'qr_staff')`,
+    expect(owners.rows).toEqual([
+      { schema: 'identity', schema_owner: 'qr_identity', relation_owners: ['qr_identity'] },
+      { schema: 'public', schema_owner: 'pg_database_owner', relation_owners: ['qr_owner'] },
+    ]);
+    const identityTables = await owner.query(
+      `SELECT c.oid::regclass::text AS name FROM pg_class c
+       WHERE c.relnamespace = 'identity'::regnamespace AND c.relkind = 'r' ORDER BY 1`,
     );
-    expect(staff.rows[0].n).toBe(0);
+    expect(identityTables.rows.map((r) => r.name)).toEqual(IDENTITY_TABLES);
   });
 
   it('grants the worker exactly the columns the cleanup job uses', async () => {
@@ -239,12 +275,70 @@ describe('row-level security', () => {
     expect(rows).toEqual(
       tables.map((name) => ({ name, enabled: true, forced: true, policy: true })),
     );
+    // Identity tables: forced too, with policies for qr_identity (and audit_log for staff) only.
+    const identity = await owner.query(
+      `SELECT c.relname AS name, c.relrowsecurity AS enabled, c.relforcerowsecurity AS forced,
+              array(SELECT DISTINCT r.rolname::text FROM pg_policy p, unnest(p.polroles) AS role_id
+                    JOIN pg_roles AS r ON r.oid = role_id WHERE p.polrelid = c.oid ORDER BY 1) AS roles
+       FROM pg_class c WHERE c.oid = ANY ($1::regclass[]) ORDER BY 1`,
+      [IDENTITY_TABLES],
+    );
+    expect(identity.rows).toEqual(
+      IDENTITY_TABLES.map((name) => ({
+        name: name.replace('identity.', ''),
+        enabled: true,
+        forced: true,
+        roles: name === 'identity.audit_log' ? ['qr_identity', 'qr_staff'] : ['qr_identity'],
+      })),
+    );
   });
 
   it('shows the owner no row of any table without a tenant context', async () => {
     for (const table of await tenantTables()) {
       const { rows } = await owner.query(`SELECT count(*)::int AS n FROM ${table}`);
       expect({ table, rows: rows[0].n }).toEqual({ table, rows: 0 });
+    }
+    // The identity tables are not the owner's at all (with the migration window closed).
+    await withMigrationWindow(async () => {
+      for (const table of IDENTITY_TABLES)
+        await expect(owner.query(`SELECT count(*) FROM ${table}`)).rejects.toMatchObject({
+          code: '42501',
+        });
+    }, false);
+  });
+
+  it('classifies every column of every audited table as audited or left out on purpose (D2)', async () => {
+    // identity.audited_tables is qr_identity's: read as the superuser.
+    const su = await connect(db.superuser);
+    try {
+      const relation = `to_regclass(CASE WHEN strpos(a.table_name, '.') > 0
+                          THEN a.table_name ELSE 'public.' || a.table_name END)`;
+      const { rows } = await su.query<{ table_name: string; missing: string[]; extra: string[] }>(
+        `SELECT a.table_name,
+                array(SELECT att.attname::text FROM pg_attribute att
+                      WHERE att.attrelid = ${relation} AND att.attnum > 0 AND NOT att.attisdropped
+                        AND att.attname <> ALL (a.audited || a.unaudited) ORDER BY 1) AS missing,
+                array(SELECT x FROM unnest(a.audited || a.unaudited) AS x
+                      WHERE NOT EXISTS (SELECT 1 FROM pg_attribute att
+                        WHERE att.attrelid = ${relation} AND att.attname = x
+                          AND NOT att.attisdropped) ORDER BY 1) AS extra
+         FROM identity.audited_tables a ORDER BY 1`,
+      );
+      expect(rows).toHaveLength(16);
+      for (const { table_name, missing, extra } of rows)
+        expect({ table_name, missing, extra }).toEqual({ table_name, missing: [], extra: [] });
+      // Every table with an audit trigger is listed, and the secret stays out of the trail.
+      const triggered = await su.query(
+        `SELECT t.tgrelid::regclass::text AS t FROM pg_trigger t
+         WHERE t.tgname = 'audit' AND NOT t.tgisinternal ORDER BY 1`,
+      );
+      expect(triggered.rows.map((r) => r.t).sort()).toEqual(rows.map((r) => r.table_name).sort());
+      const links = await su.query(
+        "SELECT audited FROM identity.audited_tables WHERE table_name = 'qr_links'",
+      );
+      expect(links.rows[0].audited).not.toContain('token_hash');
+    } finally {
+      await su.end();
     }
   });
 

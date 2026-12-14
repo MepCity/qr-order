@@ -168,19 +168,28 @@ function runChild(command, args, env, track) {
 
 /**
  * Bootstrap of a fresh cluster, in the order production will use: a superuser creates the roles
- * and hands the database to qr_owner (provisioning), qr_owner applies the migrations, and the
- * sample data is written as qr_owner under explicit tenant contexts.
+ * and hands the database to qr_owner (provisioning, which opens the migration window), qr_owner
+ * applies the migrations, the superuser closes the window, and the sample data is written as
+ * qr_owner under explicit tenant contexts.
  */
 function bootstrap(superuser, owner, passwords, seedFile, env) {
-  const node = (script, extra) =>
-    execFileSync(process.execPath, [script], { stdio: 'inherit', env: { ...env, ...extra } });
+  const node = (script, extra, args = []) =>
+    execFileSync(process.execPath, [script, ...args], {
+      stdio: 'inherit',
+      env: { ...env, ...extra },
+    });
   node('packages/database/dist/cli/provision.js', {
     QR_PROVISION_DATABASE: superuser,
     QR_OWNER_PASSWORD: passwords.owner,
     QR_RUNTIME_PASSWORD: passwords.runtime,
     QR_WORKER_PASSWORD: passwords.worker,
+    QR_STAFF_PASSWORD: passwords.staff,
   });
   node('packages/database/dist/cli/migrate.js', { QR_MIGRATE_DATABASE: owner });
+  // Migrations done: qr_owner can no longer become the definer roles (debt Q2).
+  node('packages/database/dist/cli/provision.js', { QR_PROVISION_DATABASE: superuser }, [
+    '--close-migration-window',
+  ]);
   node('packages/sample-data/dist/cli/seed.js', {
     QR_SEED_DATABASE: owner,
     QR_SEED_OUTPUT: seedFile,
@@ -192,6 +201,36 @@ const VISIT_NOTES = {
   STAFF: 'personel açar (demoda açık başlar)',
   STAY: 'konaklamaya bağlı (şimdilik STAFF gibi)',
 };
+
+/**
+ * Demo only: the first OWNER of the demo cafe, with a password made for this run and printed once.
+ * Goes through `pnpm staff:create` like an operator would, the password on standard input.
+ */
+function demoOwner(owner, seedFile, env) {
+  const { points } = JSON.parse(readFileSync(seedFile, 'utf8'));
+  const tenant = points['salon-12']?.tenantId;
+  if (!tenant) return;
+  const email = 'sahip@luwi.example';
+  const password = randomBytes(12).toString('base64url');
+  execFileSync(
+    process.execPath,
+    [
+      'packages/database/dist/cli/staff-create.js',
+      '--tenant',
+      tenant,
+      '--email',
+      email,
+      '--name',
+      'Demo Sahip',
+    ],
+    {
+      input: password + '\n',
+      stdio: ['pipe', 'ignore', 'inherit'],
+      env: { ...env, QR_STAFF_CREATE_DATABASE: owner },
+    },
+  );
+  console.log('\nPanel girişi (yalnız bu çalıştırma için): ' + email + '  parola: ' + password);
+}
 
 function demoLinks(webOrigin, seedFile) {
   const { points } = JSON.parse(readFileSync(seedFile, 'utf8'));
@@ -264,9 +303,15 @@ async function runLocked(mode, e2e) {
   // The web app resolves QR_API_ORIGIN per request (src/proxy.ts), so ports can be chosen after
   // the build, right before the servers bind them. Next itself listens on a private port behind
   // the lab edge, which owns the public web port.
-  const [apiPort, webPort, nextPort] = e2e
-    ? await freePorts(3)
-    : [portFrom('QR_API_PORT', 3180), portFrom('QR_WEB_PORT', 3181), (await freePorts(1))[0]];
+  // The panel port only names the origin the admin API accepts; nothing listens on it until K5.
+  const [apiPort, webPort, nextPort, panelPort] = e2e
+    ? await freePorts(4)
+    : [
+        portFrom('QR_API_PORT', 3180),
+        portFrom('QR_WEB_PORT', 3181),
+        (await freePorts(1))[0],
+        portFrom('QR_PANEL_PORT', 3182),
+      ];
   if (apiPort === webPort) throw Error('QR_API_PORT and QR_WEB_PORT must differ');
   const apiOrigin = 'http://127.0.0.1:' + apiPort;
   const webOrigin = 'http://127.0.0.1:' + webPort;
@@ -278,6 +323,7 @@ async function runLocked(mode, e2e) {
     app = secret(),
     ownerSecret = secret(),
     workerSecret = secret(),
+    staffSecret = secret(),
     proxySecret = secret(),
     runId = randomBytes(6).toString('hex');
   const seedFile = resolve(SEED_DIR, (mode === 'demo' ? 'demo' : mode + '-' + runId) + '.json');
@@ -331,6 +377,11 @@ async function runLocked(mode, e2e) {
       ...process.env,
       QR_MODE: 'local',
       QR_DEMO_DATABASE: 'postgresql://qr_runtime:' + app + endpoint,
+      QR_STAFF_DATABASE: 'postgresql://qr_staff:' + staffSecret + endpoint,
+      // No panel yet (K5): the admin API accepts writes from this origin, served over plain
+      // http on this machine, hence the local-only insecure cookie.
+      QR_PANEL_ORIGIN: 'http://127.0.0.1:' + panelPort,
+      QR_STAFF_COOKIE_INSECURE: '1',
     };
     const worker = 'postgresql://qr_worker:' + workerSecret + endpoint;
     const superuser = 'postgresql://postgres:' + root + endpoint;
@@ -352,17 +403,31 @@ async function runLocked(mode, e2e) {
     bootstrap(
       superuser,
       owner,
-      { owner: ownerSecret, runtime: app, worker: workerSecret },
+      { owner: ownerSecret, runtime: app, worker: workerSecret, staff: staffSecret },
       seedFile,
       env,
     );
     if (stopping) return;
     if (mode === 'test') {
+      // Test runs only: a cheap scrypt cost, so the login tests take milliseconds.
+      execFileSync(
+        process.execPath,
+        ['packages/database/dist/cli/provision.js', '--test-staff-kdf'],
+        {
+          stdio: 'inherit',
+          env: { ...env, QR_PROVISION_DATABASE: superuser },
+        },
+      );
       const testEnv = { ...env, QR_TEST_OWNER: owner, QR_SEED_FILE: seedFile };
       const track = (proc) => (tests = proc);
       const suites = [
-        ['@qr/database', { ...testEnv, QR_TEST_SUPERUSER: superuser }],
-        ['@qr/api', testEnv],
+        // The container's log is read by the statement logging test (D3).
+        [
+          '@qr/database',
+          { ...testEnv, QR_TEST_SUPERUSER: superuser, QR_TEST_POSTGRES_CONTAINER: id },
+        ],
+        // The admin tests add memberships directly until invitations exist (K4).
+        ['@qr/api', { ...testEnv, QR_TEST_SUPERUSER: superuser }],
         ['@qr/worker', { ...testEnv, QR_WORKER_DATABASE: worker }],
       ];
       for (const [name, suiteEnv] of suites) {
@@ -431,6 +496,7 @@ async function runLocked(mode, e2e) {
         (proc) => (cleanup = proc),
       );
       demoLinks(webOrigin, seedFile);
+      demoOwner(owner, seedFile, env);
       await Promise.race([apiExit, webExit]);
       stop();
       await Promise.all([apiExit, webExit]);

@@ -1,4 +1,4 @@
-import type { SelectionIssueReason } from '@qr/domain';
+import type { PasswordProblem, SelectionIssueReason } from '@qr/domain';
 
 export type ErrorCode =
   | 'INVALID_REQUEST'
@@ -24,6 +24,16 @@ export type ErrorCode =
   | 'IN_PROGRESS'
   | 'TOTAL_LIMIT'
   | 'RATE_LIMITED'
+  | 'LOGIN_FAILED'
+  | 'ORIGIN_REFUSED'
+  | 'WEAK_PASSWORD'
+  | 'PASSWORD_INCORRECT'
+  | 'PERMISSION_DENIED'
+  | 'TENANT_REQUIRED'
+  | 'LAST_OWNER'
+  | 'CONFLICT'
+  | 'VERSION_MISMATCH'
+  | 'TRY_AGAIN'
   | 'REQUEST_FAILED'
   | 'NOT_READY'
   | 'INTERNAL';
@@ -62,7 +72,8 @@ export type ClosedReason =
 export type ErrorDetails =
   | { readonly items: readonly ItemIssue[] }
   | { readonly items: readonly SelectionItemIssue[] }
-  | { readonly reason: ClosedReason };
+  | { readonly reason: ClosedReason }
+  | { readonly reason: PasswordProblem };
 
 export interface ErrorBody {
   readonly statusCode: number;
@@ -85,6 +96,7 @@ export class ApiError extends Error {
 
 export const badRequest = (code: ErrorCode = 'INVALID_REQUEST') => new ApiError(400, code);
 export const unauthorized = (code: ErrorCode) => new ApiError(401, code);
+export const forbidden = (code: ErrorCode) => new ApiError(403, code);
 export const notFound = (code: ErrorCode) => new ApiError(404, code);
 export const conflict = (code: ErrorCode, details?: ErrorDetails) =>
   new ApiError(409, code, details);

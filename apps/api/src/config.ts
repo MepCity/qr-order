@@ -46,6 +46,42 @@ export interface ProxyTrustConfig {
   readonly addresses: readonly string[];
 }
 
+/** The staff session cookie; see docs/kimlik-ve-yonetim.md. */
+export interface StaffCookieConfig {
+  /** `__Host-qr-staff`, or `qr-staff` in the local insecure mode (browsers refuse the prefix without Secure). */
+  readonly name: string;
+  readonly secure: boolean;
+}
+
+export interface AdminLimitConfig {
+  /** Login and password change attempts, per client address. Checked before the body is read. */
+  readonly loginPerClient: BucketConfig;
+  /**
+   * Login attempts per account and client address (hash of the typed address plus the client),
+   * and password changes per user and client. Refused when empty.
+   */
+  readonly loginPerAccountClient: BucketConfig;
+  /**
+   * Login attempts per account from every address together. Never refuses: when empty, a login
+   * waits for the next token (at most LOGIN_SLOWDOWN_MAX_MS), so nobody can lock a victim out.
+   */
+  readonly loginPerAccount: BucketConfig;
+  /** Every other admin request, per client address. */
+  readonly adminPerClient: BucketConfig;
+  readonly maxKeys: number;
+}
+
+export interface StaffConfig {
+  /** The qr_staff role: a pool of its own, never the guest API's. */
+  readonly database: DatabaseConfig;
+  /** The only origin allowed to send state-changing admin requests (exact match). */
+  readonly panelOrigin: string;
+  readonly cookie: StaffCookieConfig;
+  /** Password derivations running at once; more wait in a bounded queue. */
+  readonly derivations: { readonly concurrency: number; readonly queue: number };
+  readonly limits: AdminLimitConfig;
+}
+
 export interface AppConfig {
   readonly mode: 'local';
   readonly host: '127.0.0.1';
@@ -55,6 +91,7 @@ export interface AppConfig {
   readonly database: DatabaseConfig;
   readonly rateLimits: RateLimitConfig;
   readonly proxy: ProxyTrustConfig;
+  readonly staff: StaffConfig;
 }
 
 export const RATE_LIMIT_DEFAULTS: RateLimitConfig = Object.freeze({
@@ -66,12 +103,43 @@ export const RATE_LIMIT_DEFAULTS: RateLimitConfig = Object.freeze({
   maxKeys: 50_000,
 });
 
+export const ADMIN_LIMIT_DEFAULTS: AdminLimitConfig = Object.freeze({
+  loginPerClient: Object.freeze({ capacity: 10, perMinute: 5 }),
+  loginPerAccountClient: Object.freeze({ capacity: 5, perMinute: 1 }),
+  loginPerAccount: Object.freeze({ capacity: 50, perMinute: 10 }),
+  adminPerClient: Object.freeze({ capacity: 120, perMinute: 120 }),
+  maxKeys: 50_000,
+});
+
+/**
+ * Settings that weaken security for local development and tests. Any mode but `local` refuses
+ * to start with one of them set, whatever its value; checked before anything else.
+ */
+export const LOCAL_ONLY_VARIABLES = ['QR_STAFF_COOKIE_INSECURE'] as const;
+
+const postgresUrl = z
+  .string()
+  .refine((value) => URL.canParse(value) && /^postgres(ql)?:$/.test(new URL(value).protocol));
+
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+/** An origin exactly as a browser sends it: scheme, host and port, nothing else. */
+const origin = z
+  .string()
+  .refine(
+    (value) =>
+      URL.canParse(value) &&
+      new URL(value).origin === value &&
+      ['http:', 'https:'].includes(new URL(value).protocol),
+  );
+
 const environment = z.object({
   // Only local demo and test runs exist so far. Anything else must fail at startup.
   QR_MODE: z.literal('local'),
-  QR_DEMO_DATABASE: z
-    .string()
-    .refine((value) => URL.canParse(value) && /^postgres(ql)?:$/.test(new URL(value).protocol)),
+  QR_DEMO_DATABASE: postgresUrl,
+  QR_STAFF_DATABASE: postgresUrl,
+  QR_PANEL_ORIGIN: origin,
+  QR_STAFF_COOKIE_INSECURE: z.literal('1').optional(),
   PORT: z.coerce.number().int().min(1).max(65535).default(3180),
   // Multiplies every rate limit. The local lab raises it because all browsers share 127.0.0.1.
   QR_RATE_LIMIT_FACTOR: z.coerce.number().min(0.01).max(1000).default(1),
@@ -105,7 +173,25 @@ const scaled = (bucket: BucketConfig, factor: number): BucketConfig =>
     perMinute: Math.max(1, Math.round(bucket.perMinute * factor)),
   });
 
+/** Refuses the local-only settings outside local mode (production in particular). */
+export function refuseLocalOnly(env: Readonly<Record<string, string | undefined>>): void {
+  if (env.QR_MODE === 'local') return;
+  const present = LOCAL_ONLY_VARIABLES.filter((name) => env[name] !== undefined);
+  if (present.length) throw new ConfigError(present, 'local mode only');
+}
+
+const databaseLimits = (url: string): DatabaseConfig =>
+  Object.freeze({
+    url,
+    poolMax: 10,
+    connectionTimeoutMs: 4000,
+    statementTimeoutMs: 5000,
+    lockTimeoutMs: 2000,
+    idleInTransactionTimeoutMs: 15000,
+  });
+
 export function loadConfig(env: Readonly<Record<string, string | undefined>>): AppConfig {
+  refuseLocalOnly(env);
   const result = environment.safeParse(env);
   if (!result.success) {
     throw new ConfigError([...new Set(result.error.issues.map((i) => String(i.path[0])))]);
@@ -114,20 +200,25 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): A
   // Pinning proxy addresses without a secret would silently trust nobody.
   if (result.data.QR_TRUST_PROXY_ADDRESSES && !result.data.QR_TRUST_PROXY_SECRET)
     throw new ConfigError(['QR_TRUST_PROXY_ADDRESSES'], 'requires QR_TRUST_PROXY_SECRET');
+  const panelOrigin = result.data.QR_PANEL_ORIGIN;
+  const insecure = result.data.QR_STAFF_COOKIE_INSECURE === '1';
+  const panel = new URL(panelOrigin);
+  // A Secure cookie needs an https panel; plain http is for a panel on this machine only.
+  if (insecure && !(panel.protocol === 'http:' && LOOPBACK_HOSTS.has(panel.hostname)))
+    throw new ConfigError(
+      ['QR_STAFF_COOKIE_INSECURE'],
+      'requires an http loopback QR_PANEL_ORIGIN',
+    );
+  if (!insecure && panel.protocol !== 'https:')
+    throw new ConfigError(['QR_PANEL_ORIGIN'], 'must be https unless QR_STAFF_COOKIE_INSECURE=1');
   const d = RATE_LIMIT_DEFAULTS;
+  const a = ADMIN_LIMIT_DEFAULTS;
   return Object.freeze({
     mode: 'local',
     host: '127.0.0.1',
     port,
     bodyLimit: ORDER_BODY_LIMIT_BYTES,
-    database: Object.freeze({
-      url,
-      poolMax: 10,
-      connectionTimeoutMs: 4000,
-      statementTimeoutMs: 5000,
-      lockTimeoutMs: 2000,
-      idleInTransactionTimeoutMs: 15000,
-    }),
+    database: databaseLimits(url),
     rateLimits: Object.freeze({
       sessionPerClient: scaled(d.sessionPerClient, factor),
       sessionPerPoint: scaled(d.sessionPerPoint, factor),
@@ -144,6 +235,22 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): A
           .map((entry) => entry.trim())
           .filter(Boolean),
       ),
+    }),
+    staff: Object.freeze({
+      database: databaseLimits(result.data.QR_STAFF_DATABASE),
+      panelOrigin,
+      cookie: Object.freeze(
+        insecure ? { name: 'qr-staff', secure: false } : { name: '__Host-qr-staff', secure: true },
+      ),
+      derivations: Object.freeze({ concurrency: 2, queue: 16 }),
+      limits: Object.freeze({
+        // The lab factor only widens the per-address buckets: every lab browser is 127.0.0.1.
+        loginPerClient: scaled(a.loginPerClient, factor),
+        loginPerAccountClient: a.loginPerAccountClient,
+        loginPerAccount: a.loginPerAccount,
+        adminPerClient: scaled(a.adminPerClient, factor),
+        maxKeys: a.maxKeys,
+      }),
     }),
   });
 }

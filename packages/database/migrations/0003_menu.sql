@@ -25,7 +25,7 @@ CREATE TRIGGER touch BEFORE UPDATE ON products FOR EACH ROW EXECUTE FUNCTION tou
 CREATE TRIGGER version BEFORE INSERT OR UPDATE ON products
   FOR EACH ROW EXECUTE FUNCTION next_row_version();
 ALTER TABLE products ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
-CREATE POLICY tenant_scope ON products USING (tenant_id = current_tenant());
+CREATE POLICY tenant_scope ON products USING (tenant_id = (SELECT current_tenant()));
 
 CREATE TABLE menus (
   tenant_id uuid NOT NULL REFERENCES tenants (id),
@@ -43,7 +43,7 @@ CREATE TRIGGER touch BEFORE UPDATE ON menus FOR EACH ROW EXECUTE FUNCTION touch_
 CREATE TRIGGER version BEFORE INSERT OR UPDATE ON menus
   FOR EACH ROW EXECUTE FUNCTION next_row_version();
 ALTER TABLE menus ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
-CREATE POLICY tenant_scope ON menus USING (tenant_id = current_tenant());
+CREATE POLICY tenant_scope ON menus USING (tenant_id = (SELECT current_tenant()));
 
 CREATE TABLE menu_sections (
   tenant_id uuid NOT NULL,
@@ -65,7 +65,7 @@ CREATE TRIGGER touch BEFORE UPDATE ON menu_sections
 CREATE TRIGGER version BEFORE INSERT OR UPDATE ON menu_sections
   FOR EACH ROW EXECUTE FUNCTION next_row_version();
 ALTER TABLE menu_sections ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
-CREATE POLICY tenant_scope ON menu_sections USING (tenant_id = current_tenant());
+CREATE POLICY tenant_scope ON menu_sections USING (tenant_id = (SELECT current_tenant()));
 
 -- A product appears at most once per menu, so a product id identifies one price in one menu.
 CREATE TABLE menu_items (
@@ -93,7 +93,7 @@ CREATE TRIGGER touch BEFORE UPDATE ON menu_items FOR EACH ROW EXECUTE FUNCTION t
 CREATE TRIGGER version BEFORE INSERT OR UPDATE ON menu_items
   FOR EACH ROW EXECUTE FUNCTION next_row_version();
 ALTER TABLE menu_items ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
-CREATE POLICY tenant_scope ON menu_items USING (tenant_id = current_tenant());
+CREATE POLICY tenant_scope ON menu_items USING (tenant_id = (SELECT current_tenant()));
 
 -- Product options and set menus (docs/menu-secenekleri.md). An option group ("Süt seçimi",
 -- "Pişirme derecesi", "İçecek seçimi") is tenant-wide and linked to any number of products; its
@@ -123,7 +123,7 @@ CREATE TRIGGER touch BEFORE UPDATE ON option_groups
 CREATE TRIGGER version BEFORE INSERT OR UPDATE ON option_groups
   FOR EACH ROW EXECUTE FUNCTION next_row_version();
 ALTER TABLE option_groups ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
-CREATE POLICY tenant_scope ON option_groups USING (tenant_id = current_tenant());
+CREATE POLICY tenant_scope ON option_groups USING (tenant_id = (SELECT current_tenant()));
 
 CREATE TABLE option_choices (
   tenant_id uuid NOT NULL,
@@ -152,7 +152,7 @@ CREATE TRIGGER touch BEFORE UPDATE ON option_choices
 CREATE TRIGGER version BEFORE INSERT OR UPDATE ON option_choices
   FOR EACH ROW EXECUTE FUNCTION next_row_version();
 ALTER TABLE option_choices ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
-CREATE POLICY tenant_scope ON option_choices USING (tenant_id = current_tenant());
+CREATE POLICY tenant_scope ON option_choices USING (tenant_id = (SELECT current_tenant()));
 
 -- Which groups a product offers, in display order (ties broken by group id).
 CREATE TABLE product_option_groups (
@@ -171,7 +171,7 @@ CREATE INDEX product_option_groups_group ON product_option_groups (tenant_id, gr
 CREATE TRIGGER version BEFORE INSERT OR UPDATE ON product_option_groups
   FOR EACH ROW EXECUTE FUNCTION next_row_version();
 ALTER TABLE product_option_groups ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
-CREATE POLICY tenant_scope ON product_option_groups USING (tenant_id = current_tenant());
+CREATE POLICY tenant_scope ON product_option_groups USING (tenant_id = (SELECT current_tenant()));
 
 -- One menu's view of a choice: a branch price or "oat milk is out" at one branch. NULL means no
 -- override for that field; a row overriding nothing is refused.
@@ -197,7 +197,7 @@ CREATE TRIGGER touch BEFORE UPDATE ON menu_choice_overrides
 CREATE TRIGGER version BEFORE INSERT OR UPDATE ON menu_choice_overrides
   FOR EACH ROW EXECUTE FUNCTION next_row_version();
 ALTER TABLE menu_choice_overrides ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
-CREATE POLICY tenant_scope ON menu_choice_overrides USING (tenant_id = current_tenant());
+CREATE POLICY tenant_scope ON menu_choice_overrides USING (tenant_id = (SELECT current_tenant()));
 
 -- The most specific binding to a menu that is not archived wins: point, then area, then branch.
 CREATE TABLE menu_bindings (
@@ -225,4 +225,4 @@ CREATE INDEX menu_bindings_point ON menu_bindings (tenant_id, point_id) WHERE po
 CREATE TRIGGER version BEFORE INSERT OR UPDATE ON menu_bindings
   FOR EACH ROW EXECUTE FUNCTION next_row_version();
 ALTER TABLE menu_bindings ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
-CREATE POLICY tenant_scope ON menu_bindings USING (tenant_id = current_tenant());
+CREATE POLICY tenant_scope ON menu_bindings USING (tenant_id = (SELECT current_tenant()));

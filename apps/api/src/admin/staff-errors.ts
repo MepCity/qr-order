@@ -1,0 +1,62 @@
+import { can, type StaffAction } from '@qr/domain';
+import { ApiError, forbidden, notFound } from '../errors.js';
+import type { StaffContext } from './staff-database.js';
+
+/**
+ * The permission check every admin route makes before its first statement: a selected tenant
+ * (403 TENANT_REQUIRED) and a role that may perform `action` there (403 PERMISSION_DENIED). The
+ * database checks again with its own policies; this gives the caller a clear answer first.
+ */
+export function requirePermission(context: StaffContext, action: StaffAction): void {
+  if (context.tenantId === null) throw forbidden('TENANT_REQUIRED');
+  if (!can(context.role, action)) throw forbidden('PERMISSION_DENIED');
+}
+
+/** Constraint names the staff API turns into specific answers. */
+const KNOWN_CONSTRAINTS: Readonly<Record<string, ApiError>> = {
+  memberships_last_owner: new ApiError(409, 'LAST_OWNER'),
+  memberships_not_self: new ApiError(403, 'PERMISSION_DENIED'),
+  memberships_owner_by_owner: new ApiError(403, 'PERMISSION_DENIED'),
+};
+
+interface DatabaseError {
+  readonly code: string;
+  readonly constraint?: string;
+}
+
+const isDatabaseError = (error: unknown): error is DatabaseError =>
+  typeof error === 'object' &&
+  error !== null &&
+  typeof (error as { code?: unknown }).code === 'string' &&
+  /^[0-9A-Z]{5}$/.test((error as { code: string }).code);
+
+/**
+ * The single SQLSTATE → HTTP mapping of the staff pool (StaffDatabase.withStaff applies it):
+ * - a known constraint name: its own answer (KNOWN_CONSTRAINTS);
+ * - 42501 insufficient_privilege, which row policies and missing grants raise: 403;
+ * - other integrity violations (class 23: unique, check, foreign key, exclusion): 409 CONFLICT;
+ * - data exceptions (class 22: bad value, out of range): 400 INVALID_REQUEST;
+ * - serialization failure, deadlock, lock not available: 409 TRY_AGAIN with Retry-After 1.
+ * Anything else stays as it is and becomes 500 INTERNAL.
+ */
+export function staffError(error: unknown): unknown {
+  if (!isDatabaseError(error)) return error;
+  const known = error.constraint === undefined ? undefined : KNOWN_CONSTRAINTS[error.constraint];
+  if (known) return new ApiError(known.status, known.code);
+  if (error.code === '42501') return forbidden('PERMISSION_DENIED');
+  if (error.code.startsWith('23')) return new ApiError(409, 'CONFLICT');
+  if (error.code.startsWith('22')) return new ApiError(400, 'INVALID_REQUEST');
+  if (['40001', '40P01', '55P03'].includes(error.code))
+    return new ApiError(409, 'TRY_AGAIN', undefined, 1);
+  return error;
+}
+
+/**
+ * The answer to a write that names a row and its version (`UPDATE … WHERE id = $1 AND version =
+ * $2`): nothing to do when one row changed; otherwise 412 VERSION_MISMATCH when the row is still
+ * there (`exists`, checked by the caller in the same transaction), else 404 NOT_FOUND.
+ */
+export function expectOneRow(rowCount: number | null, exists: boolean): void {
+  if (rowCount === 1) return;
+  throw exists ? new ApiError(412, 'VERSION_MISMATCH') : notFound('NOT_FOUND');
+}
