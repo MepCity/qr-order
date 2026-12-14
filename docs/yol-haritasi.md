@@ -13,7 +13,7 @@ Aşamalar teknik bağımlılık sırasına göre dizilmiştir. Her aşama, kabul
 | D     | Kimlik ve yönetim: personel hesapları, roller, denetim kaydı, işletme paneli (menü, masa, oda, QR, kurallar)                                 | Tamamlandı (`64ec13f`) |
 | E     | Operasyon: açık adisyon, mutfak ve bar ekranı, sipariş durumu, garson çağırma, canlı güncelleme (aşağıda 3)                                  | Tamamlandı (`517e729`) |
 | F     | Tasarım: tema sınırı, tasarım sistemi, nihai görsel yön, görsel hakları, performans ve erişilebilirlik bütçeleri                             | Bekliyor               |
-| G     | Tahsilat: sağlayıcı arayüzü, simülatör, iyzico ve PayTR test ortamı, iade, hesap bölme, mutabakat (aşağıda 4)                                | Bekliyor               |
+| G     | Tahsilat: sağlayıcı arayüzü, simülatör, iyzico ve PayTR test ortamı, iade, hesap bölme, mutabakat (aşağıda 4)                                | Sürüyor                |
 | H     | Otel ve mali bağlantılar: konaklama doğrulaması, oda hesabı, otel ve kasa yazılımı arayüzleri, yazarkasa adımı, simülatörler (aşağıda 5)     | Bekliyor               |
 | I     | Üretim hazırlığı: izleme, yedekleme, yük testi, dağıtım, sızma testi, platform yönetimi, pilot                                               | Bekliyor               |
 

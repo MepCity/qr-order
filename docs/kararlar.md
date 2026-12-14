@@ -257,3 +257,23 @@ Canlı akış her okumasında `identity.enter_staff` çağırıyordu; bu, oturum
 ## 49 · Akış okumaları süreç başına sınırlı bir kapıdan geçer
 
 Bir bildirim şubenin bütün akışlarını aynı anda uyandırıyordu; her biri personel havuzundan (10 bağlantı) bağlantı alıyordu. Yoğun bir anda 50 pano havuzu doldurup gerçek personel isteklerini bekletebilirdi. Karar: bütün akış okumaları API süreci başına 3 eşzamanlı okumalık bir kapıdan (`StreamGate`, ilk gelen ilk) geçer, böylece havuzun en az 7 bağlantısı yönetim isteklerine kalır. Bir şubenin bildirimleri 150 ms pencerede birleşir; abone başına bekleyen uyandırmalar tek okumaya iner; `LISTEN` yeniden bağlanınca bütün akışlar 1 saniyelik rastgele bir aralığa yayılarak okur. Okuma sonuçları aboneler arasında paylaşılmaz: her okuma kendi oturumunun denetimiyle yapılır (akış satırı yalnız kimlik taşır, paylaşmanın kazancı küçük, oturum başına denetimden vazgeçmenin bedeli büyük). Sınırlar süreç başınadır: oturum 4, işletme 50, toplam 500 akış; N süreçte N katı. Kapıda bekleyen okuma 48'deki 70 saniyelik sınıra sayılır.
+
+## 50 · Misafir masanın hesabını toplam olarak görür, kalem olarak yalnız kendininkini
+
+Kalkarken ödemede misafirin masanın tamamını ödeyebilmesi için borcu bilmesi gerekir; E'deki karar ise misafire başkasının turunu göstermiyordu ve `AUTO` ziyarete katılan bir yabancı her şeyi görmemeli. Karar: ödeme ekranı misafirin kendi turlarını kalem kalem, masadaki diğer siparişleri tek satırda toplam tutar olarak gösterir. Kapsam seçenekleri: yalnız kendi siparişleri, masanın tamamı, tutar girme.
+
+## 51 · Sağlayıcının gizli anahtarı internete açık süreçte durmaz
+
+Ödeme oturumu açmak ve bildirimi doğrulamak işyerinin gizli anahtarını ister. Anahtar API sürecinde dursaydı, o süreci ele geçiren "ödendi" üretebilirdi. Karar: sağlayıcıyla yalnız ayrı ödeme hizmeti (`qr_payments`) konuşur ve özel anahtarı yalnız o tutar. API ödeme isteğini yazar ve bildirimi ham olarak kaydeder (`qr_hooks`, imza doğrulamaz); yönetim paneli kimlik bilgisini açık anahtarla mühürleyip yazar ve geri okuyamaz. Ödeme başlatma bu yüzden eşzamansızdır. Ödeme tabloları giriş yapamayan `qr_ledger` rolüne aittir.
+
+## 52 · Ödenebilir borç tek işlevden okunur; tahsil o anki borçla sınırlıdır
+
+`round_due` bekleyen ön ödemeli turda sıfır döner ve eksi olabilir; ayırma ve tahsil bunu doğrudan kullanırsa ön ödeme hiç başlamaz, eksi borçlu tur başkasının borcunu düşürür. Karar: `round_payable` tek kaynaktır. Tahsil satırı `min(ayırma, o anki round_payable)` kadardır; artan her kuruş dağıtılmamış kalır ve otomatik iade kaydına dönüşür. Geç gelen tahsil yalnız ödemenin özgün kapsamındaki turlara yazılır. İade yalnız iade borcu (`−round_due`) kadar yapılabilir; önce kalem iptal edilir.
+
+## 53 · Belirsiz iade yeniden gönderilmez
+
+Zaman aşımına uğrayan iade isteği başarısız sayılıp yeniden gönderilirse para iki kez iade edilebilir; sağlayıcıların yineleme anahtarını desteklediği varsayılamaz. Karar: belirsiz sonuç `UNKNOWN` durumudur, önce sağlayıcıya sorulur; yeni iade yalnız kesin retten sonra açılır. Bekleyen ve belirsiz iadeler borç hesabında gönderilmiş sayılır.
+
+## 54 · Gerçek sağlayıcı uyarlamaları test ortamı kimlik bilgisini bekler; bahşiş ertelendi
+
+Belgeden yazılıp kendi örnek yanıtlarımızla sınanan bir iyzico ya da PayTR uyarlaması çalıştığını kanıtlamaz ve zorunlu alıcı alanları (kişisel veri) sözleşmeyle netleşir. Karar: G aşaması simülatörle tamamlanır; G4 (gerçek uyarlamalar) işletme sahibinin test hesabı açmasını bekler. Bahşiş, sağlayıcıdaki sepet kalemi ve iade sırası soruları netleşene kadar kapsam dışıdır.
