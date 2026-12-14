@@ -122,7 +122,7 @@ Kritik bulgu yok. Ziyaret açma yarışı, harcama limiti yarışı, yol izin li
 | No  | Önem | Bulgu                                                                                          | Çözüm                                   | Aşama | Durum               |
 | --- | ---- | ---------------------------------------------------------------------------------------------- | --------------------------------------- | ----- | ------------------- |
 | Q1  | D    | Yeni testlerin düzeltme olmadan kaldığı sistematik olarak gösterilmedi (P5 yarış testi dahil). | Seçili testler için mutasyon denemesi.  | C     | Kapandı (`1bf644c`) |
-| Q2  | D    | Sahip rolü `qr_directory` rolüne geçebiliyor.                                                  | Rol ayrımı personel API'siyle birlikte. | D     | Açık                |
+| Q2  | D    | Sahip rolü `qr_directory` rolüne geçebiliyor.                                                  | Rol ayrımı personel API'siyle birlikte. | D     | Kapandı (`a92b437`) |
 
 ## C1 incelemesi (`c0d78d6`)
 
@@ -188,6 +188,20 @@ Bağımsız Opus incelemesi (`33a8c09`, `e2cff62`, `3620b6e`) ve mutasyon deneme
 | N9  | D    | Aynı noktanın iki QR bağlantısı tarayıcıda iki ayrı depolama yuvası açar; sekme kilidi ve kayıt listesi bunları kapsamaz (sunucu koruması geçerli). | Yuva nokta kimliğinden türetilir.                                            | E     | Açık                |
 | N10 | D    | Yinelemeyle fiş alan ikinci oturum `GET /orders/{id}` ile 404 alır.                                                                                 | Sipariş durumu sorgusu ziyaret kapsamında tasarlanır.                        | E     | Açık                |
 | N11 | D    | "Başka sekmede onay bekliyor" iletisi yalnız gönderme anında gösterilir; vekilin parçalı gövde denetimi tek okumanın sınırı aşmadığını varsayar.    | İleti açılışta da gösterilir; vekil denetimi yük testinde sınanır.           | F, I  | Açık                |
+
+## K1 kimlik çekirdeği (`a92b437`, 14 Aralık 2026)
+
+Bağımsız Opus incelemesi commit öncesinde yapıldı. Yüksek bulgu (sahip rolünün kimlik işlevlerinin yardımcılarını değiştirebilmesi) ve orta bulgular aynı commit içinde kapatıldı: kimlik nesneleri `qr_identity` rolüne ait ayrı şemada, saklanan değer türetilmiş anahtarın özeti, veritabanı içinde deneme yavaşlatması, önek bazlı istek koruması, hesap kilitlemeye dönüşmeyen giriş sınırı, sabit sahte parametreler.
+
+| No  | Önem | Bulgu                                                                                                                                                                                                   | Çözüm                                                                                                                     | Aşama | Durum |
+| --- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ----- | ----- |
+| K1  | O    | İki adımlı doğrulama (TOTP) yok.                                                                                                                                                                        | `OWNER` için zorunlu.                                                                                                     | I     | Açık  |
+| K2  | O    | Sahip rolü pencere kapalıyken de `TRUNCATE` ile denetim kaydı bırakmadan silebilir, `public` tablolarına doğrudan yazabilir ve `public` işlevlerini değiştirebilir (kimlik doğrulayıcılarına erişemez). | Üretimde sahip rolünün parolası uygulamaya verilmez; göç ayrı bir işlem hattında çalışır. Dağıtım tasarımında ele alınır. | I     | Açık  |
+| K3  | D    | Giriş ve yönetim hız sınırları süreç belleğinde (P7 ile aynı kök).                                                                                                                                      | Paylaşılan sayaç.                                                                                                         | I     | Açık  |
+| K4  | D    | `auth_events` ve `audit_log` için saklama süresi yok.                                                                                                                                                   | Saklama ve arşiv kuralı.                                                                                                  | I     | Açık  |
+| K5  | D    | Günlük testi `auto_explain`, `pgaudit` ve süper kullanıcı oturum ayarlarını kapsamıyor.                                                                                                                 | Dağıtım provasında sunucu ayarı denetimi.                                                                                 | I     | Açık  |
+| K6  | D    | Yönetim akışı için tarayıcı testi yok.                                                                                                                                                                  | Panel ile birlikte (K5 adımı).                                                                                            | D     | Açık  |
+| K7  | D    | Platform operatörü rolü ve işletme askıya alma tanımlı değil; işletme açılışı komut satırıyla.                                                                                                          | Ayrı rol ve giriş yolu.                                                                                                   | I     | Açık  |
 
 ## Dış denetim (`a91ada8`, 14 Aralık 2026)
 
