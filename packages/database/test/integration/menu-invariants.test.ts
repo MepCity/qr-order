@@ -637,5 +637,6 @@ describe('product name search', () => {
     expect(found.plan).not.toContain('Seq Scan on products');
     expect(found.rows).toEqual(['kola']);
     expect(found.turkish).toEqual(['tea']);
-  });
+    // 6000 inserts through the product triggers: slow on a small CI runner.
+  }, 60_000);
 });
