@@ -62,7 +62,8 @@ export function useShoppingPay(
     // Shown once per payment, when no sheet is open: the guest decides to continue or cancel
     // (never sent to the provider again without asking).
     if (!activePayment || panel !== null || prompted.current === activePayment.id) return;
-    if (phase !== 'resume' && phase !== 'pending' && phase !== 'cancelling') return;
+    if (phase !== 'resume' && phase !== 'pending' && phase !== 'refused' && phase !== 'cancelling')
+      return;
     prompted.current = activePayment.id;
     const prepaid = activePayment.scope === 'ROUND' && activePayment.roundId === receiptId;
     if (!prepaid) refreshBill();

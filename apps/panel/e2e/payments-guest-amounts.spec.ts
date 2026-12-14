@@ -1,7 +1,14 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
-import { captureStart, openBill, payButtonAmount } from './guest-pay-helpers';
-import { minorFromTurkish, placeGuestOrder } from './ops-helpers';
+import {
+  captureStart,
+  expectPayButtonAmount,
+  expectReadablePayButtons,
+  expectShownMinor,
+  openBill,
+  payButtonAmount,
+} from './guest-pay-helpers';
+import { placeGuestOrder } from './ops-helpers';
 import {
   completeOnSimulator,
   openGuestContext,
@@ -36,6 +43,7 @@ test.describe('Online payments — guest amounts', () => {
       await guestA.page.getByTestId('back-to-menu').click();
       const orderB = await placeGuestOrder(guestB.page, pt.guestUrl, { products: ['espresso'] });
       await guestB.page.getByTestId('back-to-menu').click();
+      await expectReadablePayButtons(guestB.page);
       const combined = orderA.totalMinor + orderB.totalMinor;
       const typed = 1250; // "12,5": above the 10,00 minimum (setupOnlinePoint)
 
@@ -66,7 +74,7 @@ test.describe('Online payments — guest amounts', () => {
       await input.fill('12,5');
       await input.blur();
       await expect(guestA.page.getByTestId('bill-custom-error')).toHaveCount(0);
-      expect(await payButtonAmount(guestA.page)).toBe(typed);
+      await expectPayButtonAmount(guestA.page, typed);
       const started = await captureStart(guestA.page, () =>
         guestA.page.getByTestId('bill-pay-submit').click(),
       );
@@ -78,13 +86,11 @@ test.describe('Online payments — guest amounts', () => {
       // While A is on the provider page, B sees the hold: owed stays, what can be paid drops.
       await openBill(guestB.page);
       await expect(guestB.page.getByTestId('bill-in-progress')).toBeVisible({ timeout: 15_000 });
-      expect(
-        minorFromTurkish(await guestB.page.getByTestId('bill-table-payable').innerText()),
-      ).toBe(combined);
+      await expectShownMinor(guestB.page, 'bill-table-payable', combined);
       await guestB.page.getByTestId('bill-scope-table').check();
-      expect(await payButtonAmount(guestB.page)).toBe(combined - typed);
+      await expectPayButtonAmount(guestB.page, combined - typed);
       await guestB.page.getByTestId('bill-scope-own').check();
-      expect(await payButtonAmount(guestB.page)).toBe(orderB.totalMinor);
+      await expectPayButtonAmount(guestB.page, orderB.totalMinor);
       await guestB.page.getByTestId('bill-scope-custom').check();
       await expect(guestB.page.getByTestId('bill-custom-input')).toHaveValue(
         trInput(combined - typed),
@@ -161,7 +167,7 @@ test.describe('Online payments — guest amounts', () => {
       await retried;
       await expect(stale).toBeVisible();
       await guestB.page.getByTestId('bill-scope-table').check();
-      expect(await payButtonAmount(guestB.page)).toBe(orderA.totalMinor + orderB.totalMinor);
+      await expectPayButtonAmount(guestB.page, orderA.totalMinor + orderB.totalMinor);
       const orderA2 = await placeGuestOrder(guestA.page, pt.guestUrl, {
         products: ['espresso'],
         navigate: false,

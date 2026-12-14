@@ -62,13 +62,25 @@ export const paymentListQuery = branchLedgerListQuery.extend({
   visitId: uuidField,
 });
 
-export const findingsListQuery = z.strictObject({
-  limit: limitField,
-  cursor: cursorField,
-  paymentId: uuidField,
-  branchId: uuidField,
-  day: businessDaySchema.optional(),
-});
+/**
+ * `level=account`: only the findings about the account alone (no branch), every day; it takes no
+ * `paymentId`, `branchId` or `day`.
+ */
+export const findingsListQuery = z
+  .strictObject({
+    limit: limitField,
+    cursor: cursorField,
+    paymentId: uuidField,
+    branchId: uuidField,
+    day: businessDaySchema.optional(),
+    level: z.literal('account').optional(),
+  })
+  .refine(
+    (q) =>
+      q.level === undefined ||
+      (q.paymentId === undefined && q.branchId === undefined && q.day === undefined),
+    { path: ['level'], message: 'takes no paymentId, branchId or day' },
+  );
 
 export interface LedgerCursorPosition {
   readonly createdAt: string;

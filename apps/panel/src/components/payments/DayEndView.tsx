@@ -12,7 +12,9 @@ import { useBranchSelection } from '../operations/use-branch-selection';
 import { useSession } from '../PanelShell';
 import ui from '../ui.module.css';
 import { DayEndSummary } from './DayEndSummary';
-import { FindingsSection } from './FindingsSection';
+import { FindingsSection, type FindingsScope } from './FindingsSection';
+
+const ACCOUNT_SCOPE: FindingsScope = { kind: 'account' };
 
 export function DayEndView() {
   const { i18n } = useI18n();
@@ -157,11 +159,13 @@ export function DayEndView() {
       {report && (
         <FindingsSection
           key={`${report.branchId}:${report.businessDay}`}
-          branchId={report.branchId}
-          day={report.businessDay}
+          scope={{ kind: 'branch', branchId: report.branchId, day: report.businessDay }}
           canResolve={canResolve}
         />
       )}
+
+      {/* The account's own findings (no branch): the same for every branch and day (Y-1). */}
+      <FindingsSection scope={ACCOUNT_SCOPE} canResolve={canResolve} />
     </div>
   );
 }

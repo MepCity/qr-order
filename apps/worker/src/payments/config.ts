@@ -21,6 +21,12 @@ export interface PaymentsConfig {
   readonly hookBase: string;
   /** The simulator's origin (local mode only); its adapter is registered only then. */
   readonly simulatorOrigin: string | null;
+  /**
+   * Whether the simulator adapter claims refund lookups (QR_SIMULATOR_REFUND_LOOKUP, `on` by
+   * default; `off` only with a simulator): off plays an adapter that cannot look refunds up, so
+   * an UNKNOWN refund goes to staff at once (decision 60, REFUND_UNRESOLVED).
+   */
+  readonly simulatorRefundLookup: boolean;
   readonly batchSize: number;
   readonly leaseSeconds: number;
   readonly concurrency: number;
@@ -82,6 +88,10 @@ export function loadPaymentsConfig(
   const simulatorRaw = env.QR_SIMULATOR_ORIGIN;
   const simulatorOrigin = simulatorRaw ? origin(simulatorRaw, local, true) : null;
   if (simulatorRaw && (!local || !simulatorOrigin)) bad.push('QR_SIMULATOR_ORIGIN');
+  const lookupRaw = env.QR_SIMULATOR_REFUND_LOOKUP;
+  if (lookupRaw !== undefined && (!simulatorRaw || (lookupRaw !== 'on' && lookupRaw !== 'off')))
+    bad.push('QR_SIMULATOR_REFUND_LOOKUP');
+  const simulatorRefundLookup = lookupRaw !== 'off';
   const number = (name: string, fallback: number, min: number, max: number) => {
     const value = positiveInteger(env, name, fallback);
     if (value === undefined || value < min || value > max) {
@@ -124,5 +134,13 @@ export function loadPaymentsConfig(
   if (worst + 2 * LEASE_MARGIN_MS > settings.leaseSeconds * 1000)
     bad.push('QR_PAYMENTS_LEASE_SECONDS');
   if (bad.length || !url || !returnBase || !hookBase) throw new PaymentsConfigError(bad);
-  return { databaseUrl: url, keys, returnBase, hookBase, simulatorOrigin, ...settings };
+  return {
+    databaseUrl: url,
+    keys,
+    returnBase,
+    hookBase,
+    simulatorOrigin,
+    simulatorRefundLookup,
+    ...settings,
+  };
 }

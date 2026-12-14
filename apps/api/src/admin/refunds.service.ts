@@ -1,6 +1,6 @@
 import type { PoolClient } from 'pg';
 import { notFound } from '../errors.js';
-import { beginCreate, parseIdempotencyKey } from './idempotency.js';
+import { beginCreate, requireIdempotencyKey } from './idempotency.js';
 import { branchLedgerListQuery, ledgerPage } from './ledger-pages.js';
 import { callOp, type VersionedEntity } from './operations-validation.js';
 import type { Page } from './pagination.js';
@@ -59,7 +59,7 @@ export class AdminRefundsService {
       const paymentId = parseUuid(rawPaymentId);
       const expectedVersion = parseIfMatch(ifMatch);
       const input = parseAdmin(requestRefundBody, rawBody);
-      const key = parseIdempotencyKey(rawKey);
+      const key = requireIdempotencyKey(rawKey);
       const request = await beginCreate(db, tenantId, 'refunds', key, {
         params: { paymentId },
         body: input,
@@ -90,7 +90,7 @@ export class AdminRefundsService {
       const roundId = parseUuid(rawRoundId);
       const expectedVersion = parseIfMatch(ifMatch);
       const input = parseAdmin(manualRefundBody, rawBody);
-      const key = parseIdempotencyKey(rawKey);
+      const key = requireIdempotencyKey(rawKey);
       const request = await beginCreate(db, tenantId, 'manual-refunds', key, {
         params: { roundId },
         body: input,

@@ -54,12 +54,31 @@ export function findingKindLabelKey(kind: FindingKind): MessageKey {
   return FINDING_KIND_LABELS[kind];
 }
 
-/** A finding staff act on by resolving its refund by hand (decision 60). */
-export function findingNeedsResolution(finding: {
+/** What the finding helpers read: its kind, its refund and that refund's state now. */
+interface FindingRefund {
   readonly kind: FindingKind;
   readonly refundId: string | null;
-}): finding is { readonly kind: 'REFUND_UNRESOLVED'; readonly refundId: string } {
-  return finding.kind === 'REFUND_UNRESOLVED' && finding.refundId !== null;
+  readonly refundState: RefundState | null;
+}
+
+/** A finding staff act on by resolving its refund by hand (decision 60): still UNKNOWN. */
+export function findingNeedsResolution(
+  finding: FindingRefund,
+): finding is FindingRefund & { readonly kind: 'REFUND_UNRESOLVED'; readonly refundId: string } {
+  return (
+    finding.kind === 'REFUND_UNRESOLVED' &&
+    finding.refundId !== null &&
+    finding.refundState === 'UNKNOWN'
+  );
+}
+
+/** A REFUND_UNRESOLVED finding whose refund is settled now (by staff or the provider). */
+export function findingClosed(finding: FindingRefund): boolean {
+  return (
+    finding.kind === 'REFUND_UNRESOLVED' &&
+    finding.refundState !== null &&
+    finding.refundState !== 'UNKNOWN'
+  );
 }
 
 /** Why the refund control is unavailable, as the API reports it. */

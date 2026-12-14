@@ -50,6 +50,8 @@ export const trPay = {
   'bill.resumeContinue': 'Ödemeye devam et',
   'bill.pendingBody': 'Ödeme sonucu bekleniyor.',
   'bill.pendingSlow': 'Sonuç gecikiyor; personele sorabilirsiniz.',
+  'bill.redirectRefused':
+    'Ödeme sayfası bu cihazda güvenli biçimde açılamıyor. Ödemeden vazgeçip personele ödeyebilirsiniz.',
   'bill.cancelRequested': 'Vazgeçme isteğiniz iletildi; sonuç ödeme kuruluşundan bekleniyor.',
   'bill.cancelSlow': 'Vazgeçmenin sonucu gecikiyor; personele sorabilirsiniz.',
 

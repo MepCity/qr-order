@@ -21,6 +21,20 @@ export function parseIdempotencyKey(header: string | undefined): string | undefi
   return result.data;
 }
 
+/**
+ * Parses a mandatory `Idempotency-Key` header (refund requests: a lost answer must never become a
+ * second refund). Missing: 400 INVALID_REQUEST naming the header.
+ */
+export function requireIdempotencyKey(header: string | undefined): string {
+  const key = parseIdempotencyKey(header);
+  if (key === undefined) {
+    throw new ApiError(400, 'INVALID_REQUEST', {
+      fields: [{ field: 'Idempotency-Key', reason: 'required' }],
+    });
+  }
+  return key;
+}
+
 /** The outcome of a key: nothing to replay (create, then `record`), or the row to answer with. */
 export interface CreateRequest {
   /** The resource id an earlier request with this key and this digest created. */

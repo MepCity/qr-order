@@ -138,6 +138,18 @@ describe('payments API — what the screens read', () => {
     expect(byBranch.data.items).toHaveLength(1);
     expect((await get(`findings?branchId=${branch}&day=2001-01-01`)).data.items).toEqual([]);
     expect((await get('findings?day=2026-02-30')).status).toBe(400);
+    expect(byBranch.data.items[0]).toMatchObject({ refundState: null });
+    // The account section (Y-1): the findings without a branch, of every day, and only those.
+    const accountLevel = await get('findings?level=account&limit=100');
+    expect(accountLevel.status).toBe(200);
+    expect(accountLevel.data.items).toHaveLength(3);
+    expect(
+      accountLevel.data.items.every(
+        (f: { kind: string; branchId: string | null }) =>
+          f.kind === 'HOOK_BACKLOG' && f.branchId === null,
+      ),
+    ).toBe(true);
+    expect((await get('findings?level=account', other.ownerCookie)).data.items).toEqual([]);
     // Another tenant sees none of it.
     expect((await get(`findings?paymentId=${pay.data.id}`, other.ownerCookie)).data.items).toEqual(
       [],

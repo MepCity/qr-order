@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import { GUEST_POLL_MAX_MS, guestPollMs, guestRuntime } from './poll-config.mjs';
 
 describe('guest poll interval override (QR_GUEST_POLL_MS)', () => {
@@ -35,5 +36,20 @@ describe('guest runtime settings', () => {
       pollMs: 500,
       localMode: true,
     });
+  });
+});
+
+describe('the lab storefront (M-1)', () => {
+  it('runs in local mode in every lab mode, so the simulator page may be opened', () => {
+    // The lab script is outside this package, so it is loaded in a child Node process.
+    const labEnv = new URL('../../../scripts/lab-env.mjs', import.meta.url).href;
+    const program = `import { labWebEnv } from ${JSON.stringify(labEnv)};
+      process.stdout.write(JSON.stringify(labWebEnv({ NODE_ENV: 'production' }, 'http://127.0.0.1:4180')));`;
+    const env = JSON.parse(
+      execFileSync(process.execPath, ['--input-type=module', '-e', program], { encoding: 'utf8' }),
+    ) as Record<string, string | undefined>;
+    expect(env.QR_MODE).toBe('local');
+    expect(env.QR_API_ORIGIN).toBe('http://127.0.0.1:4180');
+    expect(guestRuntime(env).localMode).toBe(true);
   });
 });

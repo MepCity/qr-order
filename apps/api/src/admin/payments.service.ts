@@ -88,6 +88,8 @@ export interface ReconciliationFindingDto {
   readonly businessDay: string | null;
   readonly details: Readonly<Record<string, unknown>>;
   readonly createdAt: string;
+  /** The state its refund is in now (null without one): a settled refund closes REFUND_UNRESOLVED. */
+  readonly refundState: string | null;
 }
 
 type RawDayReport = Omit<DayReportDto, 'currency'>;
@@ -182,9 +184,15 @@ export class AdminPaymentsService {
       const query = parseAdmin(findingsListQuery, rawQuery);
       return ledgerPage<ReconciliationFindingDto>(
         db,
-        'SELECT ledger.list_findings($1::timestamptz, $2::uuid, $3::integer, $4::uuid, $5::uuid, $6::date) AS r',
+        'SELECT ledger.list_findings($1::timestamptz, $2::uuid, $3::integer, $4::uuid, $5::uuid, $6::date, $7::boolean) AS r',
         query.cursor,
-        [query.limit, query.paymentId ?? null, query.branchId ?? null, query.day ?? null],
+        [
+          query.limit,
+          query.paymentId ?? null,
+          query.branchId ?? null,
+          query.day ?? null,
+          query.level === 'account',
+        ],
       );
     });
   }

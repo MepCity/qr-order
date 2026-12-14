@@ -6,6 +6,7 @@ import {
   buildDayReportCsvUrl,
   FINDING_KIND_LABELS,
   findingKindLabelKey,
+  findingClosed,
   findingNeedsResolution,
   paymentStateLabelKey,
   refundBlockedLabelKey,
@@ -56,10 +57,29 @@ describe('payment helpers', () => {
   });
 
   it('sends only an unresolved refund with a refund id to the resolve dialog', () => {
-    expect(findingNeedsResolution({ kind: 'REFUND_UNRESOLVED', refundId: 'f1' })).toBe(true);
-    expect(findingNeedsResolution({ kind: 'REFUND_UNRESOLVED', refundId: null })).toBe(false);
+    const unknown = 'UNKNOWN' as const;
+    expect(
+      findingNeedsResolution({ kind: 'REFUND_UNRESOLVED', refundId: 'f1', refundState: unknown }),
+    ).toBe(true);
+    expect(
+      findingNeedsResolution({ kind: 'REFUND_UNRESOLVED', refundId: null, refundState: null }),
+    ).toBe(false);
     for (const kind of FINDING_KINDS.filter((k) => k !== 'REFUND_UNRESOLVED')) {
-      expect(findingNeedsResolution({ kind, refundId: 'f1' })).toBe(false);
+      expect(findingNeedsResolution({ kind, refundId: 'f1', refundState: unknown })).toBe(false);
+    }
+  });
+
+  it('closes a REFUND_UNRESOLVED finding once its refund is settled, and only that kind', () => {
+    for (const refundState of ['SUCCEEDED', 'FAILED'] as const) {
+      const settled = { kind: 'REFUND_UNRESOLVED' as const, refundId: 'f1', refundState };
+      expect(findingClosed(settled)).toBe(true);
+      expect(findingNeedsResolution(settled)).toBe(false);
+    }
+    expect(
+      findingClosed({ kind: 'REFUND_UNRESOLVED', refundId: 'f1', refundState: 'UNKNOWN' }),
+    ).toBe(false);
+    for (const kind of FINDING_KINDS.filter((k) => k !== 'REFUND_UNRESOLVED')) {
+      expect(findingClosed({ kind, refundId: 'f1', refundState: 'SUCCEEDED' })).toBe(false);
     }
   });
 });

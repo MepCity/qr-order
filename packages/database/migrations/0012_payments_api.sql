@@ -195,14 +195,18 @@ AS $$
       WHERE (f.tenant_id, f.account_id) = (a.tenant_id, a.id) AND f.kind = 'ACCOUNT_UNUSABLE'))
 $$;
 
--- What staff see of a reconciliation finding (list_findings, payment_detail).
+-- What staff see of a reconciliation finding (list_findings, payment_detail). refundState: the
+-- state its refund is in now (NULL without one), so a REFUND_UNRESOLVED finding whose refund
+-- staff settled (resolve_refund) reads as closed; findings themselves are never changed.
 CREATE FUNCTION ledger.finding_json(f ledger.reconciliation_findings) RETURNS jsonb
 LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp
 AS $$
   SELECT jsonb_build_object('id', f.id, 'kind', f.kind, 'accountId', f.account_id,
     'paymentId', f.payment_id, 'refundId', f.refund_id, 'branchId', f.branch_id,
     'providerRef', f.provider_ref, 'businessDay', f.business_day, 'details', f.details,
-    'createdAt', f.created_at)
+    'createdAt', f.created_at,
+    'refundState', (SELECT r.state FROM ledger.refunds AS r
+      WHERE (r.tenant_id, r.id) = (f.tenant_id, f.refund_id)))
 $$;
 
 -- What the payments service needs back from a write.
@@ -1221,27 +1225,43 @@ $$;
 
 -- Reconciliation findings of the tenant, newest first (payments.read), optionally of one
 -- payment, of one branch (its payment's or refund's, reconciliation_findings_branch) and of one
--- business day; the cursor is the same with or without the filters.
+-- business day, or only those about the account alone (account_level: no branch, every day; the
+-- day-end screen's account section). A finding is on a day by its business_day (a finding that
+-- names a payment or a refund always has one); one without is on the business day of its
+-- created_at in the branch's time zone, so a day filter without a branch matches only findings
+-- with a day. The cursor is the same with or without the filters.
 CREATE FUNCTION ledger.list_findings(before_at timestamptz DEFAULT NULL,
   before_id uuid DEFAULT NULL, page_size integer DEFAULT 50, payment uuid DEFAULT NULL,
-  branch uuid DEFAULT NULL, day date DEFAULT NULL) RETURNS jsonb
+  branch uuid DEFAULT NULL, day date DEFAULT NULL, account_level boolean DEFAULT false)
+RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
   actor uuid := ledger.staff_actor('payments.read');
   lim integer := ledger.page_size(page_size);
+  tenant uuid := ledger.current_tenant();
+  zone text;
   page ledger.reconciliation_findings[];
 BEGIN
   IF (before_at IS NULL) <> (before_id IS NULL) THEN
     PERFORM ledger.fail('payments_page', 'a cursor has a time and an id',
       'invalid_parameter_value');
   END IF;
+  IF account_level IS NULL OR (account_level AND (payment IS NOT NULL OR branch IS NOT NULL
+      OR day IS NOT NULL)) THEN
+    PERFORM ledger.fail('payments_page', 'account-level findings have no payment, branch or day',
+      'invalid_parameter_value');
+  END IF;
+  IF branch IS NOT NULL AND day IS NOT NULL THEN
+    SELECT n.time_zone INTO zone FROM public.ledger_branch_now(tenant, branch) AS n;
+  END IF;
   page := ARRAY(
     SELECT f FROM ledger.reconciliation_findings AS f
-    WHERE f.tenant_id = ledger.current_tenant()
+    WHERE f.tenant_id = tenant
       AND (payment IS NULL OR f.payment_id = payment)
       AND (branch IS NULL OR f.branch_id = branch)
-      AND (day IS NULL OR f.business_day = day)
+      AND (NOT account_level OR f.branch_id IS NULL)
+      AND (day IS NULL OR coalesce(f.business_day, ledger.business_day(f.created_at, zone)) = day)
       AND (before_at IS NULL OR (f.created_at, f.id) < (before_at, before_id))
     ORDER BY f.created_at DESC, f.id DESC LIMIT lim + 1);
   RETURN jsonb_build_object(
@@ -2463,7 +2483,7 @@ GRANT EXECUTE ON FUNCTION
   ledger.day_report(uuid, date), ledger.list_payment_accounts(),
   ledger.set_payment_account(text, text, bytea, integer, text, integer, text[]),
   ledger.disable_payment_account(uuid, integer),
-  ledger.list_findings(timestamptz, uuid, integer, uuid, uuid, date) TO qr_staff;
+  ledger.list_findings(timestamptz, uuid, integer, uuid, uuid, date, boolean) TO qr_staff;
 -- The 05:00 rule itself, so the admin API's branch answers carry the branch's business day now
 -- (currentBusinessDay) from the one definition rather than a copy (0009_operations.sql).
 GRANT EXECUTE ON FUNCTION public.business_day(timestamptz, text) TO qr_staff;

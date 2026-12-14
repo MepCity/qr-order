@@ -679,7 +679,7 @@ Yeni çevrimiçi ödeme kaydı (`CREATED`, `201 Created`) ve ayırmalarını yaz
 
 ### `GET /v1/q/{token}/payments/{id}` ve yoklama
 
-Ziyaretin ödemesini döndürür (`ETag` + `If-None-Match` → `304`). Başka ziyaretin veya bilinmeyen kimlik 404 `NOT_FOUND`. `redirect` yalnız `state === "PENDING"` iken doludur; `CREATED` yanıtını alan istemci `If-None-Match` ile yoklar (1, 2, 4 … en çok 10 sn) ve `state === "PENDING"` + `redirect` geldiğinde yönlendirir.
+Ziyaretin ödemesini döndürür (`ETag` + `If-None-Match` → `304`). Başka ziyaretin veya bilinmeyen kimlik 404 `NOT_FOUND`. Görünürlük **ziyaret** düzeyindedir, vazgeçme ise yalnız başlatana açıktır (aşağıda, karar 57): aynı ziyaretin başka oturumu kimliği bilirse ödemeyi okuyabilir, ama kimlik ona hiçbir yanıtta verilmez (`GET /bill` içindeki `payments[]` yalnız oturumun kendi ödemeleridir; kimlik tahmin edilemez UUID'dir). Bu, tahsilat.md "Misafir yalnız kendi ziyaretinin ödemelerini görür" ve `guest_payment` sözleşmesiyle aynıdır; karar 50 kalem düzeyindeki gizliliği korur, ödeme kalem taşımaz. `redirect` yalnız `state === "PENDING"` iken doludur; `CREATED` yanıtını alan istemci `If-None-Match` ile yoklar (1, 2, 4 … en çok 10 sn) ve `state === "PENDING"` + `redirect` geldiğinde yönlendirir.
 
 ### `POST /v1/q/{token}/payments/{id}/cancel`
 
@@ -706,13 +706,13 @@ Tüm uçlar `/v1/admin/` önek koruması altındadır (`Cache-Control: no-store`
 | POST   | `/v1/admin/payment-account/disable`      | `payments.configure` | Etkin hesabı kapatır (`If-Match` zorunlu) → 200 `Account` + `ETag`.                                                   |
 | GET    | `/v1/admin/branches/{id}/payments`       | `payments.read`      | Şubenin ödemeleri (`?day=YYYY-MM-DD&visitId=&limit=&cursor=&state=`). Bilinmeyen/yabancı şube 404.                    |
 | GET    | `/v1/admin/payments/{id}`                | `payments.read`      | Ödeme ayrıntısı (`holds`, `shares`, `refunds`, `refundedMinor`, `refundingMinor`, G3 ekleri aşağıda) + `ETag`.        |
-| POST   | `/v1/admin/payments/{id}/refunds`        | `payments.refund`    | `{ amountMinor, reason }` (`If-Match`, isteğe bağlı `Idempotency-Key`) → 201 `Refund` + `ETag`.                       |
-| POST   | `/v1/admin/rounds/{id}/manual-refund`    | `payments.refund`    | `{ method, amountMinor, reason, reference? }` (`If-Match`, isteğe bağlı `Idempotency-Key`) → 201 `Refund` + `ETag`.   |
+| POST   | `/v1/admin/payments/{id}/refunds`        | `payments.refund`    | `{ amountMinor, reason }` (`If-Match`, zorunlu `Idempotency-Key`) → 201 `Refund` + `ETag`.                            |
+| POST   | `/v1/admin/rounds/{id}/manual-refund`    | `payments.refund`    | `{ method, amountMinor, reason, reference? }` (`If-Match`, zorunlu `Idempotency-Key`) → 201 `Refund` + `ETag`.        |
 | POST   | `/v1/admin/refunds/{id}/resolve`         | `payments.refund`    | `UNKNOWN` iadeyi elle kapatır: `{ outcome: "SUCCEEDED" \| "FAILED", reason }` (`If-Match`) → 200 `Refund` + `ETag`.   |
 | GET    | `/v1/admin/branches/{id}/refunds`        | `payments.read`      | Şubenin iadeleri (`?day=YYYY-MM-DD&limit=&cursor=`). Bilinmeyen/yabancı şube 404.                                     |
 | GET    | `/v1/admin/branches/{id}/day-report`     | `payments.read`      | `?day=YYYY-MM-DD[&locale=tr\|en]` → JSON (veya `Accept: text/csv` ile CSV). Bilinmeyen/yabancı şube 404.              |
 | GET    | `/v1/admin/branches/{id}/day-report.csv` | `payments.read`      | `?day=YYYY-MM-DD[&locale=tr\|en]` → CSV dışa aktarımı.                                                                |
-| GET    | `/v1/admin/findings`                     | `payments.read`      | İşletmenin mutabakat bulguları (`?limit=&cursor=&paymentId=&branchId=&day=`).                                         |
+| GET    | `/v1/admin/findings`                     | `payments.read`      | İşletmenin mutabakat bulguları (`?limit=&cursor=&paymentId=&branchId=&day=` ya da `?level=account&limit=&cursor=`).   |
 
 ### Ödeme hesabı (`PUT /v1/admin/payment-account`)
 
@@ -733,7 +733,10 @@ Ekranlar iş kuralını yeniden hesaplamaz; şu alanları gösterir:
 - **Ödeme JSON'u** (liste ve ayrıntı): `inProgress`: ödeme `CREATED`/`PENDING` ve bekleme sınırı içinde (bitiş + 5 dk). Ziyaretin "ödeme sürüyor" rozeti bundandır.
 - **Ödeme listesi:** `visitId` süzgeci (yalnız o ziyaretin ödemeleri; gün verilmedikçe bütün günler). `day` verilmezse şubenin şimdiki iş günü. Yanıt `{ items, nextCursor, seq, currentBusinessDay, day }`: `seq` aynı anlık görüntüdeki akış konumudur (ayrı akış okuması yok), `day` uygulanan gündür (yoksa `null`).
 - **Ödeme ayrıntısı:** `pointLabel`; `refundableMinor` ve `refundParts[]` (`{ roundId | null, amountMinor }`, önce dağıtılmamış kısım): iade isteğinin kabul ettiği sınırın kendisi (aynı SQL işlevi); `refundBlocked` (`NOT_CAPTURED`, `ACCOUNT_UNAVAILABLE`, `REFUND_IN_PROGRESS` ya da `null`); `findings[]` (ödemenin bütün bulguları).
-- **Bulgular:** `paymentId`, `branchId` (bulgunun ödemesinin ya da iadesinin şubesi), `day` (bulgunun iş günü) süzgeçleri; öğelerde `branchId`. Yalnız hesapla ilgili bulgular (`ACCOUNT_UNUSABLE`, `HOOK_BACKLOG`) şube süzgecinde görünmez.
+- **Bulgular:** `paymentId`, `branchId` (bulgunun ödemesinin ya da iadesinin şubesi), `day` (bulgunun iş günü) süzgeçleri; öğelerde `branchId`. Yalnız hesapla ilgili bulgular (`ACCOUNT_UNUSABLE`, `HOOK_BACKLOG`, `INVALID_EVENTS`, bizde kaydı olmayan `MISSING_LOCAL`) şube süzgecinde görünmez.
+  - Ödeme ya da iade anan bulgunun iş günü veritabanında iadenin, yoksa ödemenin iş günüdür (ödeme hizmeti gün yazmaz). Günü olmayan bulgu `branchId` + `day` süzgecinde `createdAt` anının şubenin saat dilimindeki iş gününe sayılır.
+  - `level=account`: yalnız şubesi olmayan bulgular, bütün günler, en yeniden (gün sonu ekranının "ödeme hesabının bulguları" bölümü). `paymentId`, `branchId` ya da `day` ile birlikte ve `account` dışındaki değer 400 `INVALID_REQUEST`.
+  - Öğelerde `refundState`: bulgunun iadesinin şimdiki durumu (yoksa `null`). Bulgular değişmez; `REFUND_UNRESOLVED`, iadesi `UNKNOWN` değilse kapanmış gösterilir ve çözüm düğmesi çıkmaz.
 - **Gün sonu:** `day` verilmezse şubenin şimdiki iş günü; yanıtta `currentBusinessDay`.
 - **Şube** (`GET /v1/admin/branches`, `/branches/{id}`): `currentBusinessDay`.
 - **Ziyaret ayrıntısı** (`GET /v1/admin/visits/{id}`): ziyaret ve tur düzeyinde `refundDebtMinor` (iade borcu, `max(−due, 0)`); elle iadenin üst sınırı budur.
@@ -741,7 +744,7 @@ Ekranlar iş kuralını yeniden hesaplamaz; şu alanları gösterir:
 
 ### İade isteklerinin tekrarı
 
-`POST /v1/admin/payments/{id}/refunds` ve `POST /v1/admin/rounds/{id}/manual-refund` aynı `Idempotency-Key` ve aynı gövdeyle tekrarlanırsa kaydedilen iade (`ledger.refund_detail`) döner (201); ilk istek henüz sürerken gelen tekrar 409 `IN_PROGRESS` (`Retry-After: 1`), başka gövdeyle gelen 409 `REQUEST_KEY_REUSED` alır.
+`POST /v1/admin/payments/{id}/refunds` ve `POST /v1/admin/rounds/{id}/manual-refund` `Idempotency-Key` (UUID) ister: yoksa ya da UUID değilse 400 `INVALID_REQUEST` (`fields: [{ field: "Idempotency-Key", reason: "required" | "must be a UUID" }]`) ve hiçbir şey yazılmaz; yanıtı kaybolan bir istek böylece ikinci iade olamaz. Aynı `Idempotency-Key` ve aynı gövdeyle tekrarlanırsa kaydedilen iade (`ledger.refund_detail`) döner (201); ilk istek henüz sürerken gelen tekrar 409 `IN_PROGRESS` (`Retry-After: 1`), başka gövdeyle gelen 409 `REQUEST_KEY_REUSED` alır.
 
 ### Gün sonu raporu ve CSV biçimi
 

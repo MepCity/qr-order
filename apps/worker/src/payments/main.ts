@@ -3,6 +3,7 @@ import pg from 'pg';
 import { EXIT, describe, type CliOptions } from '../cli-main.js';
 import { PaymentsConfigError, loadPaymentsConfig, type PaymentsConfig } from './config.js';
 import type { PaymentsLog } from './context.js';
+import { LoopSignal } from './loop-signal.js';
 import { PaymentsService, type PaymentsServiceOptions } from './service.js';
 
 /** The channel the database notifies when payments, refunds or events wait (0012). */
@@ -39,7 +40,9 @@ export function jsonLog(out: (line: string) => void, err: (line: string) => void
     );
 }
 
-export function buildRegistry(config: Pick<PaymentsConfig, 'simulatorOrigin' | 'httpTimeoutMs'>) {
+export function buildRegistry(
+  config: Pick<PaymentsConfig, 'simulatorOrigin' | 'simulatorRefundLookup' | 'httpTimeoutMs'>,
+) {
   const registry = new ProviderRegistry();
   // The simulator is a provider like any other; its origin is configurable in local mode only,
   // and the database hands out its accounts' work only while payments.simulatorEnabled is on.
@@ -48,6 +51,7 @@ export function buildRegistry(config: Pick<PaymentsConfig, 'simulatorOrigin' | '
       new SimulatorAdapter({
         origin: config.simulatorOrigin,
         http: { timeoutMs: config.httpTimeoutMs },
+        refundLookup: config.simulatorRefundLookup,
       }),
     );
   return registry;
@@ -134,18 +138,11 @@ async function loop(
   stop: Promise<void> | undefined,
   listenClient: () => ListenClient,
 ): Promise<number> {
-  let stopping = false;
-  let wake: (() => void) | null = null;
-  // A notification during a cycle is kept: the next wait is skipped instead of losing it.
-  let nudged = false;
-  const nudge = () => {
-    if (wake) wake();
-    else nudged = true;
-  };
-  void stop?.then(() => {
-    stopping = true;
-    nudge();
-  });
+  // Wait, nudge and stop (loop-signal.ts): a notification during a cycle skips the next wait,
+  // one during a wait ends it, a back-off after failures is kept, stop wins.
+  const signal = new LoopSignal();
+  const nudge = () => signal.nudge();
+  void stop?.then(() => signal.stop());
   const backoff = (failures: number) =>
     Math.min(MAX_BACKOFF_MS, config.sweepMs * 2 ** Math.min(failures, 10));
   // LISTEN: lost or refused, the connection is closed and opened again after a back-off; the
@@ -204,7 +201,7 @@ async function loop(
   };
   log('info', 'payments_started', { simulator: config.simulatorOrigin !== null });
   let failures = 0;
-  while (!stopping) {
+  while (!signal.stopping) {
     if (!listener && Date.now() >= listenAgainAt) await listen();
     reconcileLane();
     const result = await service.cycle();
@@ -222,17 +219,8 @@ async function loop(
     let delay = failures ? backoff(failures) : config.sweepMs;
     // Without LISTEN, the loop wakes when it is time to open it again.
     if (!listener) delay = Math.max(0, Math.min(delay, listenAgainAt - Date.now()));
-    if (stopping) break;
-    if (nudged && !failures) delay = 0;
-    nudged = false;
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, delay);
-      wake = () => {
-        clearTimeout(timer);
-        resolve();
-      };
-    });
-    wake = null;
+    if (signal.stopping) break;
+    await signal.wait(delay, failures > 0);
   }
   const closing = listener as ListenClient | null;
   await closing?.end().catch(() => undefined);

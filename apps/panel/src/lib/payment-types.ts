@@ -130,6 +130,8 @@ export interface ReconciliationFindingDto {
   readonly businessDay: string | null;
   readonly details: Readonly<Record<string, unknown>>;
   readonly createdAt: string;
+  /** Its refund's state now (null without one): a settled refund closes REFUND_UNRESOLVED. */
+  readonly refundState: RefundState | null;
 }
 
 export type AccountBlockedReason =

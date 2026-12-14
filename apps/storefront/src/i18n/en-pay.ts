@@ -48,6 +48,8 @@ export const enPay: Readonly<Record<keyof typeof trPay, Message>> = {
   'bill.resumeContinue': 'Continue payment',
   'bill.pendingBody': 'Waiting for the payment result.',
   'bill.pendingSlow': 'The result is taking a while; you can ask the staff.',
+  'bill.redirectRefused':
+    'The payment page cannot be opened safely on this device. You can cancel the payment and pay the staff.',
   'bill.cancelRequested': 'Your cancellation was sent; waiting for the payment provider.',
   'bill.cancelSlow': 'The cancellation is taking a while; you can ask the staff.',
 

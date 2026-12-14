@@ -6,14 +6,15 @@ export async function panelApi<T>(
   page: Page,
   method: string,
   path: string,
-  options: { body?: unknown; ifMatch?: number } = {},
+  options: { body?: unknown; ifMatch?: number; idempotencyKey?: string } = {},
 ): Promise<{ status: number; data: T }> {
   return page.evaluate(
-    async ({ m, p, body, ifMatch }) => {
+    async ({ m, p, body, ifMatch, key }) => {
       const headers: Record<string, string> = { accept: 'application/json' };
       if (m !== 'GET') headers['x-qr-panel'] = '1';
       if (body !== undefined) headers['content-type'] = 'application/json';
       if (ifMatch !== undefined) headers['if-match'] = `"${ifMatch}"`;
+      if (key !== undefined) headers['idempotency-key'] = key;
       const res = await fetch('/api/admin' + p, {
         method: m,
         headers,
@@ -23,7 +24,13 @@ export async function panelApi<T>(
       const text = await res.text();
       return { status: res.status, data: (text ? JSON.parse(text) : null) as T };
     },
-    { m: method, p: path, body: options.body, ifMatch: options.ifMatch },
+    {
+      m: method,
+      p: path,
+      body: options.body,
+      ifMatch: options.ifMatch,
+      key: options.idempotencyKey,
+    },
   );
 }
 

@@ -10,6 +10,9 @@ import {
   splitShareMinor,
 } from './payAmounts';
 import { isAmountRefusal, mapGuestPaymentError } from './payLogic';
+import { enPay } from '../i18n/en-pay';
+import { trPay } from '../i18n/tr-pay';
+import { waitingBodyKey } from './payPhaseText';
 import { parsePaymentRedirect, paymentPhase, providerUrlAllowed } from './payNavigation';
 import { samePayIntent, type StoredPayAttempt } from './payStorage';
 
@@ -203,6 +206,30 @@ describe('provider address and navigation phase', () => {
     ).toBe('cancelling');
     for (const state of ['CAPTURED', 'FAILED', 'EXPIRED', 'CANCELLED'] as const) {
       expect(paymentPhase({ ...pending, state }, true, false)).toBe('done');
+    }
+  });
+
+  it('says so when the provider address is one this page refuses (M-1), cancel stays open', () => {
+    // The lab simulator's http loopback page outside local mode: refused, not "being prepared".
+    const sim = {
+      state: 'PENDING' as const,
+      cancelRequested: false,
+      redirect: { kind: 'url', url: 'http://127.0.0.1:4100/pay/x' },
+    };
+    expect(paymentPhase(sim, true, false)).toBe('refused');
+    expect(paymentPhase(sim, false, false)).toBe('refused');
+    expect(paymentPhase(sim, true, true)).toBe('redirect');
+    expect(waitingBodyKey('refused', false)).toBe('bill.redirectRefused');
+    expect(waitingBodyKey('refused', true)).toBe('bill.redirectRefused');
+    expect(waitingBodyKey('pending', false)).toBe('bill.pendingBody');
+    for (const [locale, catalog] of [
+      ['tr', trPay],
+      ['en', enPay],
+    ] as const) {
+      const text = catalog['bill.redirectRefused'];
+      expect(text, locale).toBeTruthy();
+      expect(text, locale).not.toBe(catalog['bill.waitingBody']);
+      expect(text, locale).not.toBe(catalog['bill.pendingBody']);
     }
   });
 });

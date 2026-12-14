@@ -97,6 +97,34 @@ describe('payments API — staff refusals', () => {
         body: { statusCode: 412, message: 'VERSION_MISMATCH' },
       });
     }
+    // Idempotency-Key is mandatory on both: 400 without it (or malformed), nothing written.
+    for (const [name, path, body, version] of writes)
+      for (const key of [undefined, 'not-a-uuid']) {
+        const r = await adminCall(api, 'POST', path, {
+          cookie: t.managerCookie,
+          headers: {
+            'If-Match': `"${version}"`,
+            ...(key === undefined ? {} : { 'Idempotency-Key': key }),
+          },
+          body,
+        });
+        expect({ name, key, status: r.status, body: r.data }).toEqual({
+          name,
+          key,
+          status: 400,
+          body: expect.objectContaining({
+            message: 'INVALID_REQUEST',
+            details: {
+              fields: [
+                {
+                  field: 'Idempotency-Key',
+                  reason: key === undefined ? 'required' : 'must be a UUID',
+                },
+              ],
+            },
+          }),
+        });
+      }
     expect(await refunds(t)).toEqual([]);
     expect(await paymentVersion(o.paymentId)).toBe(o.paymentVersion);
     expect(await roundVersion(t, o.roundId)).toBe(o.roundVersion);
@@ -235,6 +263,11 @@ describe('payments API — staff refusals', () => {
       `findings?paymentId=nope`,
       `findings?branchId=nope`,
       `findings?day=2026-02-30`,
+      // The account section takes no other filter, and only `account`.
+      `findings?level=branch`,
+      `findings?level=account&branchId=${t.fx.branchId}`,
+      `findings?level=account&day=2026-12-14`,
+      `findings?level=account&paymentId=${randomUUID()}`,
       `${branch}/payments?visitId=nope`,
       // Since G3 a day-report without a day is today's (payments-screens.test.ts), not a 400.
       `${branch}/day-report?day=`,

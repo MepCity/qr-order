@@ -44,7 +44,7 @@ describe('payments end-to-end: refunds, day reports and switches through HTTP + 
       `payments/${p1.data.id}/refunds`,
       v.cookie,
       { amountMinor: 1000, reason: 'No void yet' },
-      { 'If-Match': `"${d1.data.version}"` },
+      { 'If-Match': `"${d1.data.version}"`, 'Idempotency-Key': randomUUID() },
     );
     expect(noDebt.status).toBe(422);
     expect(noDebt.data).toEqual({ statusCode: 422, message: 'AMOUNT_OUT_OF_RANGE' });
@@ -70,7 +70,7 @@ describe('payments end-to-end: refunds, day reports and switches through HTTP + 
           `payments/${p1.data.id}/refunds`,
           v.cookie,
           { amountMinor: 10001, reason: 'Too much' },
-          { 'If-Match': `"${d1.data.version}"` },
+          { 'If-Match': `"${d1.data.version}"`, 'Idempotency-Key': randomUUID() },
         )
       ).status,
     ).toBe(422);
@@ -107,7 +107,7 @@ describe('payments end-to-end: refunds, day reports and switches through HTTP + 
       `payments/${p2.data.id}/refunds`,
       v.cookie,
       { amountMinor: 15000, reason: 'Unresolved refund test' },
-      { 'If-Match': `"${d2.data.version}"` },
+      { 'If-Match': `"${d2.data.version}"`, 'Idempotency-Key': randomUUID() },
     );
     expect(rUnk.status).toBe(201);
     await runPaymentsOnce();

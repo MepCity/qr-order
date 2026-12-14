@@ -845,22 +845,38 @@ CREATE INDEX reconciliation_findings_payment ON ledger.reconciliation_findings
   (tenant_id, payment_id, created_at, id) WHERE payment_id IS NOT NULL;
 CREATE INDEX reconciliation_findings_branch ON ledger.reconciliation_findings
   (tenant_id, branch_id, created_at, id) WHERE branch_id IS NOT NULL;
+-- The findings about an account alone (no branch: the day-end screen's account section).
+CREATE INDEX reconciliation_findings_account_level ON ledger.reconciliation_findings
+  (tenant_id, created_at, id) WHERE branch_id IS NULL;
 -- An account's findings of a kind (the panel's account status: ACCOUNT_UNUSABLE).
 CREATE INDEX reconciliation_findings_account ON ledger.reconciliation_findings
   (account_id, kind, created_at);
 CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON ledger.reconciliation_findings
   FOR EACH ROW EXECUTE FUNCTION ledger.reject_change();
 
--- A finding's branch is its payment's, else its refund's; never given by the writer.
+-- A finding's branch is its payment's, else its refund's; never given by the writer. So is its
+-- business day when it names a refund or a payment: the refund's (the day staff asked for it),
+-- else the payment's (the day it started), whatever the writer gave (the payments service gives
+-- none). The writer's day stands only for a finding about the account alone.
 CREATE FUNCTION ledger.reconciliation_findings_branch() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp
 AS $$
+DECLARE
+  pay ledger.payments%ROWTYPE;
+  ref ledger.refunds%ROWTYPE;
 BEGIN
-  NEW.branch_id := coalesce(
-    (SELECT p.branch_id FROM ledger.payments AS p
-     WHERE (p.tenant_id, p.id) = (NEW.tenant_id, NEW.payment_id)),
-    (SELECT f.branch_id FROM ledger.refunds AS f
-     WHERE (f.tenant_id, f.id) = (NEW.tenant_id, NEW.refund_id)));
+  IF NEW.payment_id IS NOT NULL THEN
+    SELECT * INTO pay FROM ledger.payments AS p
+    WHERE (p.tenant_id, p.id) = (NEW.tenant_id, NEW.payment_id);
+  END IF;
+  IF NEW.refund_id IS NOT NULL THEN
+    SELECT * INTO ref FROM ledger.refunds AS f
+    WHERE (f.tenant_id, f.id) = (NEW.tenant_id, NEW.refund_id);
+  END IF;
+  NEW.branch_id := coalesce(pay.branch_id, ref.branch_id);
+  IF NEW.payment_id IS NOT NULL OR NEW.refund_id IS NOT NULL THEN
+    NEW.business_day := coalesce(ref.business_day, pay.business_day, NEW.business_day);
+  END IF;
   RETURN NEW;
 END
 $$;
@@ -1196,16 +1212,17 @@ AS $$
   FROM place
 $$;
 
--- Where a branch stands now, for the staff lists and the day-end report: its business day (the
--- 05:00 rule in its time zone, business_day) and its feed position (feed_head), read in the
--- caller's snapshot. No row for a branch of another tenant.
+-- Where a branch stands now, for the staff lists, the findings and the day-end report: its
+-- business day (the 05:00 rule in its time zone, business_day), its feed position (feed_head),
+-- read in the caller's snapshot, and its time zone. No row for a branch of another tenant.
 CREATE FUNCTION ledger_branch_now(tenant uuid, branch uuid)
-RETURNS TABLE (business_day date, seq bigint)
+RETURNS TABLE (business_day date, seq bigint, time_zone text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
 AS $$
   SELECT public.business_day(now(), b.time_zone),
          coalesce((SELECT h.seq FROM public.branch_feed_heads AS h
-                   WHERE (h.tenant_id, h.branch_id) = (tenant, b.id)), 0)
+                   WHERE (h.tenant_id, h.branch_id) = (tenant, b.id)), 0),
+         b.time_zone
   FROM public.branches AS b WHERE (b.tenant_id, b.id) = (tenant, branch)
 $$;
 

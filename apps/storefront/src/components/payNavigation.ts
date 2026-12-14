@@ -56,11 +56,14 @@ export function parsePaymentRedirect(raw: unknown, localMode = false): PaymentRe
  * - `waiting`: CREATED, the provider page is being prepared (cancel possible);
  * - `redirect`: PENDING with a usable address right after this page's own start: go now;
  * - `resume`: PENDING with a usable address on a later load: ask "continue / cancel";
- * - `pending`: PENDING without a usable address (cancel possible);
+ * - `pending`: PENDING without an address yet (cancel possible);
+ * - `refused`: PENDING with an address this page will not open (not https, or a form it cannot
+ *   post): said as such, never "being prepared" (cancel possible);
  * - `cancelling`: the guest asked to cancel; poll until the payment ends;
  * - `done`: the payment ended.
  */
-export type PaymentPhase = 'waiting' | 'redirect' | 'resume' | 'pending' | 'cancelling' | 'done';
+export type PaymentPhase =
+  'waiting' | 'redirect' | 'resume' | 'pending' | 'refused' | 'cancelling' | 'done';
 
 export function paymentPhase(
   payment: Pick<GuestPaymentDto, 'state' | 'cancelRequested' | 'redirect'>,
@@ -70,7 +73,8 @@ export function paymentPhase(
   if (payment.state !== 'CREATED' && payment.state !== 'PENDING') return 'done';
   if (payment.cancelRequested) return 'cancelling';
   if (payment.state === 'CREATED') return 'waiting';
-  if (!parsePaymentRedirect(payment.redirect, localMode)) return 'pending';
+  if (payment.redirect === null) return 'pending';
+  if (!parsePaymentRedirect(payment.redirect, localMode)) return 'refused';
   return autoNavigate ? 'redirect' : 'resume';
 }
 

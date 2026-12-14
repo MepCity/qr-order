@@ -226,6 +226,135 @@ describe('a payment’s detail', () => {
     );
     expect(otherDay.items).toEqual([]);
   });
+
+  it('dates a finding by its refund or payment, and lists the account’s own apart (Y-1)', async () => {
+    const { g, p } = await paidAndVoided();
+    const refund = await staffCall("ledger.request_refund($1, $2, 5000, 'x')", [p.id, p.version]);
+    const dayOf = async (table: 'payments' | 'refunds', id: string) =>
+      (
+        await sql(w, `SELECT business_day::text AS day FROM ledger.${table} WHERE id = $1`, [id])
+      )[0]!.day as string;
+    const paymentDay = await dayOf('payments', p.id as string);
+    const refundDay = await dayOf('refunds', refund.id as string);
+    const record = (
+      kind: string,
+      payment: string | null,
+      refundId: string | null,
+      day: string | null,
+    ) =>
+      service(w, 'ledger.record_finding($1, $2, $3, $4, $5, NULL, $6::date)', [
+        w.accounts.a,
+        kind,
+        `y1:${randomUUID()}`,
+        payment,
+        refundId,
+        day,
+      ]);
+    // As the payments service writes them: no day. Payment-bound: the payment's day; a day the
+    // writer gives is not taken for it. Refund-bound: the refund's day.
+    expect(await record('STATE_MISMATCH', p.id, null, null)).toBe(true);
+    expect(await record('AMOUNT_MISMATCH', p.id, null, '2001-01-01')).toBe(true);
+    expect(await record('REFUND_UNRESOLVED', p.id, refund.id, null)).toBe(true);
+    // About the account alone: no branch and the writer's day (none from the service).
+    expect(await record('MISSING_LOCAL', null, null, null)).toBe(true);
+    const rows = await sql(
+      w,
+      `SELECT kind, branch_id, business_day::text AS day FROM ledger.reconciliation_findings
+       WHERE dedupe_key LIKE 'y1:%' AND account_id = $1 ORDER BY created_at, id`,
+      [w.accounts.a],
+    );
+    expect(rows).toEqual([
+      { kind: 'STATE_MISMATCH', branch_id: g.branch, day: paymentDay },
+      { kind: 'AMOUNT_MISMATCH', branch_id: g.branch, day: paymentDay },
+      { kind: 'REFUND_UNRESOLVED', branch_id: g.branch, day: refundDay },
+      { kind: 'MISSING_LOCAL', branch_id: null, day: null },
+    ]);
+    // The day-end screen's branch list of that day has the three, with the refund's state.
+    const ofDay = await staffCall('ledger.list_findings(NULL, NULL, 100, NULL, $1, $2::date)', [
+      g.branch,
+      paymentDay,
+    ]);
+    // (Only this payment's: the branch is shared with the other tests of this file.)
+    const mine = ofDay.items.filter((f: Json) => f.paymentId === p.id);
+    expect(mine.map((f: Json) => f.kind).sort()).toEqual([
+      'AMOUNT_MISMATCH',
+      'REFUND_UNRESOLVED',
+      'STATE_MISMATCH',
+    ]);
+    expect(mine.find((f: Json) => f.kind === 'REFUND_UNRESOLVED')).toMatchObject({
+      refundId: refund.id,
+      refundState: 'REQUESTED',
+    });
+    // The account section: only findings without a branch, any day; never with other filters.
+    const accountLevel = await staffCall(
+      'ledger.list_findings(NULL, NULL, 100, account_level => true)',
+    );
+    expect(accountLevel.items.length).toBeGreaterThan(0);
+    expect(accountLevel.items.every((f: Json) => f.branchId === null)).toBe(true);
+    expect(accountLevel.items.some((f: Json) => f.kind === 'MISSING_LOCAL')).toBe(true);
+    const refused: [string, unknown[]][] = [
+      ['ledger.list_findings(NULL, NULL, 10, NULL, $1, account_level => true)', [g.branch]],
+      ['ledger.list_findings(NULL, NULL, 10, $1, account_level => true)', [p.id]],
+      [
+        'ledger.list_findings(NULL, NULL, 10, day => $1::date, account_level => true)',
+        [paymentDay],
+      ],
+      ['ledger.list_findings(account_level => NULL)', []],
+    ];
+    for (const [call, params] of refused)
+      expect(await failure(staffCall(call, params))).toEqual({
+        code: '22023',
+        constraint: 'payments_page',
+      });
+    // Another tenant sees none of them.
+    const other = await staffCall(
+      'ledger.list_findings(NULL, NULL, 100, account_level => true)',
+      [],
+      w.as.otherOwner,
+    );
+    expect(other.items.some((f: Json) => f.accountId === w.accounts.a)).toBe(false);
+  });
+
+  it('puts a finding without a day on its branch’s business day of created_at (05:00 rule)', async () => {
+    const g = await freshGuest(w);
+    const [{ zone }] = (await sql(w, 'SELECT time_zone AS zone FROM branches WHERE id = $1', [
+      g.branch,
+    ])) as [{ zone: string }];
+    const day = '2020-03-10';
+    // 04:30 local belongs to the day before, 05:30 to the day itself (branch time zone).
+    const insert = async (local: string) => {
+      await w.su.query('BEGIN');
+      try {
+        await w.su.query('SET LOCAL session_replication_role = replica');
+        const { rows } = await w.su.query<{ id: string }>(
+          `INSERT INTO ledger.reconciliation_findings
+             (tenant_id, account_id, kind, branch_id, dedupe_key, created_at)
+           VALUES ($1, $2, 'STATE_MISMATCH', $3, $4, ($5::timestamp) AT TIME ZONE $6)
+           RETURNING id`,
+          [g.tenant, w.accounts.a, g.branch, `y1-zone:${randomUUID()}`, local, zone],
+        );
+        await w.su.query('COMMIT');
+        return rows[0]!.id;
+      } catch (error) {
+        await w.su.query('ROLLBACK');
+        throw error;
+      }
+    };
+    const early = await insert(`${day} 04:30`);
+    const late = await insert(`${day} 05:30`);
+    const list = (d: string) =>
+      staffCall('ledger.list_findings(NULL, NULL, 100, NULL, $1, $2::date)', [g.branch, d]).then(
+        (r: Json) => r.items.map((f: Json) => f.id),
+      );
+    expect(await list('2020-03-09')).toEqual([early]);
+    expect(await list(day)).toEqual([late]);
+    // Without a branch there is no time zone: a day filter matches findings with a day only.
+    const tenantOfDay = await staffCall(
+      'ledger.list_findings(NULL, NULL, 100, NULL, NULL, $1::date)',
+      [day],
+    );
+    expect(tenantOfDay.items.map((f: Json) => f.id)).not.toContain(late);
+  });
 });
 
 describe('the staff lists', () => {

@@ -1,4 +1,5 @@
 import { expect, type Page, type Request } from '@playwright/test';
+import { minorFromTurkish } from './ops-helpers';
 import { simulatorEnv } from './pay-helpers';
 
 /** The body the storefront sent to start a payment, and the payment the API answered with. */
@@ -42,6 +43,27 @@ export async function openBill(page: Page): Promise<void> {
 /** The amount (minor units) the pay button shows and will send. */
 export async function payButtonAmount(page: Page): Promise<number> {
   return Number(await page.getByTestId('bill-pay-submit').getAttribute('data-amount-minor'));
+}
+
+/**
+ * Web-first: waits until the pay button shows (and will send) `amountMinor`; the bill is reread
+ * in the background, so a single read could see the amount before it.
+ */
+export async function expectPayButtonAmount(page: Page, amountMinor: number): Promise<void> {
+  await expect(page.getByTestId('bill-pay-submit')).toHaveAttribute(
+    'data-amount-minor',
+    String(amountMinor),
+    { timeout: 10_000 },
+  );
+}
+
+/** Web-first: waits until the element `testId` shows `amountMinor` (Turkish money text). */
+export async function expectShownMinor(page: Page, testId: string, amountMinor: number) {
+  await expect
+    .poll(async () => minorFromTurkish(await page.getByTestId(testId).innerText()), {
+      timeout: 10_000,
+    })
+    .toBe(amountMinor);
 }
 
 /** The simulator reference of the provider page the guest is on (`/pay/{ref}`). */
@@ -102,4 +124,40 @@ export function requestHeaders(
       headers: await r.allHeaders(),
     })),
   );
+}
+
+/** WCAG contrast ratio of a button's own text and background, as the browser painted them. */
+async function buttonContrast(page: Page, testId: string): Promise<number> {
+  return page.getByTestId(testId).evaluate((el) => {
+    const rgb = (value: string): [number, number, number, number] => {
+      const n = value.match(/[\d.]+/g)?.map(Number) ?? [];
+      return [n[0] ?? 0, n[1] ?? 0, n[2] ?? 0, n[3] ?? 1];
+    };
+    const lum = ([r, g, b]: [number, number, number, number]) => {
+      const lin = (c: number) =>
+        c / 255 <= 0.03928 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4;
+      return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+    };
+    const style = getComputedStyle(el);
+    const bg = rgb(style.backgroundColor);
+    // A transparent button shows what is behind it: no fill of its own is a failure here.
+    if (bg[3] < 1) return 0;
+    const [a, b] = [lum(rgb(style.color)), lum(bg)];
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  });
+}
+
+/**
+ * The "pay the bill" buttons, on the menu dock and inside the "my orders" sheet, carry an opaque
+ * fill of their own and text readable on it (WCAG AA, 4.5:1). Inside the sheet the theme's reset
+ * once left light text on a transparent button over the white sheet (M-2).
+ */
+export async function expectReadablePayButtons(page: Page): Promise<void> {
+  await expect(page.getByTestId('pay-bill-btn')).toBeVisible({ timeout: 15_000 });
+  expect(await buttonContrast(page, 'pay-bill-btn')).toBeGreaterThanOrEqual(4.5);
+  await page.getByTestId('orders-pill').click();
+  await expect(page.getByTestId('orders-pay-bill-btn')).toBeVisible();
+  expect(await buttonContrast(page, 'orders-pay-bill-btn')).toBeGreaterThanOrEqual(4.5);
+  await page.getByTestId('back-to-menu').click();
+  await expect(page.getByTestId('guest-orders-panel')).toBeHidden();
 }

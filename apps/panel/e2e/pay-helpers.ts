@@ -134,12 +134,19 @@ export async function findRoundDetail(
   throw new Error(`Round ${roundId} not found in branch ${branchId}`);
 }
 
-/** The guest pays the whole bill online and the simulator captures it. */
-export async function payWholeBillOnline(guestPage: Page, qrToken: string): Promise<void> {
+/**
+ * The guest pays the whole bill online and the simulator captures it; `scenario` is what the
+ * guest picks on the simulator's page (every capturing one: SUCCESS, REFUND_UNKNOWN_…).
+ */
+export async function payWholeBillOnline(
+  guestPage: Page,
+  qrToken: string,
+  scenario = 'SUCCESS',
+): Promise<void> {
   await expect(guestPage.getByTestId('pay-bill-btn')).toBeVisible({ timeout: 15_000 });
   await guestPage.getByTestId('pay-bill-btn').click();
   await guestPage.getByTestId('bill-pay-submit').click();
-  await completeOnSimulator(guestPage, 'SUCCESS', qrToken);
+  await completeOnSimulator(guestPage, scenario, qrToken);
   await expect(guestPage.getByTestId('pay-return-page').locator('section')).toHaveAttribute(
     'data-payment-state',
     'CAPTURED',

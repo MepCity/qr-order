@@ -2,9 +2,10 @@ import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
 import {
   captureStart,
+  expectPayButtonAmount,
+  expectShownMinor,
   merchantOfSession,
   openBill,
-  payButtonAmount,
   recordRequests,
   requestHeaders,
   setMerchantDelay,
@@ -45,7 +46,7 @@ test.describe('Online payments — guest flows', () => {
       await openBill(guestA.page);
       await expect(guestA.page.getByTestId('bill-others-line')).toBeVisible({ timeout: 10_000 });
       await guestA.page.getByTestId('bill-scope-own').check();
-      expect(await payButtonAmount(guestA.page)).toBe(orderA.totalMinor);
+      await expectPayButtonAmount(guestA.page, orderA.totalMinor);
       const started = await captureStart(guestA.page, () =>
         guestA.page.getByTestId('bill-pay-submit').click(),
       );
@@ -68,11 +69,9 @@ test.describe('Online payments — guest flows', () => {
           { timeout: 15_000 },
         )
         .toBe(orderB.totalMinor);
-      expect(minorFromTurkish(await guestB.page.getByTestId('bill-own-payable').innerText())).toBe(
-        orderB.totalMinor,
-      );
+      await expectShownMinor(guestB.page, 'bill-own-payable', orderB.totalMinor);
       await guestB.page.getByTestId('bill-scope-own').check();
-      expect(await payButtonAmount(guestB.page)).toBe(orderB.totalMinor);
+      await expectPayButtonAmount(guestB.page, orderB.totalMinor);
 
       // The panel shows exactly this payment (by id) and only A's round settled.
       await openOpsRoute(ownerPage, '/odemeler', pt.branchId);

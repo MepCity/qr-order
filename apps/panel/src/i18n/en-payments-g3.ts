@@ -14,6 +14,12 @@ export const enPaymentsG3: Readonly<Record<keyof typeof trPaymentsG3, string>> =
   'finding.kind.HOOK_BACKLOG': 'Notification backlog',
   'finding.resolveGone': 'This refund no longer needs resolving.',
 
+  'finding.closed': 'Closed',
+  'dayEnd.accountFindingsTitle': 'Payment account findings',
+  'dayEnd.accountFindingsHint':
+    'Findings that belong to no branch (e.g. a capture missing in our records, an unusable account). They do not depend on the day or branch chosen; newest first.',
+  'dayEnd.accountFindingsEmpty': 'No findings for the payment account.',
+
   'payments.inProgress': 'In progress',
   'payments.today': 'Today',
   'payments.refundPartsTitle': 'How the refund is spread',

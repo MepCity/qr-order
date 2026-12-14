@@ -47,6 +47,16 @@ describe('payments service configuration', () => {
     const sim = loadPaymentsConfig({ ...env, QR_SIMULATOR_ORIGIN: 'http://127.0.0.1:4555' });
     expect(buildRegistry(sim).get('SIMULATOR', 'TEST')).toBeDefined();
     expect(buildRegistry(sim).get('SIMULATOR', 'LIVE')).toBeUndefined();
+    // Refund lookups: claimed unless the lab turns them off (decision 60's staff path).
+    expect(sim.simulatorRefundLookup).toBe(true);
+    expect(buildRegistry(sim).get('SIMULATOR', 'TEST')?.capabilities.refundLookup).toBe(true);
+    const noLookup = loadPaymentsConfig({
+      ...env,
+      QR_SIMULATOR_ORIGIN: 'http://127.0.0.1:4555',
+      QR_SIMULATOR_REFUND_LOOKUP: 'off',
+    });
+    expect(noLookup.simulatorRefundLookup).toBe(false);
+    expect(buildRegistry(noLookup).get('SIMULATOR', 'TEST')?.capabilities.refundLookup).toBe(false);
   });
 
   it('keeps old keys for rotation', () => {
@@ -66,6 +76,12 @@ describe('payments service configuration', () => {
     [{ QR_PAYMENTS_HOOK_BASE: 'https://api.example.com/v1' }, 'QR_PAYMENTS_HOOK_BASE'],
     [{ QR_PAYMENTS_HOOK_BASE: 'https://user:pw@api.example.com' }, 'QR_PAYMENTS_HOOK_BASE'],
     [{ QR_SIMULATOR_ORIGIN: 'http://10.0.0.5:4555' }, 'QR_SIMULATOR_ORIGIN'],
+    // Only with a simulator, and only on or off.
+    [{ QR_SIMULATOR_REFUND_LOOKUP: 'off' }, 'QR_SIMULATOR_REFUND_LOOKUP'],
+    [
+      { QR_SIMULATOR_ORIGIN: 'http://127.0.0.1:4555', QR_SIMULATOR_REFUND_LOOKUP: 'no' },
+      'QR_SIMULATOR_REFUND_LOOKUP',
+    ],
     [{ QR_PAYMENTS_BATCH_SIZE: '101' }, 'QR_PAYMENTS_BATCH_SIZE'],
     [{ QR_PAYMENTS_LEASE_SECONDS: '4' }, 'QR_PAYMENTS_LEASE_SECONDS'],
     [{ QR_PAYMENTS_HTTP_TIMEOUT_MS: '30000' }, 'QR_PAYMENTS_LEASE_SECONDS'],

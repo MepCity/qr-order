@@ -187,6 +187,7 @@ describe('payment functions on a large neighbour', () => {
       ['ledger.list_findings(NULL, NULL, 50, $1)', [paid.id]],
       ['ledger.list_findings(NULL, NULL, 50, NULL, $1)', [g.branch]],
       ['ledger.list_findings(NULL, NULL, 50, NULL, $1, current_date)', [g.branch]],
+      ['ledger.list_findings(NULL, NULL, 50, account_level => true)', []],
       ['ledger.list_payment_accounts()', []],
       ['visit_detail($1)', [g.visit]],
     ];

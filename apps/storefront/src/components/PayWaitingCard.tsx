@@ -1,28 +1,10 @@
 'use client';
 
 import type { I18n } from '../i18n';
-import type { MessageKey } from '../i18n/messages';
 import { paymentStateKey } from './payLogic';
-import type { PaymentPhase } from './payNavigation';
+import { waitingBodyKey } from './payPhaseText';
 import type { GuestBillState } from './useGuestBill';
 import ops from './GuestOps.module.css';
-
-function bodyKey(phase: PaymentPhase, slow: boolean): MessageKey {
-  switch (phase) {
-    case 'waiting':
-      return slow ? 'bill.waitingTimeout' : 'bill.waitingBody';
-    case 'redirect':
-      return 'bill.redirecting';
-    case 'resume':
-      return 'bill.resumeBody';
-    case 'pending':
-      return slow ? 'bill.pendingSlow' : 'bill.pendingBody';
-    case 'cancelling':
-      return slow ? 'bill.cancelSlow' : 'bill.cancelRequested';
-    case 'done':
-      return 'bill.waitingBody';
-  }
-}
 
 /**
  * The guest's active payment: being prepared, open at the provider (continue or cancel), being
@@ -38,7 +20,8 @@ export function PayWaitingCard({
   const { t, money } = i18n;
   const { activePayment, phase, waitingTimeout, payError, cancelling } = billState;
   const open = activePayment !== null && phase !== null && phase !== 'done';
-  const canCancel = phase === 'waiting' || phase === 'resume' || phase === 'pending';
+  const canCancel =
+    phase === 'waiting' || phase === 'resume' || phase === 'pending' || phase === 'refused';
 
   return (
     <>
@@ -58,7 +41,7 @@ export function PayWaitingCard({
           data-phase={phase}
         >
           <strong>{t(phase === 'resume' ? 'bill.resumeTitle' : 'bill.waitingTitle')}</strong>
-          <p className={ops.payHint}>{t(bodyKey(phase, waitingTimeout))}</p>
+          <p className={ops.payHint}>{t(waitingBodyKey(phase, waitingTimeout))}</p>
           <div className={ops.lineRow}>
             <span>{t(paymentStateKey(activePayment.state, activePayment.cancelRequested))}</span>
             <strong>{money(activePayment.amountMinor, activePayment.currency)}</strong>

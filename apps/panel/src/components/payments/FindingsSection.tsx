@@ -3,7 +3,11 @@
 import { useCallback, useState } from 'react';
 import { useI18n } from '../../i18n/context';
 import { apiRequest } from '../../lib/client';
-import { findingKindLabelKey, findingNeedsResolution } from '../../lib/payment-helpers';
+import {
+  findingClosed,
+  findingKindLabelKey,
+  findingNeedsResolution,
+} from '../../lib/payment-helpers';
 import type {
   AdminPaymentDetailDto,
   AdminRefundDto,
@@ -16,26 +20,32 @@ import ui from '../ui.module.css';
 import { ResolveRefundDialog } from './ResolveRefundDialog';
 import { usePaymentsActions } from './use-payments-actions';
 
+/** Which findings a section lists: a branch's of one business day, or the account's own. */
+export type FindingsScope =
+  | { readonly kind: 'branch'; readonly branchId: string; readonly day: string }
+  | { readonly kind: 'account' };
+
 /**
- * The reconciliation findings of one branch and business day, filtered by the API. A refund with
- * an unknown outcome (REFUND_UNRESOLVED) opens the resolve dialog for that refund.
+ * Reconciliation findings, filtered by the API: those of one branch and business day, or those
+ * about the payment account alone (no branch: account-level, every day, newest first). A refund
+ * with an unknown outcome (REFUND_UNRESOLVED) opens the resolve dialog for that refund; once the
+ * refund is settled the finding reads as closed.
  */
 export function FindingsSection({
-  branchId,
-  day,
+  scope,
   canResolve,
 }: {
-  readonly branchId: string;
-  readonly day: string;
+  readonly scope: FindingsScope;
   readonly canResolve: boolean;
 }) {
   const { i18n } = useI18n();
-  const list = usePaginatedList<ReconciliationFindingDto>(
-    '/findings',
-    { branchId, day },
-    (f) => f.id,
-    { limit: 25 },
-  );
+  const account = scope.kind === 'account';
+  const params: Readonly<Record<string, string>> =
+    scope.kind === 'account' ? { level: 'account' } : { branchId: scope.branchId, day: scope.day };
+  const prefix = account ? 'account-finding' : 'finding';
+  const list = usePaginatedList<ReconciliationFindingDto>('/findings', params, (f) => f.id, {
+    limit: 25,
+  });
   const [resolving, setResolving] = useState<AdminRefundDto | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
   const reload = useCallback(() => list.reload(), [list]);
@@ -60,8 +70,14 @@ export function FindingsSection({
   };
 
   return (
-    <section className={`${ui.card} ${ui.stack}`} data-testid="day-end-findings">
-      <h2 className={ui.sectionTitle}>{i18n.t('dayEnd.findingsTitle')}</h2>
+    <section
+      className={`${ui.card} ${ui.stack}`}
+      data-testid={account ? 'day-end-account-findings' : 'day-end-findings'}
+    >
+      <h2 className={ui.sectionTitle}>
+        {i18n.t(account ? 'dayEnd.accountFindingsTitle' : 'dayEnd.findingsTitle')}
+      </h2>
+      {account && <p className={ui.muted}>{i18n.t('dayEnd.accountFindingsHint')}</p>}
       <ErrorBanner error={actions.actionError ?? list.error} message={actions.notice} />
       <SuccessBanner message={actions.success} />
       {resolving && (
@@ -82,7 +98,9 @@ export function FindingsSection({
       {list.loading ? (
         <p className={ui.muted}>{i18n.t('app.loading')}</p>
       ) : list.items.length === 0 ? (
-        <p className={ui.muted}>{i18n.t('dayEnd.findingsEmpty')}</p>
+        <p className={ui.muted}>
+          {i18n.t(account ? 'dayEnd.accountFindingsEmpty' : 'dayEnd.findingsEmpty')}
+        </p>
       ) : (
         <>
           <ul className={styles.itemList}>
@@ -90,8 +108,9 @@ export function FindingsSection({
               <li
                 key={f.id}
                 className={styles.itemTop}
-                data-testid={`finding-row-${f.id}`}
+                data-testid={`${prefix}-row-${f.id}`}
                 data-finding-kind={f.kind}
+                data-finding-closed={findingClosed(f) ? 'true' : 'false'}
               >
                 <div>
                   <span className={`${ui.badge} ${ui.badgeWarn}`}>
@@ -99,6 +118,17 @@ export function FindingsSection({
                   </span>
                   {f.businessDay && <span className={ui.muted}> · {f.businessDay}</span>}
                   {f.providerRef && <span className={ui.muted}> · {f.providerRef}</span>}
+                  {findingClosed(f) && (
+                    <>
+                      {' '}
+                      <span
+                        className={`${ui.badge} ${ui.badgeOk}`}
+                        data-testid={`${prefix}-closed-${f.id}`}
+                      >
+                        {i18n.t('finding.closed')}
+                      </span>
+                    </>
+                  )}
                 </div>
                 <span className={ui.inlineActions}>
                   <span className={ui.muted}>{i18n.dateTime(f.createdAt)}</span>
@@ -108,7 +138,7 @@ export function FindingsSection({
                       className={`${ui.button} ${ui.smallBtn}`}
                       disabled={actions.busy || opening !== null}
                       onClick={() => void openResolve(f.paymentId ?? '', f.refundId)}
-                      data-testid={`finding-resolve-btn-${f.id}`}
+                      data-testid={`${prefix}-resolve-btn-${f.id}`}
                     >
                       {i18n.t('payments.resolveBtn')}
                     </button>
@@ -124,7 +154,7 @@ export function FindingsSection({
                 className={ui.button}
                 disabled={list.loadingMore}
                 onClick={() => void list.loadMore()}
-                data-testid="findings-load-more"
+                data-testid={`${prefix}s-load-more`}
               >
                 {i18n.t('payments.loadMore')}
               </button>

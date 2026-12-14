@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { Page, Response } from '@playwright/test';
 import { e2eCredentials, expect, signIn, test } from './fixtures';
@@ -153,6 +154,7 @@ test.describe('Online payments — account and day-end CSV (i, j)', () => {
       const r1 = await findRoundDetail(ownerPage, pt.branchId, online.id);
       const refund = await panelApi(ownerPage, 'POST', `/rounds/${online.id}/manual-refund`, {
         ifMatch: r1.version,
+        idempotencyKey: randomUUID(),
         body: { method: 'CASH', amountMinor: voided, reason: 'Kasadan iade' },
       });
       expect(refund.status).toBe(201);

@@ -191,6 +191,11 @@ export interface RouteCase {
 
 const tag = (prefix: string) => `${prefix}-${randomUUID().slice(0, 8)}`;
 const ifMatch = (version: number) => ({ 'If-Match': `"${version}"` });
+/** If-Match and a fresh Idempotency-Key (mandatory on refund requests). */
+const refundHeaders = (version: number) => ({
+  ...ifMatch(version),
+  'Idempotency-Key': randomUUID(),
+});
 const fresh = () => `${tag('m')}@example.com`;
 const strongPassword = () => 'Np-' + randomUUID();
 
@@ -550,7 +555,7 @@ async function freshUnknownRefund(t: Tenant) {
     'POST',
     `payments/${paymentId}/refunds`,
     { amountMinor, reason: 'Matrix unknown refund' },
-    ifMatch(paymentVersion),
+    refundHeaders(paymentVersion),
   );
   const refundId = stringField(created.data, 'id');
   // The service's claim takes work of every tenant; here it would also move the refunds other
@@ -1884,7 +1889,7 @@ export const ADMIN_ROUTE_CASES: Readonly<Record<string, RouteCase>> = {
       return {
         path: `payments/${paymentId}/refunds`,
         body: { amountMinor, reason: 'Guest refunded' },
-        headers: ifMatch(paymentVersion),
+        headers: refundHeaders(paymentVersion),
       };
     },
     trail: { audit: created('refunds') },
@@ -1900,7 +1905,7 @@ export const ADMIN_ROUTE_CASES: Readonly<Record<string, RouteCase>> = {
       return {
         path: `rounds/${roundId}/manual-refund`,
         body: { method: 'CASH', amountMinor, reason: 'Till refund' },
-        headers: ifMatch(roundVersion),
+        headers: refundHeaders(roundVersion),
         refs: { roundId },
       };
     },

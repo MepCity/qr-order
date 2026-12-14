@@ -12,6 +12,12 @@ export const trPaymentsG3 = {
   'finding.kind.HOOK_BACKLOG': 'İşlenmemiş bildirim birikti',
   'finding.resolveGone': 'Bu iade artık çözüm beklemiyor.',
 
+  'finding.closed': 'Kapandı',
+  'dayEnd.accountFindingsTitle': 'Ödeme hesabının bulguları',
+  'dayEnd.accountFindingsHint':
+    'Hiçbir şubeye bağlanamayan bulgular (ör. bizde kaydı olmayan tahsilat, kullanılamayan hesap). Gün ve şube seçiminden bağımsızdır; en yenisi üstte.',
+  'dayEnd.accountFindingsEmpty': 'Ödeme hesabına ait bulgu yok.',
+
   'payments.inProgress': 'Sürüyor',
   'payments.today': 'Bugün',
   'payments.refundPartsTitle': 'İadenin dağılımı',

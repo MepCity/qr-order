@@ -74,16 +74,22 @@
   bottom: 4.75rem;
 }
 
-.payDockBtn {
+/*
+ * The guest theme's primary button (var(--ink) on var(--paper), like the sheets' .primary). The
+ * class is doubled on purpose: inside a sheet the theme's `.sheet button` rule (a class and an
+ * element) resets every button's background to transparent and would win over a single class,
+ * leaving light text on the white sheet (M-2).
+ */
+.payDockBtn.payDockBtn {
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
   min-height: 44px;
   padding: 0.55rem 1rem;
   border-radius: 999px;
-  border: 1px solid #065f46;
-  background: #065f46;
-  color: #ffffff;
+  border: 1px solid var(--ink);
+  background: var(--ink);
+  color: var(--paper);
   font-weight: 600;
   font-size: 0.875rem;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);

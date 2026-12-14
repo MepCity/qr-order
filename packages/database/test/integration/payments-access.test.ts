@@ -44,7 +44,7 @@ const GUEST = [
 const STAFF = [
   'ledger.day_report(uuid,date)',
   'ledger.disable_payment_account(uuid,integer)',
-  'ledger.list_findings(timestamp with time zone,uuid,integer,uuid,uuid,date)',
+  'ledger.list_findings(timestamp with time zone,uuid,integer,uuid,uuid,date,boolean)',
   'ledger.list_payment_accounts()',
   'ledger.list_payments(uuid,date,timestamp with time zone,uuid,integer,text[],uuid)',
   'ledger.list_refunds(uuid,date,timestamp with time zone,uuid,integer)',

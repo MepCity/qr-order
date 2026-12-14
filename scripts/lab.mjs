@@ -14,6 +14,7 @@ import { createServer } from 'node:net';
 import { hostname } from 'node:os';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { labWebEnv } from './lab-env.mjs';
 import { startEdge } from './lab-edge.mjs';
 
 const SCOPE = 'qr.scope=local-demo';
@@ -445,7 +446,8 @@ async function runLocked(mode, e2e) {
   const apiOrigin = 'http://127.0.0.1:' + apiPort;
   const webOrigin = 'http://127.0.0.1:' + webPort;
   const panelOrigin = 'http://127.0.0.1:' + panelPort;
-  const webEnv = { ...buildEnv, QR_API_ORIGIN: apiOrigin };
+  // Local mode in demo and e2e alike: the guest is sent to the simulator's loopback page.
+  const webEnv = labWebEnv(buildEnv, apiOrigin);
   const panelEnv = {
     ...buildEnv,
     // Plain http on loopback is accepted by the panel in local mode only (proxy-config.mjs).
@@ -665,9 +667,9 @@ async function runLocked(mode, e2e) {
       // Test runs only, both refused outside local mode: a 2 s stream heartbeat, so the browser
       // tests measure several heartbeats through the panel proxy in seconds (production: 20 s,
       // apps/api/src/config.ts), and a 1 s guest status poll (production: 10 s,
-      // apps/storefront/src/poll-config.mjs), so guest-side assertions do not wait for it.
+      // apps/storefront/src/poll-config.mjs), so guest-side assertions do not wait for it. The
+      // storefront is in local mode in every lab mode (labWebEnv).
       env.QR_FEED_HEARTBEAT_MS = String(E2E_HEARTBEAT_MS);
-      webEnv.QR_MODE = 'local';
       webEnv.QR_GUEST_POLL_MS = String(E2E_GUEST_POLL_MS);
       // Test runs only: a cheap scrypt cost so Playwright auth flows finish quickly.
       execFileSync(
@@ -744,6 +746,10 @@ async function runLocked(mode, e2e) {
         QR_PAYMENTS_RETURN_BASE: webOrigin,
         QR_PAYMENTS_HOOK_BASE: apiOrigin,
         QR_SIMULATOR_ORIGIN: simulatorOrigin,
+        // Browser tests: the simulator adapter cannot look refunds up, so a refund left UNKNOWN
+        // goes to staff at once (decision 60) and the resolve flow can be driven end to end.
+        // The lookup path itself is covered by the payments service's integration tests.
+        ...(e2e ? { QR_SIMULATOR_REFUND_LOOKUP: 'off' } : {}),
       },
     });
     const paymentsExit = watch(payments, false);
@@ -867,6 +873,9 @@ async function runLocked(mode, e2e) {
       QR_NEXT_DIST_DIR: E2E_DIST,
       QR_SIMULATOR_ORIGIN: simulatorOrigin,
       QR_SIMULATOR_CONTROL_TOKEN: simControlToken,
+      // The API's own origin, for the test that makes the simulator notify an account directly
+      // (payments-findings.spec.ts): the simulator posts only to loopback addresses.
+      QR_E2E_API_ORIGIN: apiOrigin,
       // The disposable database, for the few tests that need more rows than a browser makes in
       // reasonable time (apps/panel/e2e/db-seed.ts): never set outside e2e runs.
       QR_E2E_POSTGRES_CONTAINER: id,
