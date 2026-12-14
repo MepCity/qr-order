@@ -13,8 +13,23 @@ import { BranchesService } from './admin/branches.service.js';
 import { BrandsController } from './admin/brands.controller.js';
 import { BrandsService } from './admin/brands.service.js';
 import { Derivations, type DeriveKey } from './admin/derivations.js';
+import { MenuBindingsController } from './admin/menu-bindings.controller.js';
+import { MenuBindingsService } from './admin/menu-bindings.service.js';
+import { MenuItemsController } from './admin/menu-items.controller.js';
+import { MenuItemsService } from './admin/menu-items.service.js';
+import { MenuOverridesController } from './admin/menu-overrides.controller.js';
+import { MenuOverridesService } from './admin/menu-overrides.service.js';
+import { MenuSectionsController } from './admin/menu-sections.controller.js';
+import { MenuSectionsService } from './admin/menu-sections.service.js';
+import { MenusController } from './admin/menus.controller.js';
+import { MenusService } from './admin/menus.service.js';
+import { OptionChoicesService } from './admin/option-choices.service.js';
+import { OptionGroupsController } from './admin/option-groups.controller.js';
+import { OptionGroupsService } from './admin/option-groups.service.js';
 import { PointsController } from './admin/points.controller.js';
 import { PointsService } from './admin/points.service.js';
+import { ProductsController } from './admin/products.controller.js';
+import { ProductsService } from './admin/products.service.js';
 import { QrLinksController } from './admin/qr-links.controller.js';
 import { QrLinksService } from './admin/qr-links.service.js';
 import { SettingsController } from './admin/settings.controller.js';
@@ -76,6 +91,14 @@ export async function createApp(config: AppConfig, options: AppOptions = {}) {
   const points = new PointsService(staff);
   const qrLinks = new QrLinksService(staff);
   const settings = new SettingsService(staff);
+  const products = new ProductsService(staff);
+  const optionGroups = new OptionGroupsService(staff);
+  const optionChoices = new OptionChoicesService(staff);
+  const menus = new MenusService(staff);
+  const menuSections = new MenuSectionsService(staff);
+  const menuItems = new MenuItemsService(staff);
+  const menuOverrides = new MenuOverridesService(staff);
+  const menuBindings = new MenuBindingsService(staff);
   @Module({
     controllers: [
       GuestController,
@@ -87,6 +110,13 @@ export async function createApp(config: AppConfig, options: AppOptions = {}) {
       PointsController,
       QrLinksController,
       SettingsController,
+      ProductsController,
+      OptionGroupsController,
+      MenusController,
+      MenuSectionsController,
+      MenuItemsController,
+      MenuOverridesController,
+      MenuBindingsController,
     ],
     providers: [
       { provide: Database, useFactory: () => database },
@@ -99,6 +129,14 @@ export async function createApp(config: AppConfig, options: AppOptions = {}) {
       { provide: PointsService, useValue: points },
       { provide: QrLinksService, useValue: qrLinks },
       { provide: SettingsService, useValue: settings },
+      { provide: ProductsService, useValue: products },
+      { provide: OptionGroupsService, useValue: optionGroups },
+      { provide: OptionChoicesService, useValue: optionChoices },
+      { provide: MenusService, useValue: menus },
+      { provide: MenuSectionsService, useValue: menuSections },
+      { provide: MenuItemsService, useValue: menuItems },
+      { provide: MenuOverridesService, useValue: menuOverrides },
+      { provide: MenuBindingsService, useValue: menuBindings },
       { provide: STAFF_COOKIE, useValue: config.staff.cookie },
     ],
   })

@@ -36,6 +36,9 @@ const KNOWN_CONSTRAINTS: Readonly<Record<string, ApiError>> = {
   branches_live_parent: new ApiError(409, 'PARENT_ARCHIVED'),
   areas_live_parent: new ApiError(409, 'PARENT_ARCHIVED'),
   service_points_live_parent: new ApiError(409, 'PARENT_ARCHIVED'),
+  // menu constraints (0003_menu.sql).
+  option_groups_select_range: new ApiError(409, 'OPTION_RANGE_INVALID'),
+  menu_choice_overrides_some: new ApiError(400, 'INVALID_REQUEST'),
 };
 
 interface DatabaseError {

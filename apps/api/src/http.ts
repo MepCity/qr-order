@@ -170,6 +170,208 @@ const ROUTES: readonly Route[] = [
     pattern: /^\/v1\/admin\/settings\/[^/]+\/[^/]+$/,
     route: '/v1/admin/settings/:scope/:id',
   },
+  // Menu management (K3): products, option groups & choices, menus, sections, items, overrides, bindings.
+  { verb: 'GET', pattern: /^\/v1\/admin\/products$/, route: '/v1/admin/products' },
+  { verb: 'POST', pattern: /^\/v1\/admin\/products$/, route: '/v1/admin/products' },
+  { verb: 'GET', pattern: /^\/v1\/admin\/products\/[^/]+$/, route: '/v1/admin/products/:id' },
+  { verb: 'PATCH', pattern: /^\/v1\/admin\/products\/[^/]+$/, route: '/v1/admin/products/:id' },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/products\/[^/]+\/archive$/,
+    route: '/v1/admin/products/:id/archive',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/products\/[^/]+\/restore$/,
+    route: '/v1/admin/products/:id/restore',
+  },
+  {
+    verb: 'GET',
+    pattern: /^\/v1\/admin\/products\/[^/]+\/option-groups$/,
+    route: '/v1/admin/products/:id/option-groups',
+  },
+  {
+    verb: 'PUT',
+    pattern: /^\/v1\/admin\/products\/[^/]+\/option-groups$/,
+    route: '/v1/admin/products/:id/option-groups',
+  },
+  { verb: 'GET', pattern: /^\/v1\/admin\/option-groups$/, route: '/v1/admin/option-groups' },
+  { verb: 'POST', pattern: /^\/v1\/admin\/option-groups$/, route: '/v1/admin/option-groups' },
+  {
+    verb: 'GET',
+    pattern: /^\/v1\/admin\/option-groups\/[^/]+$/,
+    route: '/v1/admin/option-groups/:id',
+  },
+  {
+    verb: 'PATCH',
+    pattern: /^\/v1\/admin\/option-groups\/[^/]+$/,
+    route: '/v1/admin/option-groups/:id',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/option-groups\/[^/]+\/archive$/,
+    route: '/v1/admin/option-groups/:id/archive',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/option-groups\/[^/]+\/restore$/,
+    route: '/v1/admin/option-groups/:id/restore',
+  },
+  {
+    verb: 'GET',
+    pattern: /^\/v1\/admin\/option-groups\/[^/]+\/choices$/,
+    route: '/v1/admin/option-groups/:groupId/choices',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/option-groups\/[^/]+\/choices$/,
+    route: '/v1/admin/option-groups/:groupId/choices',
+  },
+  {
+    verb: 'PUT',
+    pattern: /^\/v1\/admin\/option-groups\/[^/]+\/choices\/order$/,
+    route: '/v1/admin/option-groups/:groupId/choices/order',
+  },
+  {
+    verb: 'GET',
+    pattern: /^\/v1\/admin\/option-groups\/[^/]+\/choices\/[^/]+$/,
+    route: '/v1/admin/option-groups/:groupId/choices/:choiceId',
+  },
+  {
+    verb: 'PATCH',
+    pattern: /^\/v1\/admin\/option-groups\/[^/]+\/choices\/[^/]+$/,
+    route: '/v1/admin/option-groups/:groupId/choices/:choiceId',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/option-groups\/[^/]+\/choices\/[^/]+\/archive$/,
+    route: '/v1/admin/option-groups/:groupId/choices/:choiceId/archive',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/option-groups\/[^/]+\/choices\/[^/]+\/restore$/,
+    route: '/v1/admin/option-groups/:groupId/choices/:choiceId/restore',
+  },
+  { verb: 'GET', pattern: /^\/v1\/admin\/menus$/, route: '/v1/admin/menus' },
+  { verb: 'POST', pattern: /^\/v1\/admin\/menus$/, route: '/v1/admin/menus' },
+  { verb: 'GET', pattern: /^\/v1\/admin\/menus\/[^/]+$/, route: '/v1/admin/menus/:id' },
+  { verb: 'PATCH', pattern: /^\/v1\/admin\/menus\/[^/]+$/, route: '/v1/admin/menus/:id' },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/menus\/[^/]+\/archive$/,
+    route: '/v1/admin/menus/:id/archive',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/menus\/[^/]+\/restore$/,
+    route: '/v1/admin/menus/:id/restore',
+  },
+  {
+    verb: 'GET',
+    pattern: /^\/v1\/admin\/menus\/[^/]+\/sections$/,
+    route: '/v1/admin/menus/:menuId/sections',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/menus\/[^/]+\/sections$/,
+    route: '/v1/admin/menus/:menuId/sections',
+  },
+  {
+    verb: 'PUT',
+    pattern: /^\/v1\/admin\/menus\/[^/]+\/sections\/order$/,
+    route: '/v1/admin/menus/:menuId/sections/order',
+  },
+  {
+    verb: 'GET',
+    pattern: /^\/v1\/admin\/menus\/[^/]+\/sections\/[^/]+$/,
+    route: '/v1/admin/menus/:menuId/sections/:sectionId',
+  },
+  {
+    verb: 'PATCH',
+    pattern: /^\/v1\/admin\/menus\/[^/]+\/sections\/[^/]+$/,
+    route: '/v1/admin/menus/:menuId/sections/:sectionId',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/menus\/[^/]+\/sections\/[^/]+\/archive$/,
+    route: '/v1/admin/menus/:menuId/sections/:sectionId/archive',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/menus\/[^/]+\/sections\/[^/]+\/restore$/,
+    route: '/v1/admin/menus/:menuId/sections/:sectionId/restore',
+  },
+  {
+    verb: 'GET',
+    pattern: /^\/v1\/admin\/menus\/[^/]+\/sections\/[^/]+\/items$/,
+    route: '/v1/admin/menus/:menuId/sections/:sectionId/items',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/menus\/[^/]+\/sections\/[^/]+\/items$/,
+    route: '/v1/admin/menus/:menuId/sections/:sectionId/items',
+  },
+  {
+    verb: 'PUT',
+    pattern: /^\/v1\/admin\/menus\/[^/]+\/sections\/[^/]+\/items\/order$/,
+    route: '/v1/admin/menus/:menuId/sections/:sectionId/items/order',
+  },
+  {
+    verb: 'GET',
+    pattern: /^\/v1\/admin\/menus\/[^/]+\/items\/[^/]+$/,
+    route: '/v1/admin/menus/:menuId/items/:productId',
+  },
+  {
+    verb: 'PATCH',
+    pattern: /^\/v1\/admin\/menus\/[^/]+\/items\/[^/]+$/,
+    route: '/v1/admin/menus/:menuId/items/:productId',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/menus\/[^/]+\/items\/[^/]+\/archive$/,
+    route: '/v1/admin/menus/:menuId/items/:productId/archive',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/menus\/[^/]+\/items\/[^/]+\/restore$/,
+    route: '/v1/admin/menus/:menuId/items/:productId/restore',
+  },
+  {
+    verb: 'GET',
+    pattern: /^\/v1\/admin\/menus\/[^/]+\/choice-overrides$/,
+    route: '/v1/admin/menus/:menuId/choice-overrides',
+  },
+  {
+    verb: 'GET',
+    pattern: /^\/v1\/admin\/menus\/[^/]+\/choice-overrides\/[^/]+\/[^/]+$/,
+    route: '/v1/admin/menus/:menuId/choice-overrides/:groupId/:choiceId',
+  },
+  {
+    verb: 'PUT',
+    pattern: /^\/v1\/admin\/menus\/[^/]+\/choice-overrides\/[^/]+\/[^/]+$/,
+    route: '/v1/admin/menus/:menuId/choice-overrides/:groupId/:choiceId',
+  },
+  {
+    verb: 'DELETE',
+    pattern: /^\/v1\/admin\/menus\/[^/]+\/choice-overrides\/[^/]+\/[^/]+$/,
+    route: '/v1/admin/menus/:menuId/choice-overrides/:groupId/:choiceId',
+  },
+  { verb: 'GET', pattern: /^\/v1\/admin\/menu-bindings$/, route: '/v1/admin/menu-bindings' },
+  {
+    verb: 'GET',
+    pattern: /^\/v1\/admin\/menu-bindings\/[^/]+\/[^/]+$/,
+    route: '/v1/admin/menu-bindings/:scope/:id',
+  },
+  {
+    verb: 'PUT',
+    pattern: /^\/v1\/admin\/menu-bindings\/[^/]+\/[^/]+$/,
+    route: '/v1/admin/menu-bindings/:scope/:id',
+  },
+  {
+    verb: 'DELETE',
+    pattern: /^\/v1\/admin\/menu-bindings\/[^/]+\/[^/]+$/,
+    route: '/v1/admin/menu-bindings/:scope/:id',
+  },
   { verb: 'GET', pattern: /^\/healthz$/, route: '/healthz' },
   { verb: 'GET', pattern: /^\/readyz$/, route: '/readyz' },
 ];

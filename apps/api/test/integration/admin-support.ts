@@ -205,3 +205,34 @@ export async function snapshotTenantK2(su: Client, tenantId: string): Promise<st
   }
   return JSON.stringify(out);
 }
+
+/** Deterministic snapshot of every K2 + K3 managed row of `tenantId` for byte-for-byte checks. */
+export async function snapshotTenantMenu(su: Client, tenantId: string): Promise<string> {
+  const tables = [
+    ['brands', 'id'],
+    ['branches', 'id'],
+    ['areas', 'id'],
+    ['service_points', 'id'],
+    ['qr_links', 'id'],
+    ['settings', 'scope_type, scope_id'],
+    ['settings_history', 'id'],
+    ['products', 'id'],
+    ['menus', 'id'],
+    ['menu_sections', 'menu_id, id'],
+    ['menu_items', 'menu_id, product_id'],
+    ['menu_bindings', 'scope_type, scope_id'],
+    ['option_groups', 'id'],
+    ['option_choices', 'group_id, id'],
+    ['product_option_groups', 'product_id, group_id'],
+    ['menu_choice_overrides', 'menu_id, group_id, choice_id'],
+  ] as const;
+  const out: Record<string, unknown[]> = {};
+  for (const [table, orderBy] of tables) {
+    const { rows } = await su.query(
+      `SELECT * FROM ${table} WHERE tenant_id = $1 ORDER BY ${orderBy}`,
+      [tenantId],
+    );
+    out[table] = rows;
+  }
+  return JSON.stringify(out);
+}

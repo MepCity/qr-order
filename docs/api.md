@@ -211,6 +211,8 @@ Her hata aynı gövdeyle döner: `{ "statusCode": 409, "message": "PRICE_CHANGED
 | 409  | `CURRENCY_LOCKED`                               | Yönetim: şubede açık ziyaret varken para birimi değiştirilemez.                                              |
 | 409  | `OPEN_VISITS`                                   | Yönetim: altında açık ziyaret olan nokta, alan, şube veya marka arşivlenemez. Önce ziyareti kapatın.         |
 | 409  | `PARENT_ARCHIVED`                               | Yönetim: arşivlenmiş marka, şube veya alan altında kayıt eklenemez, arşivden çıkarılamaz, oraya taşınamaz.   |
+| 409  | `ORDER_MISMATCH`                                | Yönetim: sıralama listesi mevcut etkin alt kayıtların birebir permütasyonu değildir.                         |
+| 409  | `OPTION_RANGE_INVALID`                          | Yönetim: seçenek grubunun `max` değeri `max(min, 1)` sınırından küçük olamaz.                                |
 | 409  | `TRY_AGAIN`                                     | Yönetim: eşzamanlı işlemle çakıştı. `Retry-After` sonrası aynı isteği yeniden deneyin.                       |
 | 412  | `VERSION_MISMATCH`                              | Yönetim: kayıt siz okuduktan sonra değişti. Yeniden okuyup tekrar deneyin.                                   |
 | 428  | `PRECONDITION_REQUIRED`                         | Yönetim: güncelleme, arşivleme, iptal ve ayar yazımında `If-Match` başlığı zorunludur.                       |
@@ -382,3 +384,58 @@ Anahtarın kendisi ve SHA-256 özeti listeleme yanıtında veya denetim kaydınd
 
 - Geçerli `{scope}` değerleri veritabanı şemasıyla uyumlu olarak `tenant`, `branch`, `area`, `point` düzeyleridir (`brand` düzeyi şemada yoktur).
 - Belge `@qr/domain` ayar şemasıyla doğrulanır: biçim/alan hataları 400 `INVALID_REQUEST` (`details.fields`), üst düzeyi genişletme veya desteklenmeyen ödeme yöntemi 422 `SETTINGS_POLICY_VIOLATION` (`details.issues`). Her yazım veritabanı tetikleyicisiyle `settings_history` ve `identity.audit_log` kayıtlarına işlenir.
+
+## Yönetim API’si: menü (K3)
+
+Tüm uçlar `/v1/admin/` altındadır; seçili işletme oturumdan alınır. Okuma uçları `catalog.read`, yazma uçları `menu.write` izni ister. K2 ile aynı eşzamanlılık (`If-Match`/`ETag`, 412/428), doğrulama (`400 INVALID_REQUEST`, `details.fields`) ve denetim kaydı (`identity.audit_log`) kuralları geçerlidir.
+
+### Ürünler ve seçenek grupları
+
+| Yöntem | Yol                                                                        | Davranış                                                                                       |
+| ------ | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| GET    | `/v1/admin/products`, `/v1/admin/option-groups`, `/v1/admin/menus`         | Sayfalı liste (`archived`, `limit`, `cursor`). Sıra `created_at ASC, id ASC`.                  |
+| POST   | `/v1/admin/products`, `/v1/admin/option-groups`, `/v1/admin/menus`         | Yeni kayıt (201, `ETag`, `Idempotency-Key`). Ürün ve grup için isteğe bağlı kısa ad `id`.      |
+| GET    | `/v1/admin/{kaynak}/{id}`                                                  | Tek kayıt ve `ETag`.                                                                           |
+| PATCH  | `/v1/admin/{kaynak}/{id}`                                                  | Kısmi güncelleme (200, yeni `ETag`). `If-Match` zorunlu.                                       |
+| POST   | `/v1/admin/{kaynak}/{id}/archive`, `/restore`                              | Arşivler / geri alır (200, yeni `ETag`). `If-Match` zorunlu; aynı durumdaysa 409.              |
+| GET    | `/v1/admin/products/{id}/option-groups`                                    | Ürüne bağlı gruplar (`position ASC, group_id ASC`) ve ürünün `ETag` değeri.                    |
+| PUT    | `/v1/admin/products/{id}/option-groups`                                    | `{ groupIds }` ile bağlı grupları ve sırasını atomik değiştirir (`If-Match` ürün sürümüdür).   |
+| GET    | `/v1/admin/option-groups/{groupId}/choices`                                | Grubun seçenekleri (`archived`, `position ASC, id ASC`).                                       |
+| POST   | `/v1/admin/option-groups/{groupId}/choices`                                | Yeni seçenek (201, `ETag`, `Idempotency-Key`); `productId` set menü bileşeni içindir.          |
+| PUT    | `/v1/admin/option-groups/{groupId}/choices/order`                          | `{ choiceIds }` ile etkin seçenekleri atomik sıralar; eksik/fazla kimlik 409 `ORDER_MISMATCH`. |
+| GET    | `/v1/admin/option-groups/{groupId}/choices/{choiceId}`                     | Tek seçenek ve `ETag`.                                                                         |
+| PATCH  | `/v1/admin/option-groups/{groupId}/choices/{choiceId}`                     | Kısmi güncelleme (`If-Match` zorunlu).                                                         |
+| POST   | `/v1/admin/option-groups/{groupId}/choices/{choiceId}/archive`, `/restore` | Arşivler / geri alır (`If-Match` zorunlu).                                                     |
+
+- Ürün kartı (`products`) işletme genelinde `name`, `description`, `taxRateBp` ve `station` taşır; fiyat ve satış durumu menü kalemindedir (`menu_items`). Ad önek araması dizin olmadığı için desteklenmez.
+- Seçenek grupları `min` (`0..20`) ve `max` (`max(min, 1)..20`) sınırlarını `@qr/domain` `OPTION_LIMITS` ile doğrular; `PUT /products/{id}/option-groups` en çok 10 benzersiz grup kabul eder. Çok dilli metinler `LOCALE_PATTERN` ve uzunluk sınırlarıyla doğrulanır.
+
+### Menü bölümleri, kalemleri, seçenek ezmeleri ve bağları
+
+| Yöntem | Yol                                                                 | Davranış                                                                                       |
+| ------ | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| GET    | `/v1/admin/menus/{menuId}/sections`                                 | Menünün bölümleri (`archived`, `position ASC, id ASC`).                                        |
+| POST   | `/v1/admin/menus/{menuId}/sections`                                 | Yeni bölüm (201, `ETag`, `Idempotency-Key`, isteğe bağlı kısa ad `id`).                        |
+| PUT    | `/v1/admin/menus/{menuId}/sections/order`                           | `{ sectionIds }` ile etkin bölümleri atomik sıralar; permütasyon değilse 409 `ORDER_MISMATCH`. |
+| GET    | `/v1/admin/menus/{menuId}/sections/{sectionId}`                     | Tek bölüm ve `ETag`.                                                                           |
+| PATCH  | `/v1/admin/menus/{menuId}/sections/{sectionId}`                     | Kısmi güncelleme (`If-Match` zorunlu).                                                         |
+| POST   | `/v1/admin/menus/{menuId}/sections/{sectionId}/archive`, `/restore` | Arşivler / geri alır (`If-Match` zorunlu).                                                     |
+| GET    | `/v1/admin/menus/{menuId}/sections/{sectionId}/items`               | Bölümdeki kalemler (`archived`, `position ASC, product_id ASC`).                               |
+| POST   | `/v1/admin/menus/{menuId}/sections/{sectionId}/items`               | Ürünü bölüme fiyat ve satış durumuyla ekler (201, `ETag`, `Idempotency-Key`).                  |
+| PUT    | `/v1/admin/menus/{menuId}/sections/{sectionId}/items/order`         | `{ productIds }` ile bölümdeki etkin kalemleri atomik sıralar (409 `ORDER_MISMATCH`).          |
+| GET    | `/v1/admin/menus/{menuId}/items/{productId}`                        | Tek menü kalemi ve `ETag`.                                                                     |
+| PATCH  | `/v1/admin/menus/{menuId}/items/{productId}`                        | `sectionId`, `position`, `priceMinor`, `available` günceller (`If-Match` zorunlu).             |
+| POST   | `/v1/admin/menus/{menuId}/items/{productId}/archive`, `/restore`    | Arşivler / geri alır (`If-Match` zorunlu).                                                     |
+| GET    | `/v1/admin/menus/{menuId}/choice-overrides`                         | Menünün seçenek ezmeleri (isteğe bağlı `groupId` filtresi).                                    |
+| GET    | `/v1/admin/menus/{menuId}/choice-overrides/{groupId}/{choiceId}`    | Tek seçenek ezmesi ve `ETag`.                                                                  |
+| PUT    | `/v1/admin/menus/{menuId}/choice-overrides/{groupId}/{choiceId}`    | Ezme oluşturur veya günceller (`If-Match` zorunlu, ilk yazımda `"0"`). En az bir alan dolu.    |
+| DELETE | `/v1/admin/menus/{menuId}/choice-overrides/{groupId}/{choiceId}`    | Ezmeyi kaldırır (204, `If-Match` zorunlu).                                                     |
+| GET    | `/v1/admin/menu-bindings`                                           | Menü bağları (isteğe bağlı `scope`, `scopeId`, `menuId` filtreleri).                           |
+| GET    | `/v1/admin/menu-bindings/{scope}/{id}`                              | Düğümün (`branch`, `area`, `point`) menü bağı ve `ETag`.                                       |
+| PUT    | `/v1/admin/menu-bindings/{scope}/{id}`                              | `{ menuId }` ile düğüme menü bağlar (`If-Match` zorunlu, ilk yazımda `"0"`).                   |
+| DELETE | `/v1/admin/menu-bindings/{scope}/{id}`                              | Menü bağını kaldırır (204, `If-Match` zorunlu).                                                |
+
+- Bölümler menüye bağlıdır (`(menu_id, id)`), menü kalemleri `(menu_id, product_id)` anahtarlıdır; bir ürün bir menüde en çok bir kez bulunur ve `PATCH` ile aynı menüdeki başka bölüme taşınabilir.
+- Sıralama uçları üst kaydı `FOR SHARE`, etkin alt satırları artan kimlik sırasıyla `FOR UPDATE` kilitleyerek karşılıklı beklemeyi (deadlock) önler; eşzamanlı sıralamalardan biri kazanır ve sonuç her zaman geçerli bir permütasyondur.
+- `menu-bindings` yazmaları `settings` ile aynı hiyerarşi kilit sırasını (`lockChainForWrite`) izler ve hedef menüyü `FOR SHARE` tutar.
+- Fiyat değişimi açık misafir sepetlerini bozmaz (sipariş `409 PRICE_CHANGED` alır); arşivlenen ürün misafir menüsünden düşer.

@@ -10,7 +10,14 @@ import type { AdminLimits } from '../../src/admin/admin-limits.js';
 import { AreasController } from '../../src/admin/areas.controller.js';
 import { BranchesController } from '../../src/admin/branches.controller.js';
 import { BrandsController } from '../../src/admin/brands.controller.js';
+import { MenuBindingsController } from '../../src/admin/menu-bindings.controller.js';
+import { MenuItemsController } from '../../src/admin/menu-items.controller.js';
+import { MenuOverridesController } from '../../src/admin/menu-overrides.controller.js';
+import { MenuSectionsController } from '../../src/admin/menu-sections.controller.js';
+import { MenusController } from '../../src/admin/menus.controller.js';
+import { OptionGroupsController } from '../../src/admin/option-groups.controller.js';
 import { PointsController } from '../../src/admin/points.controller.js';
+import { ProductsController } from '../../src/admin/products.controller.js';
 import { QrLinksController } from '../../src/admin/qr-links.controller.js';
 import { SettingsController } from '../../src/admin/settings.controller.js';
 import { expectOneRow, requirePermission, staffError } from '../../src/admin/staff-errors.js';
@@ -116,11 +123,16 @@ describe('admin boundary', () => {
 
   it('guards every served route under the prefix, and only those', () => {
     const admin = SERVED_ROUTES.filter((r) => r.route.startsWith(ADMIN_PREFIX));
-    expect(admin.length).toBe(37);
+    expect(admin.length).toBe(86);
     for (const { verb, route } of SERVED_ROUTES) {
       const url = route
         .replace(':token', 'a'.repeat(43))
-        .replace(':scope', 'tenant')
+        .replace(':scope', 'branch')
+        .replace(':menuId', randomUUID())
+        .replace(':sectionId', 'coffee')
+        .replace(':productId', 'latte')
+        .replace(':groupId', 'milk')
+        .replace(':choiceId', 'oat')
         .replace(':id', randomUUID());
       const inside = route.startsWith(ADMIN_PREFIX);
       // Every admin route has a rate-limit family; no other route has one.
@@ -154,6 +166,13 @@ describe('admin boundary', () => {
       PointsController,
       QrLinksController,
       SettingsController,
+      ProductsController,
+      OptionGroupsController,
+      MenusController,
+      MenuSectionsController,
+      MenuItemsController,
+      MenuOverridesController,
+      MenuBindingsController,
     ]) {
       const base = Reflect.getMetadata(PATH_METADATA, controller) as string;
       expect('/' + base + '/').toMatch(new RegExp('^' + ADMIN_PREFIX));
@@ -202,6 +221,8 @@ describe('staff permission and error mapping', () => {
     ],
     [{ code: '23514', constraint: 'branches_currency_open_visit' }, '409 CURRENCY_LOCKED'],
     [{ code: '23514', constraint: 'branches_currency_read_committed' }, '409 TRY_AGAIN'],
+    [{ code: '23514', constraint: 'option_groups_select_range' }, '409 OPTION_RANGE_INVALID'],
+    [{ code: '23514', constraint: 'menu_choice_overrides_some' }, '400 INVALID_REQUEST'],
     [{ code: '23505', constraint: 'brands_pkey' }, '409 CONFLICT'],
     [{ code: '23503' }, '409 CONFLICT'],
     [{ code: '22P02' }, '400 INVALID_REQUEST'],
