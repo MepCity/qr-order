@@ -77,10 +77,16 @@ export default function ReceiptPanel({
             )}{' '}
             {t(`payment.${receipt.method}`)}
           </div>
-          <p className={s.state}>{t(`receipt.${receipt.state}`)}</p>
-          {liveRound && (
+          {liveRound ? (
             <p className={s.state} data-testid="receipt-live-status" data-status={liveRound.status}>
-              {t(`orders.status.${liveRound.status}`)}
+              {/* While it waits, say what it waits for (staff, payment, reception). */}
+              {liveRound.status === 'PENDING' && receipt.state.startsWith('AWAITING_')
+                ? t(`receipt.${receipt.state}`)
+                : t(`orders.status.${liveRound.status}`)}
+            </p>
+          ) : (
+            <p className={s.state} data-testid="receipt-initial-status">
+              {t(`receipt.${receipt.state}`)}
             </p>
           )}
           {liveRound?.reason && (

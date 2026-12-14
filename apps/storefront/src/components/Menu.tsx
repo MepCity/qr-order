@@ -199,6 +199,7 @@ export default function Menu({
           data-unavailable={product.available ? undefined : ''}
           aria-description={product.available ? undefined : t('product.soldOut')}
           aria-haspopup="dialog"
+          aria-label={t('product.details', { name: product.name })}
         >
           {src && (
             <span className={styles.photo}>

@@ -114,7 +114,7 @@ for (const lang of ['tr', 'en']) {
         await expect(room).toBeVisible();
         await verify('checkout');
         await room.click();
-        const notice = page.getByRole('dialog').getByText(/^Demo (siparişi|only|order)/);
+        const notice = page.getByRole('dialog').getByText(/^Demo (sipariş|order)/);
         await expect(notice).toBeInViewport({ ratio: 1 });
         await expect(page.getByTestId('submit-order')).toBeInViewport({ ratio: 1 });
         await expect(page.getByRole('dialog').getByRole('heading')).toBeInViewport({ ratio: 1 });
