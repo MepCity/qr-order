@@ -512,6 +512,52 @@ BEGIN
 END
 $$;
 
+-- The return page of a guest with no session on the device (docs/tahsilat.md "Dönüş"): a guest
+-- who paid in another browser, or whose device lost its session, still learns how the payment
+-- ended. Found by its globally unique return code alone, before any tenant is known (the
+-- return_lookup policy of 0011 admits exactly that row, for this lookup only), and answered only
+-- for a payment created within the last 24 hours. Nothing that identifies anything: state, amount,
+-- currency, expiry and version; no id, tenant, branch, visit, order code or redirect. A malformed,
+-- unknown or older code, and, called in a tenant context, another tenant's code all give NULL. A
+-- PENDING payment is marked for the payments service to ask the provider now, at most once per
+-- 30 seconds, as guest_check_payment does; for that write the function enters the payment's
+-- tenant for the rest of the transaction (the guest API calls it in a transaction of its own).
+CREATE FUNCTION ledger.payment_by_return(code text) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+  outer_tenant uuid := ledger.current_tenant();
+  pay ledger.payments%ROWTYPE;
+  checked ledger.payments%ROWTYPE;
+BEGIN
+  PERFORM ledger.write_check();
+  IF code IS NULL OR code !~ '^[A-Za-z0-9_-]{43}$' THEN
+    RETURN NULL;
+  END IF;
+  PERFORM set_config('ledger.return_lookup', code, true);
+  SELECT * INTO pay FROM ledger.payments AS p
+  WHERE p.return_code = code AND p.created_at > now() - interval '24 hours';
+  PERFORM set_config('ledger.return_lookup', '', true);
+  IF pay.id IS NULL OR (outer_tenant IS NOT NULL AND pay.tenant_id <> outer_tenant) THEN
+    RETURN NULL;
+  END IF;
+  IF pay.state = 'PENDING' AND (pay.check_requested_at IS NULL
+       OR pay.check_requested_at < now() - interval '30 seconds') THEN
+    PERFORM set_config('qr.tenant', pay.tenant_id::text, true);
+    UPDATE ledger.payments AS p SET check_requested_at = now(), not_before = NULL
+    WHERE (p.tenant_id, p.id) = (pay.tenant_id, pay.id) AND p.state = 'PENDING'
+      AND (p.check_requested_at IS NULL OR p.check_requested_at < now() - interval '30 seconds')
+    RETURNING * INTO checked;
+    IF checked.id IS NOT NULL THEN
+      pay := checked;
+      PERFORM pg_notify('qr_payments', 'PAYMENT');
+    END IF;
+  END IF;
+  RETURN jsonb_build_object('state', pay.state, 'amountMinor', pay.amount_minor,
+    'currency', pay.currency, 'expiresAt', pay.expires_at, 'version', pay.version);
+END
+$$;
+
 -- The bill as the guest sees it (decision 50): its own rounds one by one, the rest of the table
 -- as one total, what payments under way hold, whether online payment is available here and its
 -- minimum, and the session's own payments. NULL for a session that cannot be used.
@@ -570,9 +616,12 @@ $$;
 -- Staff functions (qr_staff)
 
 -- A branch's payments, newest first, `page_size` (1–100) at a time after the cursor (the last
--- row's createdAt and id), of one business day (the day they started) or all (payments.read).
+-- row's createdAt and id), of one business day (the day they started) or all, in any state or in
+-- the given `states` (PAYMENT_STATES; an empty list or an unknown state is payments_page)
+-- (payments.read). The cursor is the same with or without the filter.
 CREATE FUNCTION ledger.list_payments(branch uuid, day date DEFAULT NULL,
-  before_at timestamptz DEFAULT NULL, before_id uuid DEFAULT NULL, page_size integer DEFAULT 50)
+  before_at timestamptz DEFAULT NULL, before_id uuid DEFAULT NULL, page_size integer DEFAULT 50,
+  states text[] DEFAULT NULL)
 RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
@@ -586,10 +635,18 @@ BEGIN
     PERFORM ledger.fail('payments_page', 'a cursor has a time and an id',
       'invalid_parameter_value');
   END IF;
+  IF states IS NOT NULL AND (cardinality(states) NOT BETWEEN 1 AND 6
+       OR array_position(states, NULL) IS NOT NULL
+       OR NOT states <@ ARRAY['CREATED', 'PENDING', 'CAPTURED', 'FAILED', 'EXPIRED',
+                              'CANCELLED']) THEN
+    PERFORM ledger.fail('payments_page', 'states are 1 to 6 known payment states',
+      'invalid_parameter_value');
+  END IF;
   page := ARRAY(
     SELECT p FROM ledger.payments AS p
     WHERE (p.tenant_id, p.branch_id) = (tenant, branch)
       AND (day IS NULL OR p.business_day = day)
+      AND (states IS NULL OR p.state = ANY (states))
       AND (before_at IS NULL OR (p.created_at, p.id) < (before_at, before_id))
     ORDER BY p.created_at DESC, p.id DESC LIMIT lim + 1);
   RETURN jsonb_build_object(
@@ -615,6 +672,19 @@ BEGIN
         FROM ledger.refunds AS f WHERE (f.tenant_id, f.payment_id) = (p.tenant_id, p.id)), '[]'))
     FROM ledger.payments AS p
     WHERE (p.tenant_id, p.id) = (ledger.current_tenant(), payment));
+END
+$$;
+
+-- One refund of the tenant as list_refunds shows it (payments.read); NULL for any other. The
+-- admin API answers the replay of a refund-creating request with it (by the id it recorded).
+CREATE FUNCTION ledger.refund_detail(refund uuid) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+  actor uuid := ledger.staff_actor('payments.read');
+BEGIN
+  RETURN (SELECT ledger.refund_json(f) FROM ledger.refunds AS f
+          WHERE (f.tenant_id, f.id) = (ledger.current_tenant(), refund));
 END
 $$;
 
@@ -2271,10 +2341,11 @@ GRANT EXECUTE ON FUNCTION
   ledger.guest_start_payment(text, uuid, text, uuid, bigint, bytea, integer),
   ledger.guest_payment(text, uuid), ledger.guest_payment_by_return(text, text),
   ledger.guest_cancel_payment(text, uuid), ledger.guest_check_payment(text, text),
-  ledger.guest_bill(text) TO qr_runtime;
+  ledger.guest_bill(text), ledger.payment_by_return(text) TO qr_runtime;
 -- qr_staff: the admin API.
 GRANT EXECUTE ON FUNCTION
-  ledger.list_payments(uuid, date, timestamptz, uuid, integer), ledger.payment_detail(uuid),
+  ledger.list_payments(uuid, date, timestamptz, uuid, integer, text[]),
+  ledger.payment_detail(uuid), ledger.refund_detail(uuid),
   ledger.list_refunds(uuid, date, timestamptz, uuid, integer),
   ledger.request_refund(uuid, integer, bigint, text),
   ledger.record_manual_refund(uuid, integer, text, bigint, text, text),

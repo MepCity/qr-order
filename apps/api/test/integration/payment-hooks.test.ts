@@ -18,6 +18,7 @@ const withHooks = loadConfig({
   QR_RATE_LIMIT_FACTOR: '1000',
   QR_HOOKS_DATABASE: hooksUrl,
   QR_PAYMENTS_PUBLIC_KEY: generateSealingKeyPair(1).publicKey,
+  QR_PAYMENTS_RETURN_BASE: 'http://127.0.0.1:9',
 });
 
 const post = (

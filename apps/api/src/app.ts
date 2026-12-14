@@ -35,12 +35,18 @@ import { MenusService } from './admin/menus.service.js';
 import { OptionChoicesService } from './admin/option-choices.service.js';
 import { OptionGroupsController } from './admin/option-groups.controller.js';
 import { OptionGroupsService } from './admin/option-groups.service.js';
+import { PaymentAccountController } from './admin/payment-account.controller.js';
+import { PaymentAccountService } from './admin/payment-account.service.js';
+import { AdminPaymentsController } from './admin/payments.controller.js';
+import { AdminPaymentsService } from './admin/payments.service.js';
 import { PointsController } from './admin/points.controller.js';
 import { PointsService } from './admin/points.service.js';
 import { ProductsController } from './admin/products.controller.js';
 import { ProductsService } from './admin/products.service.js';
 import { QrLinksController } from './admin/qr-links.controller.js';
 import { QrLinksService } from './admin/qr-links.service.js';
+import { AdminRefundsController } from './admin/refunds.controller.js';
+import { AdminRefundsService } from './admin/refunds.service.js';
 import { RoundsController } from './admin/rounds.controller.js';
 import { RoundsService } from './admin/rounds.service.js';
 import { SettingsController } from './admin/settings.controller.js';
@@ -62,6 +68,7 @@ import { VisitsService } from './admin/visits.service.js';
 import type { AppConfig } from './config.js';
 import { Database } from './database.js';
 import { GuestController } from './guest.controller.js';
+import { PAYMENTS_PUBLIC_KEY } from './guest-payments.js';
 import { HealthController } from './health.controller.js';
 import { HooksDatabase } from './hooks/hooks-database.js';
 import { memoryHookLimiters, paymentHooks, type HookLimiters } from './hooks/hooks-http.js';
@@ -73,6 +80,7 @@ import {
   requestLogger,
 } from './http.js';
 import { stdoutLog, type LogSink } from './logging.js';
+import { PayReturnController, payReturnPost } from './pay-return.js';
 import { resolveClient } from './rate-limit/client-address.js';
 import { RateLimits, memoryLimiters, type RateLimiters } from './rate-limit/rate-limits.js';
 
@@ -145,6 +153,10 @@ export async function createApp(config: AppConfig, options: AppOptions = {}) {
   const visits = new VisitsService(staff);
   const calls = new CallsService(staff);
   const boards = new BoardsService(staff);
+  const publicKey = hooks?.config.publicKey ?? null;
+  const paymentAccounts = new PaymentAccountService(staff, publicKey);
+  const adminPayments = new AdminPaymentsService(staff);
+  const adminRefunds = new AdminRefundsService(staff);
   const feedHub = new FeedHub(options.feed?.hub);
   const feedListener = new FeedListener(
     config.staff.database,
@@ -159,6 +171,7 @@ export async function createApp(config: AppConfig, options: AppOptions = {}) {
   @Module({
     controllers: [
       GuestController,
+      PayReturnController,
       HealthController,
       AdminAuthController,
       StaffRecoveryController,
@@ -183,6 +196,9 @@ export async function createApp(config: AppConfig, options: AppOptions = {}) {
       TicketsController,
       VisitsController,
       CallsController,
+      PaymentAccountController,
+      AdminPaymentsController,
+      AdminRefundsController,
     ],
     providers: [
       { provide: Database, useFactory: () => database },
@@ -213,6 +229,10 @@ export async function createApp(config: AppConfig, options: AppOptions = {}) {
       { provide: VisitsService, useValue: visits },
       { provide: CallsService, useValue: calls },
       { provide: BoardsService, useValue: boards },
+      { provide: PaymentAccountService, useValue: paymentAccounts },
+      { provide: AdminPaymentsService, useValue: adminPayments },
+      { provide: AdminRefundsService, useValue: adminRefunds },
+      { provide: PAYMENTS_PUBLIC_KEY, useValue: publicKey },
       { provide: FeedHub, useValue: feedHub },
       { provide: FeedListener, useFactory: () => feedListener },
       { provide: FeedStreamService, useValue: feedStream },
@@ -238,8 +258,9 @@ export async function createApp(config: AppConfig, options: AppOptions = {}) {
   // body is read and parsed. Guest limits likewise.
   app.use(adminBoundary(config.staff.panelOrigin, adminLimits));
   app.use(guestRateLimit(limits));
-  // Payment notifications: raw bodies, answered here; never reaches the JSON parser or a guard.
+  // Payment notifications and browser POST returns: handled before the JSON body parser.
   app.use(paymentHooks(hooks, config.proxy, log));
+  app.use(payReturnPost(config.paymentsReturnBase));
   app.useBodyParser('json', { limit: config.bodyLimit });
   app.use(bodyParserErrors);
   app.useGlobalFilters(new UniformErrorFilter(log));

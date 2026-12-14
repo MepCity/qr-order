@@ -71,6 +71,44 @@ const ROUTES: readonly Route[] = [
     route: '/v1/q/:token/calls/:id',
     limit: 'calls',
   },
+  // Online payments (G2b): guest bill, start, status, cancel.
+  {
+    verb: 'GET',
+    pattern: /^\/v1\/q\/([^/]+)\/bill$/,
+    route: '/v1/q/:token/bill',
+    limit: 'guest',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/q\/([^/]+)\/payments$/,
+    route: '/v1/q/:token/payments',
+    limit: 'guest',
+  },
+  {
+    verb: 'GET',
+    pattern: /^\/v1\/q\/([^/]+)\/payments\/[^/]+$/,
+    route: '/v1/q/:token/payments/:id',
+    limit: 'guest',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/q\/([^/]+)\/payments\/[^/]+\/cancel$/,
+    route: '/v1/q/:token/payments/:id/cancel',
+    limit: 'guest',
+  },
+  // Provider browser return (G2b): return code only, no QR token in URL.
+  {
+    verb: 'GET',
+    pattern: /^\/v1\/pay\/[^/]+$/,
+    route: '/v1/pay/:returnCode',
+    payReturn: true,
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/pay\/[^/]+$/,
+    route: '/v1/pay/:returnCode',
+    payReturn: true,
+  },
   // Admin routes carry no token in the path: the session is the cookie. Ids are not captured.
   // Every route under ADMIN_PREFIX is in the admin limit family unless it names another one.
   {
@@ -575,6 +613,67 @@ const ROUTES: readonly Route[] = [
     pattern: /^\/v1\/admin\/calls\/[^/]+\/done$/,
     route: '/v1/admin/calls/:id/done',
   },
+  // Online payments (G2b): payment account, payments, refunds, day report, reconciliation findings.
+  {
+    verb: 'GET',
+    pattern: /^\/v1\/admin\/payment-account$/,
+    route: '/v1/admin/payment-account',
+  },
+  {
+    verb: 'PUT',
+    pattern: /^\/v1\/admin\/payment-account$/,
+    route: '/v1/admin/payment-account',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/payment-account\/disable$/,
+    route: '/v1/admin/payment-account/disable',
+  },
+  {
+    verb: 'GET',
+    pattern: /^\/v1\/admin\/branches\/[^/]+\/payments$/,
+    route: '/v1/admin/branches/:id/payments',
+  },
+  {
+    verb: 'GET',
+    pattern: /^\/v1\/admin\/payments\/[^/]+$/,
+    route: '/v1/admin/payments/:id',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/payments\/[^/]+\/refunds$/,
+    route: '/v1/admin/payments/:id/refunds',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/rounds\/[^/]+\/manual-refund$/,
+    route: '/v1/admin/rounds/:id/manual-refund',
+  },
+  {
+    verb: 'POST',
+    pattern: /^\/v1\/admin\/refunds\/[^/]+\/resolve$/,
+    route: '/v1/admin/refunds/:id/resolve',
+  },
+  {
+    verb: 'GET',
+    pattern: /^\/v1\/admin\/branches\/[^/]+\/refunds$/,
+    route: '/v1/admin/branches/:id/refunds',
+  },
+  {
+    verb: 'GET',
+    pattern: /^\/v1\/admin\/branches\/[^/]+\/day-report$/,
+    route: '/v1/admin/branches/:id/day-report',
+  },
+  {
+    verb: 'GET',
+    pattern: /^\/v1\/admin\/branches\/[^/]+\/day-report\.csv$/,
+    route: '/v1/admin/branches/:id/day-report.csv',
+  },
+  {
+    verb: 'GET',
+    pattern: /^\/v1\/admin\/findings$/,
+    route: '/v1/admin/findings',
+  },
   // Payment providers' notifications (hooks/hooks-http.ts): no token, no admin family, no guest
   // limit; the endpoint applies its own limits and needs no session or Origin.
   {
@@ -594,6 +693,8 @@ interface Route {
   readonly limit?: GuestLimit;
   /** Admin routes: a rate-limit family other than the default `admin` (admin/admin-limits.ts). */
   readonly admin?: AdminLimit;
+  /** Payment return routes (`/v1/pay/:returnCode`): rate-limited per client address without a QR token. */
+  readonly payReturn?: true;
 }
 
 export const UNMATCHED_ROUTE = 'UNMATCHED';
@@ -613,6 +714,7 @@ export interface MatchedRoute extends LoggedRoute {
   readonly limit?: GuestLimit;
   /** Set for every route under ADMIN_PREFIX, and only for those. */
   readonly admin?: AdminLimit;
+  readonly payReturn?: true;
 }
 
 /** The served routes, for tests that check them all. */
@@ -624,13 +726,17 @@ export function matchRoute(method: string | undefined, url: string | undefined):
   const path = (url ?? '').split('?')[0] ?? '';
   // The router answers HEAD with the GET handler.
   const wanted = method === 'HEAD' ? 'GET' : method;
-  for (const { verb, pattern, route, limit, admin } of ROUTES) {
+  for (const { verb, pattern, route, limit, admin, payReturn } of ROUTES) {
     if (verb !== wanted) continue;
     const match = pattern.exec(path);
     if (!match) continue;
     const token = match[1];
     const family = admin ?? (route.startsWith(ADMIN_PREFIX) ? 'admin' : undefined);
-    if (token === undefined) return family ? { route, admin: family } : { route };
+    if (token === undefined) {
+      if (family) return { route, admin: family };
+      if (payReturn) return { route, payReturn };
+      return { route };
+    }
     return {
       route,
       token,
@@ -708,7 +814,16 @@ export function exactRoutes(req: IncomingMessage, _res: ServerResponse, next: Ne
  */
 export function guestRateLimit(limits: RateLimits) {
   return (req: IncomingMessage, _res: ServerResponse, next: Next): void => {
-    const { limit, token } = matchRoute(req.method, req.url);
+    const { limit, token, payReturn } = matchRoute(req.method, req.url);
+    if (payReturn) {
+      try {
+        limits.admitPayReturn(req);
+        next();
+      } catch (error) {
+        next(error);
+      }
+      return;
+    }
     if (limit === undefined || token === undefined) {
       next();
       return;

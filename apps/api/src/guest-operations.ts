@@ -2,8 +2,10 @@ import { CALL_KINDS, type CallKind } from '@qr/domain';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { ApiError, badRequest, conflict, notFound, unauthorized } from './errors.js';
+import { conditional, matchesIfNoneMatch, type ConditionalResult } from './conditional.js';
 import { sha256Hex } from './hash.js';
-import { guestAt } from './orders.js';
+import { guestAt, sessionAt } from './orders.js';
+import { paymentApiError } from './payment-errors.js';
 import type { Point } from './point.repository.js';
 import { pointSettings } from './settings.js';
 
@@ -22,6 +24,7 @@ export interface GuestRoundDto {
   readonly voidedMinor: number;
   readonly createdAt: string;
   readonly reason: string | null;
+  readonly reasonCode: string | null;
   readonly lines: readonly {
     readonly position: number;
     readonly name: string;
@@ -56,27 +59,25 @@ export interface GuestCallStatusDto {
   readonly acknowledgedAt: string | null;
 }
 
-export type GuestRoundsResult =
-  | { readonly notModified: true; readonly etag: string }
-  | {
-      readonly notModified: false;
-      readonly etag: string;
-      readonly rounds: readonly GuestRoundDto[];
-      readonly calls: readonly GuestCallStatusDto[];
-    };
-
-/** Checks whether an `If-None-Match` header matches the strong `etag` (RFC 9110 weak comparison). */
-export function matchesIfNoneMatch(header: string | undefined, etag: string): boolean {
-  if (!header) return false;
-  for (const part of header.split(',')) {
-    const tag = part.trim();
-    if (tag === '*' || tag === etag || tag === 'W/' + etag) return true;
-  }
-  return false;
+/** What the guest's rounds poll answers (ETag: the database's guest_rounds_token). */
+export interface GuestRoundsPayload {
+  readonly rounds: readonly GuestRoundDto[];
+  readonly calls: readonly GuestCallStatusDto[];
 }
 
-async function guestSessionHash(db: PoolClient, p: Point, auth?: string): Promise<string> {
+export async function guestSessionHash(db: PoolClient, p: Point, auth?: string): Promise<string> {
   await guestAt(db, p, auth);
+  if (!auth?.startsWith('Bearer ')) throw unauthorized('SESSION_REQUIRED');
+  return sha256Hex(auth.slice(7));
+}
+
+/** Authentic, unexpired session at this point, even after the visit closed (reading/returning from payments). */
+export async function guestUnexpiredSessionHash(
+  db: PoolClient,
+  p: Point,
+  auth?: string,
+): Promise<string> {
+  await sessionAt(db, p, auth);
   if (!auth?.startsWith('Bearer ')) throw unauthorized('SESSION_REQUIRED');
   return sha256Hex(auth.slice(7));
 }
@@ -85,14 +86,14 @@ export function mapGuestOpError(error: unknown): unknown {
   if (typeof error !== 'object' || error === null) return error;
   const { code, constraint } = error as { code?: unknown; constraint?: unknown };
   if (typeof code !== 'string') return error;
+  const paymentError = typeof constraint === 'string' ? paymentApiError(constraint) : undefined;
+  if (paymentError) return paymentError;
   if (constraint === 'service_calls_rate') return new ApiError(429, 'RATE_LIMITED', undefined, 60);
   if (constraint === 'service_calls_kind') return badRequest('INVALID_REQUEST');
   if (constraint === 'service_calls_open_visit') return unauthorized('SESSION_INVALID');
   if (constraint === 'rounds_transition' || constraint === 'service_calls_transition') {
     return conflict('INVALID_TRANSITION');
   }
-  // Withdrawing a round an online payment still holds (within its bound, decision 56).
-  if (constraint === 'rounds_payment_in_progress') return conflict('PAYMENT_IN_PROGRESS');
   if (constraint === 'operations_read_committed') {
     return new ApiError(409, 'TRY_AGAIN', undefined, 1);
   }
@@ -109,7 +110,7 @@ export async function readGuestRounds(
   p: Point,
   auth: string | undefined,
   ifNoneMatch: string | undefined,
-): Promise<GuestRoundsResult> {
+): Promise<ConditionalResult<GuestRoundsPayload>> {
   const hash = await guestSessionHash(db, p, auth);
   const { rows: tokenRows } = await db.query<{ token: string | null }>(
     'SELECT guest_rounds_token($1) AS token',
@@ -126,12 +127,11 @@ export async function readGuestRounds(
   }>('SELECT guest_rounds($1) AS r', [hash]);
   const payload = rows[0]?.r;
   if (!payload) throw unauthorized('SESSION_INVALID');
-  return {
-    notModified: false,
-    etag: `"${payload.token}"`,
-    rounds: payload.rounds,
-    calls: payload.calls,
-  };
+  return conditional<GuestRoundsPayload>(
+    { rounds: payload.rounds, calls: payload.calls },
+    undefined,
+    `"${payload.token}"`,
+  );
 }
 
 /** Withdraws the guest session's own awaiting round (`AWAITING_*` → `WITHDRAWN`). */

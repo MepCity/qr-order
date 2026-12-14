@@ -39,6 +39,7 @@ export interface VisitDetailDto {
   readonly visit: VisitDto;
   readonly spendMinor: number;
   readonly dueMinor: number;
+  readonly payableMinor: number;
   readonly roomChargeMinor: number;
   readonly rounds: readonly Record<string, unknown>[];
   readonly guests: readonly Record<string, unknown>[];

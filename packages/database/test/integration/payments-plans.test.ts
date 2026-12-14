@@ -175,6 +175,8 @@ describe('payment functions on a large neighbour', () => {
     const calls: [string, unknown[]][] = [
       ['ledger.list_payments($1)', [g.branch]],
       ['ledger.list_payments($1, current_date)', [g.branch]],
+      ["ledger.list_payments($1, NULL, NULL, NULL, 50, ARRAY['CAPTURED'])", [g.branch]],
+      ["ledger.list_payments($1, NULL, NULL, NULL, 50, ARRAY['CREATED', 'PENDING'])", [g.branch]],
       ['ledger.payment_detail($1)', [paid.id]],
       ['ledger.list_refunds($1)', [g.branch]],
       ['ledger.day_report($1, $2::date)', [g.branch, paid.captured_day]],
@@ -199,7 +201,15 @@ describe('payment functions on a large neighbour', () => {
     const seen: Record<string, Record<string, number>> = {};
     for (const [call, params] of calls)
       seen[call] = await measure(w.runtime, () => asGuest(w.runtime, g, call, params));
-    expect(seen).toEqual(Object.fromEntries(calls.map(([call]) => [call, none])));
+    // The return page without a session: no tenant context at all, found by its code alone.
+    const noSession = 'ledger.payment_by_return($1)';
+    seen[noSession] = await measure(
+      w.runtime,
+      async () => (await w.runtime.query(`SELECT ${noSession} AS r`, [paid.return_code])).rows[0].r,
+    );
+    expect(seen).toEqual(
+      Object.fromEntries([...calls.map(([call]) => call), noSession].map((call) => [call, none])),
+    );
   }, 60_000);
 
   it('the service, the hooks and the cleanup job scan no large table sequentially', async () => {

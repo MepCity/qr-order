@@ -18,7 +18,9 @@ export const stdoutLog: LogSink = (entry) => {
  * "Cannot GET /v1/q/…") must not carry a QR token into the logs, whatever its spelling.
  */
 export function redactPaths(text: string): string {
-  return text.replace(/\/+v1\/+q\/+[^/\s?#'"]+/gi, '/v1/q/:token');
+  return text
+    .replace(/\/+v1\/+q\/+[^/\s?#'"]+/gi, '/v1/q/:token')
+    .replace(/\/+v1\/+pay\/+[^/\s?#'"]+/gi, '/v1/pay/:returnCode');
 }
 
 export function describeError(error: unknown): Record<string, unknown> {

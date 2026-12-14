@@ -1001,6 +1001,13 @@ describe('refunds', () => {
     expect(manual).toMatchObject({ state: 'SUCCEEDED', source: 'MANUAL', reference: 'Z-1' });
     expect(await money(w, voided)).toMatchObject({ due: 0 });
     expect(await roundVersion(w, voided)).toBe(vv + 1);
+    // refund_detail answers a replay with exactly what the create answered (payments.read), and
+    // nothing for an unknown refund or for a role without payments.read.
+    expect(await staffCall('ledger.refund_detail($1)', [manual.id], w.as.manager)).toEqual(manual);
+    expect(await staffCall('ledger.refund_detail($1)', [randomUUID()])).toBeNull();
+    expect(await failure(staffCall('ledger.refund_detail($1)', [manual.id], w.as.staff))).toEqual({
+      code: '42501',
+    });
   });
 });
 
@@ -1154,6 +1161,30 @@ describe('what staff read', () => {
     expect(
       await failure(read()('ledger.list_payments($1, NULL, now(), NULL)', [g.branch])),
     ).toEqual({ code: '22023', constraint: 'payments_page' });
+    // The state filter keeps the order and the cursor; only known states, at least one.
+    await capture(w, made[1]!, 1000);
+    const created = await read()(
+      "ledger.list_payments($1, NULL, NULL, NULL, 1, ARRAY['CREATED'])",
+      [g.branch],
+    );
+    expect(created.items.map((p: Json) => p.id)).toEqual([made[2]]);
+    const createdNext = await read()(
+      "ledger.list_payments($1, NULL, $2, $3, 1, ARRAY['CREATED', 'PENDING'])",
+      [g.branch, created.next.createdAt, created.next.id],
+    );
+    expect(createdNext.items.map((p: Json) => p.id)).toEqual([made[0]]);
+    const captured = await read()(
+      "ledger.list_payments($1, NULL, NULL, NULL, 100, ARRAY['CAPTURED'])",
+      [g.branch],
+    );
+    expect(captured.items.map((p: Json) => p.id)).toContain(made[1]);
+    expect(captured.items.every((p: Json) => p.state === 'CAPTURED')).toBe(true);
+    for (const states of ["ARRAY['NOPE']", 'ARRAY[]::text[]', 'ARRAY[NULL]::text[]'])
+      expect(
+        await failure(
+          read()(`ledger.list_payments($1, NULL, NULL, NULL, 10, ${states})`, [g.branch]),
+        ),
+      ).toEqual({ code: '22023', constraint: 'payments_page' });
     const detail = await read()('ledger.payment_detail($1)', [made[0]]);
     expect(detail).toMatchObject({
       state: 'CREATED',

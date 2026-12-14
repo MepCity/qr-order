@@ -34,6 +34,7 @@ const pair = generateSealingKeyPair(3);
 const hooksEnv = {
   QR_HOOKS_DATABASE: 'postgresql://qr_hooks:hookssecret@127.0.0.1:5432/qr_demo',
   QR_PAYMENTS_PUBLIC_KEY: pair.publicKey,
+  QR_PAYMENTS_RETURN_BASE: 'https://menu.example',
 };
 
 describe('hooks configuration', () => {
@@ -50,6 +51,8 @@ describe('hooks configuration', () => {
     [{ ...hooksEnv, QR_HOOKS_DATABASE: base.QR_STAFF_DATABASE }, 'QR_HOOKS_DATABASE'],
     [{ ...hooksEnv, QR_PAYMENTS_PUBLIC_KEY: 'v1:short' }, 'QR_PAYMENTS_PUBLIC_KEY'],
     [{ ...hooksEnv, QR_PAYMENTS_PUBLIC_KEY: pair.privateKey }, 'QR_PAYMENTS_PUBLIC_KEY'],
+    // Payments configured: the return base must be given too (the service needs the same one).
+    [{ ...hooksEnv, QR_PAYMENTS_RETURN_BASE: undefined }, 'QR_PAYMENTS_RETURN_BASE'],
   ])('refuses %o', (env, name) => {
     expect(() => loadConfig({ ...base, ...env })).toThrow(ConfigError);
     expect(() => loadConfig({ ...base, ...env })).toThrow(new RegExp(name));

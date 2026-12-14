@@ -13,6 +13,8 @@ import {
   Query,
   Res,
 } from '@nestjs/common';
+import type { PublicSealingKey } from '@qr/payments';
+import { sendConditional } from './conditional.js';
 import { Database } from './database.js';
 import {
   createCallBody,
@@ -21,6 +23,14 @@ import {
   withdrawGuestCall,
   withdrawGuestRound,
 } from './guest-operations.js';
+import {
+  PAYMENTS_PUBLIC_KEY,
+  cancelGuestPayment,
+  readGuestBill,
+  readGuestPayment,
+  startGuestPayment,
+  startPaymentBody,
+} from './guest-payments.js';
 import { guestMenu } from './menu.js';
 import { guestAt, openGuest, place, receipt, sessionAt } from './orders.js';
 import { RateLimits } from './rate-limit/rate-limits.js';
@@ -35,6 +45,7 @@ export class GuestController {
   constructor(
     @Inject(Database) private readonly store: Database,
     @Inject(RateLimits) private readonly limits: RateLimits,
+    @Inject(PAYMENTS_PUBLIC_KEY) private readonly publicKey: PublicSealingKey | null,
   ) {}
 
   @Get('menu')
@@ -98,16 +109,7 @@ export class GuestController {
     const result = await this.store.atPoint(token, (db, p) =>
       readGuestRounds(db, p, auth, ifNoneMatch),
     );
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('ETag', result.etag);
-    if (result.notModified) {
-      res.statusCode = 304;
-      res.end();
-      return;
-    }
-    res.statusCode = 200;
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.end(JSON.stringify({ rounds: result.rounds, calls: result.calls }));
+    sendConditional(res, result);
   }
 
   @Post('rounds/:id/withdraw')
@@ -144,5 +146,61 @@ export class GuestController {
   ) {
     const callId = parse(requestKey, id);
     return this.store.atPoint(token, (db, p) => withdrawGuestCall(db, p, auth, callId));
+  }
+
+  @Get('bill')
+  async bill(
+    @Param('token') token: string,
+    @Headers('authorization') auth: string | undefined,
+    @Headers('if-none-match') ifNoneMatch: string | undefined,
+    @Res() res: ServerResponse,
+  ) {
+    const result = await this.store.atPoint(token, (db, p) =>
+      readGuestBill(db, p, auth, ifNoneMatch, this.publicKey),
+    );
+    sendConditional(res, result);
+  }
+
+  @Post('payments')
+  @HttpCode(201)
+  @Header('Cache-Control', 'no-store')
+  startPayment(
+    @Param('token') token: string,
+    @Headers('authorization') auth: string | undefined,
+    @Headers('idempotency-key') key: string | undefined,
+    @Body() raw: unknown,
+  ) {
+    const idempotencyKey = parse(requestKey, key);
+    const input = parse(startPaymentBody, raw);
+    return this.store.atPoint(token, (db, p) =>
+      startGuestPayment(db, p, auth, idempotencyKey, input, this.publicKey),
+    );
+  }
+
+  @Get('payments/:id')
+  async readPayment(
+    @Param('token') token: string,
+    @Headers('authorization') auth: string | undefined,
+    @Param('id') id: string,
+    @Headers('if-none-match') ifNoneMatch: string | undefined,
+    @Res() res: ServerResponse,
+  ) {
+    const paymentId = parse(requestKey, id);
+    const result = await this.store.atPoint(token, (db, p) =>
+      readGuestPayment(db, p, auth, paymentId, ifNoneMatch),
+    );
+    sendConditional(res, result);
+  }
+
+  @Post('payments/:id/cancel')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  cancelPayment(
+    @Param('token') token: string,
+    @Headers('authorization') auth: string | undefined,
+    @Param('id') id: string,
+  ) {
+    const paymentId = parse(requestKey, id);
+    return this.store.atPoint(token, (db, p) => cancelGuestPayment(db, p, auth, paymentId));
   }
 }

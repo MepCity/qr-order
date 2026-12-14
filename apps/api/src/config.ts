@@ -113,6 +113,11 @@ export interface AppConfig {
   readonly feed: FeedConfig;
   /** The payment notification endpoint; null when not configured (it answers 503). */
   readonly hooks: HooksConfig | null;
+  /**
+   * The storefront origin used to build the 303 redirect of POST /v1/pay/:returnCode
+   * (`{paymentsReturnBase}/odeme/{returnCode}`), never read from Host. Null when unset (503).
+   */
+  readonly paymentsReturnBase: string | null;
 }
 
 export const RATE_LIMIT_DEFAULTS: RateLimitConfig = Object.freeze({
@@ -180,6 +185,7 @@ const environment = z.object({
     .string()
     .refine((value) => value === '' || value.split(',').every((entry) => isIP(entry.trim()) !== 0))
     .optional(),
+  QR_PAYMENTS_RETURN_BASE: origin.optional(),
 });
 
 export class ConfigError extends Error {
@@ -242,6 +248,22 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): A
     throw new ConfigError(['QR_PANEL_ORIGIN'], 'must be https unless QR_STAFF_COOKIE_INSECURE=1');
   const hooks = readHooksConfig(env, (bucket) => scaled(bucket, factor), databaseLimits);
   if (hooks !== null && 'reason' in hooks) throw new ConfigError(hooks.variables, hooks.reason);
+  // The storefront origin the provider's return lands on (`/v1/pay/{code}` → 303 there). The
+  // payments service builds the provider's return URL from the same variable: both processes must
+  // be given the same value (README, "Tahsilat"). Required as soon as payments are configured.
+  const paymentsReturnBase = result.data.QR_PAYMENTS_RETURN_BASE ?? null;
+  if (hooks !== null && paymentsReturnBase === null)
+    throw new ConfigError(['QR_PAYMENTS_RETURN_BASE'], 'required with QR_PAYMENTS_PUBLIC_KEY');
+  if (paymentsReturnBase !== null) {
+    const returnUrl = new URL(paymentsReturnBase);
+    const localLoopback = result.data.QR_MODE === 'local' && LOOPBACK_HOSTS.has(returnUrl.hostname);
+    if (returnUrl.protocol === 'http:' && !localLoopback) {
+      throw new ConfigError(
+        ['QR_PAYMENTS_RETURN_BASE'],
+        'must be https unless loopback in local mode',
+      );
+    }
+  }
   const d = RATE_LIMIT_DEFAULTS;
   const a = ADMIN_LIMIT_DEFAULTS;
   return Object.freeze({
@@ -287,5 +309,6 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): A
     }),
     feed: Object.freeze({ heartbeatMs: result.data.QR_FEED_HEARTBEAT_MS ?? FEED_HEARTBEAT_MS }),
     hooks,
+    paymentsReturnBase,
   });
 }

@@ -110,6 +110,7 @@ export const settlementBody = z.strictObject({
   method: z.enum(SETTLEMENT_METHODS),
   amountMinor: z.int().min(1),
   reference: optionalReference,
+  force: z.boolean().optional().default(false),
 });
 
 export const roomApprovalBody = z.strictObject({

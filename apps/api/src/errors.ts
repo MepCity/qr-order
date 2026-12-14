@@ -1,6 +1,12 @@
-import type { PasswordProblem, SelectionIssueReason, SettingsWriteIssue } from '@qr/domain';
+import type {
+  PasswordProblem,
+  PaymentErrorCode,
+  SelectionIssueReason,
+  SettingsWriteIssue,
+} from '@qr/domain';
 
 export type ErrorCode =
+  | PaymentErrorCode
   | 'INVALID_REQUEST'
   | 'INVALID_JSON'
   | 'UNSUPPORTED_MEDIA_TYPE'

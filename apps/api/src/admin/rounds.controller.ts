@@ -4,12 +4,14 @@ import type { StaffCookieConfig } from '../config.js';
 import { STAFF_COOKIE } from './admin-auth.controller.js';
 import { readCookie } from './cookie.js';
 import { requestIdOf, setEtag } from './preconditions.js';
+import { AdminRefundsService } from './refunds.service.js';
 import { RoundsService } from './rounds.service.js';
 
 @Controller('v1/admin/rounds')
 export class RoundsController {
   constructor(
     @Inject(RoundsService) private readonly rounds: RoundsService,
+    @Inject(AdminRefundsService) private readonly refunds: AdminRefundsService,
     @Inject(STAFF_COOKIE) private readonly cookie: StaffCookieConfig,
   ) {}
 
@@ -96,5 +98,27 @@ export class RoundsController {
     );
     setEtag(res, round.version);
     return round;
+  }
+
+  @Post(':id/manual-refund')
+  @HttpCode(201)
+  async manualRefund(
+    @Headers('cookie') cookie: string | undefined,
+    @Headers('if-match') ifMatch: string | undefined,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: ServerResponse,
+  ) {
+    const refund = await this.refunds.recordManualRefund(
+      this.token(cookie),
+      id,
+      ifMatch,
+      body,
+      idempotencyKey,
+      requestIdOf(res),
+    );
+    setEtag(res, refund.version);
+    return refund;
   }
 }

@@ -39,16 +39,18 @@ const GUEST = [
   'ledger.guest_payment(text,uuid)',
   'ledger.guest_payment_by_return(text,text)',
   'ledger.guest_start_payment(text,uuid,text,uuid,bigint,bytea,integer)',
+  'ledger.payment_by_return(text)',
 ];
 const STAFF = [
   'ledger.day_report(uuid,date)',
   'ledger.disable_payment_account(uuid,integer)',
   'ledger.list_findings(timestamp with time zone,uuid,integer)',
   'ledger.list_payment_accounts()',
-  'ledger.list_payments(uuid,date,timestamp with time zone,uuid,integer)',
+  'ledger.list_payments(uuid,date,timestamp with time zone,uuid,integer,text[])',
   'ledger.list_refunds(uuid,date,timestamp with time zone,uuid,integer)',
   'ledger.payment_detail(uuid)',
   'ledger.record_manual_refund(uuid,integer,text,bigint,text,text)',
+  'ledger.refund_detail(uuid)',
   'ledger.request_refund(uuid,integer,bigint,text)',
   'ledger.resolve_refund(uuid,integer,text,text)',
   'ledger.set_payment_account(text,text,bytea,integer,text,integer,text[])',
@@ -246,7 +248,9 @@ describe('grants', () => {
     closed(async () => {
       const calls: Record<string, [string, unknown[]]> = {
         guest: ["ledger.guest_bill('x')", []],
+        returnPage: ["ledger.payment_by_return('x')", []],
         staff: ['ledger.list_payment_accounts()', []],
+        refundDetail: ['ledger.refund_detail($1)', [randomUUID()]],
         service: ['ledger.claim_payments(1)', []],
         hooks: ['ledger.hook_account($1)', [randomUUID()]],
         worker: ['ledger.purge_payment_data(1)', []],
@@ -257,8 +261,8 @@ describe('grants', () => {
       const allowed: Record<string, string[]> = {
         // qr_owner owns the bridges and record_manual_settlement (which asks for a staff session).
         qr_owner: ['live', 'bridge', 'settle'],
-        qr_runtime: ['guest'],
-        qr_staff: ['staff', 'settle'],
+        qr_runtime: ['guest', 'returnPage'],
+        qr_staff: ['staff', 'settle', 'refundDetail'],
         qr_worker: ['worker'],
         qr_mailer: [],
         qr_payments: ['service'],
@@ -572,6 +576,91 @@ describe('tenants', () => {
         payment.id,
       ]),
     ).toBeNull();
+  });
+
+  it('answer a return code without a session with the payment’s state alone, and no oracle', async () => {
+    const byCode = async (code: unknown, tenant?: string) => {
+      const call = () =>
+        w.runtime
+          .query('SELECT ledger.payment_by_return($1) AS r', [code])
+          .then((r) => r.rows[0].r);
+      return tenant ? withTenant(w.runtime, tenant, call) : call();
+    };
+    // A payment of tenant a, captured: what the return page shows without a session.
+    const { payment } = paid;
+    const seen = await byCode(payment.return_code);
+    expect(seen).toEqual({
+      state: 'CAPTURED',
+      amountMinor: Number(payment.amount_minor),
+      currency: 'TRY',
+      expiresAt: expect.any(String),
+      version: expect.any(Number),
+    });
+    // Its own tenant's context does not change the answer.
+    expect(await byCode(payment.return_code, w.a.tenantId)).toEqual(seen);
+    // An older payment (created more than 24 hours ago), an unknown code, a malformed one and,
+    // in another tenant's context, a's code: all the same NULL.
+    const g = await freshGuest(w);
+    await acceptedRound(w, g, [TEA]);
+    const old = await start(w, g, 'TABLE', { amount: 1000 });
+    await capture(w, old.id, 1000);
+    await w.su.query('BEGIN');
+    try {
+      await w.su.query("SET LOCAL session_replication_role = 'replica'");
+      await w.su.query(
+        `UPDATE ledger.payments SET created_at = now() - interval '25 hours',
+           expires_at = now() - interval '24 hours' WHERE id = $1`,
+        [old.id],
+      );
+      await w.su.query('COMMIT');
+    } catch (error) {
+      await w.su.query('ROLLBACK');
+      throw error;
+    }
+    const unknown = randomBytes(32).toString('base64url');
+    for (const [name, code, tenant] of [
+      ['old', old.returnCode, undefined],
+      ['unknown', unknown, undefined],
+      ['malformed', 'short', undefined],
+      ['empty', '', undefined],
+      ['null', null, undefined],
+      ['other tenant', payment.return_code, w.b.tenantId],
+    ] as const)
+      expect({ name, r: await byCode(code, tenant) }).toEqual({ name, r: null });
+    // Setting the lookup by hand shows a guest function of another visit nothing more.
+    const stranger = await freshGuest(w, w.b);
+    const forged = await withTenant(w.runtime, w.b.tenantId, async () => {
+      await w.runtime.query("SELECT set_config('ledger.return_lookup', $1, true)", [
+        payment.return_code,
+      ]);
+      return (
+        await w.runtime.query('SELECT ledger.guest_payment_by_return($1, $2) AS r', [
+          stranger.hash,
+          payment.return_code,
+        ])
+      ).rows[0].r;
+    });
+    expect(forged).toBeNull();
+    // A PENDING payment: the service is asked to check it now, at most once per 30 seconds.
+    const h = await freshGuest(w);
+    await acceptedRound(w, h, [TEA]);
+    const pending = await start(w, h, 'TABLE', { amount: 1000 });
+    await open(w, pending.id, 'sim-' + randomUUID());
+    expect(await byCode(pending.returnCode)).toMatchObject({ state: 'PENDING' });
+    const first = (await paymentRow(w, pending.id)).check_requested_at;
+    expect(first).not.toBeNull();
+    expect(await byCode(pending.returnCode)).toMatchObject({ state: 'PENDING' });
+    expect((await paymentRow(w, pending.id)).check_requested_at).toEqual(first);
+    // Only the guest API's role may call it (qr_owner: the grants test, with the window closed).
+    for (const role of LOGIN_ROLES.filter((r) => r !== 'qr_runtime' && r !== 'qr_owner')) {
+      const client = roles[role]!;
+      expect({
+        role,
+        result: await failure(
+          client.query('SELECT ledger.payment_by_return($1)', [payment.return_code]),
+        ),
+      }).toEqual({ role, result: { code: '42501' } });
+    }
   });
 
   it('keep every ledger row in its tenant under the row policies of qr_ledger', async () => {

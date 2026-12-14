@@ -263,16 +263,71 @@ function createOwnerAccount(owner, tenantId, email, displayName, env) {
 function demoOwner(owner, seedFile, panelOrigin, env) {
   const { points } = JSON.parse(readFileSync(seedFile, 'utf8'));
   const tenant = points['salon-12']?.tenantId;
-  if (!tenant) return;
-  const { email, password } = createOwnerAccount(
-    owner,
-    tenant,
-    'sahip@luwi.example',
-    'Demo Sahip',
-    env,
-  );
+  if (!tenant) return null;
+  const account = createOwnerAccount(owner, tenant, 'sahip@luwi.example', 'Demo Sahip', env);
   console.log('\nPanel: ' + panelOrigin);
-  console.log('Panel girişi (yalnız bu çalıştırma için): ' + email + '  parola: ' + password);
+  console.log(
+    'Panel girişi (yalnız bu çalıştırma için): ' + account.email + '  parola: ' + account.password,
+  );
+  return account;
+}
+
+/**
+ * Demo/lab only: creates a simulator merchant and configures the demo tenant's payment account
+ * through the exact admin route (`PUT /v1/admin/payment-account`) so the credential is sealed via
+ * the API's own sealing path. Production seeds never create a payment account.
+ */
+async function setupDemoPaymentAccount(panelOrigin, simulatorOrigin, controlToken, ownerAccount) {
+  if (!ownerAccount) return;
+  const merchantRes = await fetch(simulatorOrigin + '/control/merchants', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Sim-Control': controlToken },
+    body: '{}',
+  });
+  if (!merchantRes.ok) {
+    throw Error('simulator merchant setup failed: ' + merchantRes.status);
+  }
+  const { merchantId, secret } = await merchantRes.json();
+  const panelHeaders = {
+    Origin: panelOrigin,
+    'X-QR-Panel': '1',
+    'Content-Type': 'application/json',
+  };
+  const loginRes = await fetch(panelOrigin + '/api/admin/auth/login', {
+    method: 'POST',
+    headers: panelHeaders,
+    body: JSON.stringify({ email: ownerAccount.email, password: ownerAccount.password }),
+  });
+  if (!loginRes.ok) throw Error('demo payment account login failed: ' + loginRes.status);
+  const setCookie = loginRes.headers.get('set-cookie') ?? '';
+  const cookiePair = /^((?:__Host-)?qr-staff=[^;]*)/.exec(setCookie)?.[1];
+  if (!cookiePair) throw Error('demo payment account login returned no session cookie');
+  try {
+    const putRes = await fetch(panelOrigin + '/api/admin/payment-account', {
+      method: 'PUT',
+      headers: { ...panelHeaders, Cookie: cookiePair },
+      body: JSON.stringify({
+        provider: 'SIMULATOR',
+        mode: 'TEST',
+        credential: { merchantId, secret },
+      }),
+    });
+    if (!putRes.ok) {
+      throw Error('demo payment account setup failed: ' + putRes.status);
+    }
+  } finally {
+    // The demo owner's session ends here: nothing of it outlives the setup.
+    const logout = await fetch(panelOrigin + '/api/admin/auth/logout', {
+      method: 'POST',
+      headers: { Origin: panelOrigin, 'X-QR-Panel': '1', Cookie: cookiePair },
+    }).catch((error) => error);
+    if (!(logout instanceof Response) || !logout.ok)
+      console.warn(
+        'Uyarı: demo ödeme hesabı kurulumundan sonra oturum kapatılamadı (' +
+          (logout instanceof Response ? logout.status : String(logout)) +
+          '); oturum süresi dolunca kendiliğinden kapanır.',
+      );
+  }
 }
 
 function demoLinks(webOrigin, seedFile) {
@@ -558,8 +613,16 @@ async function runLocked(mode, e2e) {
           },
         ],
         // The admin tests also add memberships directly, and read staff mail as qr_mailer. The
-        // notification endpoint test builds its own configuration with the hooks role.
-        ['@qr/api', { ...testEnv, QR_TEST_SUPERUSER: superuser, QR_TEST_HOOKS_DATABASE: hooks }],
+        // notification and payment tests build their own configuration with hooks and payments.
+        [
+          '@qr/api',
+          {
+            ...testEnv,
+            QR_TEST_SUPERUSER: superuser,
+            QR_TEST_HOOKS_DATABASE: hooks,
+            QR_TEST_PAYMENTS_DATABASE: paymentsDatabase,
+          },
+        ],
         // The payments service tests make scratch databases of their own (the service works
         // across tenants) and run the built API, the simulator and the service against them.
         [
@@ -584,9 +647,10 @@ async function runLocked(mode, e2e) {
       return;
     }
     env.PORT = String(apiPort);
-    // The payment notification endpoint: its own role, and the public sealing key only.
+    // The payment notification endpoint and sealing key: qr_hooks role and public sealing key only.
     env.QR_HOOKS_DATABASE = hooks;
     env.QR_PAYMENTS_PUBLIC_KEY = sealing.publicKey;
+    env.QR_PAYMENTS_RETURN_BASE = webOrigin;
     env.QR_RATE_LIMIT_FACTOR = LAB_RATE_LIMIT_FACTOR;
     // Both web apps prove themselves with this secret and forward the address their lab edge
     // wrote, so the API limits browser traffic per client address, as in production.
@@ -657,10 +721,16 @@ async function runLocked(mode, e2e) {
     const apiExit = watch(child, false);
     // The payment simulator (refuses to start outside local mode) and the payments service,
     // which alone holds the private key and the qr_payments password.
+    const simControlToken = secret();
     const quiet = e2e ? ['ignore', 'ignore', 'inherit'] : 'inherit';
     simulator = spawn(process.execPath, ['packages/payments/dist/cli/simulator.js'], {
       stdio: quiet,
-      env: { ...process.env, QR_MODE: 'local', QR_SIMULATOR_PORT: String(simulatorPort) },
+      env: {
+        ...process.env,
+        QR_MODE: 'local',
+        QR_SIMULATOR_PORT: String(simulatorPort),
+        QR_SIMULATOR_CONTROL_TOKEN: simControlToken,
+      },
     });
     const simulatorExit = watch(simulator, false);
     payments = spawn(process.execPath, ['apps/worker/dist/cli/payments.js'], {
@@ -720,6 +790,13 @@ async function runLocked(mode, e2e) {
       target: 'http://127.0.0.1:' + panelNextPort,
       header: LAB_CLIENT_HEADER,
     });
+    const down = () =>
+      stopping ||
+      child.exitCode !== null ||
+      web.exitCode !== null ||
+      panel.exitCode !== null ||
+      simulator.exitCode !== null ||
+      payments.exitCode !== null;
     if (!e2e) {
       stopCleanup = scheduleCleanup(
         { ...process.env, QR_WORKER_DATABASE: worker },
@@ -733,24 +810,26 @@ async function runLocked(mode, e2e) {
         'apps/worker/dist/cli/mail.js',
       );
       demoLinks(webOrigin, seedFile);
-      demoOwner(owner, seedFile, panelOrigin, env);
+      const ownerAccount = demoOwner(owner, seedFile, panelOrigin, env);
+      if (
+        (await waitFor(apiOrigin + '/readyz', 'API', down)) &&
+        (await waitFor(panelOrigin + '/giris', 'Panel', down)) &&
+        (await waitFor(simulatorOrigin + '/healthz', 'Simulator', down))
+      ) {
+        await setupDemoPaymentAccount(panelOrigin, simulatorOrigin, simControlToken, ownerAccount);
+      }
       console.log('Ödeme simülatörü: ' + simulatorOrigin + ' (yalnız bu çalıştırma)\n');
       await Promise.race([apiExit, webExit, panelExit, simulatorExit, paymentsExit]);
       stop();
       await Promise.all([apiExit, webExit, panelExit, simulatorExit, paymentsExit]);
       return;
     }
-    const down = () =>
-      stopping ||
-      child.exitCode !== null ||
-      web.exitCode !== null ||
-      panel.exitCode !== null ||
-      simulator.exitCode !== null ||
-      payments.exitCode !== null;
     if (!(await waitFor(apiOrigin + '/readyz', 'API', down))) return;
     if (!(await waitFor(webOrigin + '/', 'Web', down))) return;
     if (!(await waitFor(panelOrigin + '/giris', 'Panel', down))) return;
     if (!(await waitFor(simulatorOrigin + '/healthz', 'Simulator', down))) return;
+    // No browser test pays online yet, so the e2e tenants get no payment account (G3 adds one,
+    // per test, when its screens are tested).
     stopMail = scheduleCleanup(
       { ...env, QR_MAILER_DATABASE: mailer },
       E2E_MAIL_INTERVAL_MS,

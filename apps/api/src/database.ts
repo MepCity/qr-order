@@ -66,6 +66,31 @@ export class Database {
   }
 
   /**
+   * Runs `fn` in one transaction of its own without any tenant context: for the few lookups made
+   * before a tenant is known (the return page without a session, ledger.payment_by_return, which
+   * enters its payment's tenant itself for its write and is the transaction's only call).
+   */
+  async withoutTenant<T>(fn: (db: PoolClient) => Promise<T>): Promise<T> {
+    const db = await this.pool.connect();
+    let discard = false;
+    try {
+      await db.query('BEGIN');
+      const result = await fn(db);
+      await db.query('COMMIT');
+      return result;
+    } catch (error) {
+      try {
+        await db.query('ROLLBACK');
+      } catch {
+        discard = true;
+      }
+      throw error;
+    } finally {
+      db.release(discard);
+    }
+  }
+
+  /**
    * Runs `fn` in one transaction scoped to the tenant of the point behind QR token `token`.
    * A malformed token never reaches the database but fails exactly like an unknown one.
    */

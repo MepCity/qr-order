@@ -33,6 +33,7 @@ export interface RoundDto extends VersionedEntity {
   readonly endedAt: string | null;
   readonly endedBy: string | null;
   readonly endReason: string | null;
+  readonly endReasonCode: string | null;
 }
 
 /** Round transitions (accept, reject, cancel, manual settlement, room approval). */
@@ -96,11 +97,11 @@ export class RoundsService {
       requirePermission(context, 'orders.settle');
       const id = parseUuid(rawId);
       const version = parseIfMatch(ifMatch);
-      const { method, amountMinor, reference } = parseAdmin(settlementBody, rawBody);
+      const { method, amountMinor, reference, force } = parseAdmin(settlementBody, rawBody);
       return callOp<RoundDto>(
         db,
-        'SELECT record_manual_settlement($1, $2, $3, $4::bigint, $5) AS r',
-        [id, version, method, String(amountMinor), reference],
+        'SELECT record_manual_settlement($1, $2, $3, $4::bigint, $5, $6) AS r',
+        [id, version, method, String(amountMinor), reference, force],
       );
     });
   }

@@ -80,4 +80,17 @@ export class RateLimits {
   sessionPoint(pointId: string): void {
     enforce(this.limiters.sessionPerPoint, pointId);
   }
+
+  /**
+   * Rate-limits a `/v1/pay/:returnCode` request (which carries no QR token in the URL) by client
+   * address, falling back to the shared unresolved bucket when the address is unknown.
+   */
+  admitPayReturn(req: IncomingMessage): void {
+    const address = clientAddress(req, this.proxy);
+    if (address !== null) {
+      enforce(this.limiters.guestPerClient, addressKey(address));
+      return;
+    }
+    enforce(this.limiters.unresolved, UNRESOLVED_KEY);
+  }
 }

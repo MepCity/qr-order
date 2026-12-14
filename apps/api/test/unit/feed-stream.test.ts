@@ -12,7 +12,7 @@ import {
 import { FeedListener, type ListenClient } from '../../src/admin/feed-listener.js';
 import { parseItemNo, parseSeq } from '../../src/admin/operations-validation.js';
 import { StreamGate, StreamGateCancelled } from '../../src/admin/stream-gate.js';
-import { matchesIfNoneMatch } from '../../src/guest-operations.js';
+import { matchesIfNoneMatch } from '../../src/conditional.js';
 
 const dbConfig: DatabaseConfig = {
   url: 'postgresql://qr_staff:x@127.0.0.1:5432/qr_demo',

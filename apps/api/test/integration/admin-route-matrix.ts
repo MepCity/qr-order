@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { StaffAction } from '@qr/domain';
 import type { Client } from 'pg';
 import { SAFE_METHODS } from '../../src/admin/admin-http.js';
@@ -11,6 +11,7 @@ import {
   loginStaff,
   readMail,
   snapshotTenantMenu,
+  withPaymentsRole,
   type StaffAccount,
 } from './admin-support.js';
 import { fixture, type Api, type Fixture } from './support.js';
@@ -120,8 +121,15 @@ export type CrossTenant =
   | { readonly kind: 'refused' }
   /** A list: 200, and nothing of tenant B in it. */
   | { readonly kind: 'list' }
-  /** Names no resource: it acts in the caller's own tenant (tenant B unchanged). */
-  | { readonly kind: 'own-tenant'; readonly reason: string }
+  /**
+   * Names no resource: it acts in the caller's own tenant (tenant B unchanged). `status`, when the
+   * caller's own state answers otherwise than `ok` (with the reason why).
+   */
+  | {
+      readonly kind: 'own-tenant';
+      readonly reason: string;
+      readonly status?: { readonly code: number; readonly reason: string };
+    }
   /** Not tenant-bound: nothing to send across. */
   | { readonly kind: 'not-tenant-bound'; readonly reason: string };
 
@@ -452,6 +460,111 @@ async function freshGuestCall(t: Tenant) {
   if (callRes.status !== 200) throw new Error(`guest call setup failed: ${callRes.status}`);
   t.ids.add(callData.id);
   return { branchId, callId: callData.id };
+}
+
+function fakeSimulatorCredential() {
+  const merchantId = 'sim_' + randomBytes(8).toString('hex');
+  const secret = randomBytes(32).toString('base64url');
+  return { merchantId, secret };
+}
+
+async function ensureActivePaymentAccount(t: Tenant) {
+  const current = await own(t, 'GET', 'payment-account');
+  const existing = current.data?.account as { id: string; version: number } | null;
+  if (existing) return { accountId: existing.id, version: existing.version };
+  const cred = fakeSimulatorCredential();
+  const created = await own(t, 'PUT', 'payment-account', {
+    provider: 'SIMULATOR',
+    mode: 'TEST',
+    credential: cred,
+  });
+  const id = stringField(created.data, 'id');
+  return { accountId: id, version: created.data.version as number };
+}
+
+async function freshCapturedPayment(t: Tenant, opts: { voidAfterCapture?: boolean } = {}) {
+  await ensureActivePaymentAccount(t);
+  const { branchId, pointId, qrToken, guestToken, roundId, totalMinor, ticketId } =
+    await freshGuestOrder(t, { payment: 'PAY_LATER', staffApproval: false });
+  await own(
+    t,
+    'PUT',
+    `settings/point/${pointId}`,
+    {
+      visit: { mode: 'AUTO', idleMinutes: 60 },
+      ordering: { staffApproval: false },
+      payment: { online: true },
+      service: { callWaiter: true },
+    },
+    ifMatch(1),
+  );
+  const payRes = await fetch(`${t.api.origin}/v1/q/${qrToken}/payments`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer ' + guestToken,
+      'Idempotency-Key': randomUUID(),
+    },
+    body: JSON.stringify({ scope: 'OWN' }),
+  });
+  const payData = (await payRes.json()) as { id: string; version: number };
+  if (payRes.status !== 201) throw new Error(`guest payment setup failed: ${payRes.status}`);
+  t.ids.add(payData.id);
+  await withPaymentsRole(async (db) => {
+    await db.query("SELECT ledger.record_outcome($1::uuid, 'CAPTURED', $2::bigint, 'TRY', $3)", [
+      payData.id,
+      String(totalMinor),
+      'sim_ref_' + randomUUID().slice(0, 12),
+    ]);
+  });
+  if (opts.voidAfterCapture && ticketId) {
+    await own(
+      t,
+      'POST',
+      `tickets/${ticketId}/items/1/void`,
+      { reason: 'Matrix void for refund' },
+      ifMatch(1),
+    );
+  }
+  const detail = await own(t, 'GET', `payments/${payData.id}`);
+  const { rows: roundRows } = await t.su.query<{ version: number }>(
+    'SELECT version FROM rounds WHERE id = $1',
+    [roundId],
+  );
+  return {
+    branchId,
+    roundId,
+    roundVersion: roundRows[0]!.version,
+    paymentId: payData.id,
+    paymentVersion: detail.data.version as number,
+    amountMinor: totalMinor,
+  };
+}
+
+async function freshUnknownRefund(t: Tenant) {
+  const { paymentId, paymentVersion, amountMinor } = await freshCapturedPayment(t, {
+    voidAfterCapture: true,
+  });
+  const created = await own(
+    t,
+    'POST',
+    `payments/${paymentId}/refunds`,
+    { amountMinor, reason: 'Matrix unknown refund' },
+    ifMatch(paymentVersion),
+  );
+  const refundId = stringField(created.data, 'id');
+  const version = await withPaymentsRole(async (db) => {
+    const { rows } = await db.query<{ refund_id: string; claim_token: string }>(
+      'SELECT refund_id, claim_token FROM ledger.claim_refunds(100, 60)',
+    );
+    const mine = rows.find((r) => r.refund_id === refundId);
+    const completed = await db.query<{ r: { version: number } }>(
+      "SELECT ledger.complete_refund($1::uuid, 'UNKNOWN', NULL, $2::uuid) AS r",
+      [refundId, mine?.claim_token ?? null],
+    );
+    return completed.rows[0]!.r.version;
+  });
+  return { refundId, version };
 }
 
 const requireActor = (actor: Actor | undefined): Actor => {
@@ -1668,6 +1781,175 @@ export const ADMIN_ROUTE_CASES: Readonly<Record<string, RouteCase>> = {
     },
     trail: { audit: row('service_calls', 'UPDATE', ref('id')) },
   },
+
+  // ---- Online payments (G2b): payment account, payments, refunds, day report, findings.
+  'GET /v1/admin/payment-account': {
+    access: { kind: 'tenant', action: 'payments.configure', roles: OWNER_ONLY },
+    crossTenant: { kind: 'list' },
+    ok: 200,
+    prepare: async (t) => {
+      await ensureActivePaymentAccount(t);
+      return { path: 'payment-account' };
+    },
+  },
+  'PUT /v1/admin/payment-account': {
+    access: { kind: 'tenant', action: 'payments.configure', roles: OWNER_ONLY },
+    crossTenant: {
+      kind: 'own-tenant',
+      reason: 'configures the caller’s own tenant payment account only',
+      // B's request carries If-Match with B's account version; A has no account, and If-Match
+      // on a missing account fails (RFC 9110): 412 in A, nothing of B touched.
+      status: { code: 412, reason: 'If-Match names a version of B’s account; A has none' },
+    },
+    ok: 200,
+    prepare: async (t) => {
+      const current = await own(t, 'GET', 'payment-account');
+      const existing = current.data?.account as {
+        id: string;
+        version: number;
+        provider: string;
+        mode: string;
+      } | null;
+      const cred = fakeSimulatorCredential();
+      const rotating = existing?.provider === 'SIMULATOR' && existing.mode === 'TEST';
+      return {
+        path: 'payment-account',
+        body: { provider: 'SIMULATOR', mode: 'TEST', credential: cred },
+        // A write over an existing account names its version (If-Match, 428/412 otherwise).
+        ...(existing ? { headers: ifMatch(existing.version) } : {}),
+        secrets: [cred.secret],
+        refs: { auditAction: rotating ? 'UPDATE' : 'INSERT' },
+      };
+    },
+    trail: {
+      audit: (c) => [
+        {
+          tenant: c.t.fx.tenant,
+          entity: 'payment_accounts',
+          entityId: stringField(c.response.data, 'id'),
+          action: ref('auditAction')(c) as AuditAction,
+        },
+      ],
+    },
+  },
+  'POST /v1/admin/payment-account/disable': {
+    access: { kind: 'tenant', action: 'payments.configure', roles: OWNER_ONLY },
+    crossTenant: {
+      kind: 'own-tenant',
+      reason: 'disables the caller’s own active payment account only',
+      // A has no account (B's PUT above was refused there with 412), so nothing to disable.
+      status: { code: 404, reason: 'A has no active payment account to disable' },
+    },
+    ok: 200,
+    prepare: async (t) => {
+      const { accountId, version } = await ensureActivePaymentAccount(t);
+      return {
+        path: 'payment-account/disable',
+        headers: ifMatch(version),
+        refs: { accountId },
+      };
+    },
+    trail: { audit: row('payment_accounts', 'UPDATE', ref('accountId')) },
+  },
+  'GET /v1/admin/branches/:id/payments': {
+    access: { kind: 'tenant', action: 'payments.read', roles: OWNER_MANAGER },
+    crossTenant: { kind: 'refused' },
+    ok: 200,
+    prepare: (t) => Promise.resolve({ path: `branches/${t.fx.branchId}/payments` }),
+  },
+  'GET /v1/admin/payments/:id': {
+    access: { kind: 'tenant', action: 'payments.read', roles: OWNER_MANAGER },
+    crossTenant: { kind: 'refused' },
+    ok: 200,
+    prepare: async (t) => {
+      const { paymentId } = await freshCapturedPayment(t);
+      return { path: `payments/${paymentId}` };
+    },
+  },
+  'POST /v1/admin/payments/:id/refunds': {
+    access: { kind: 'tenant', action: 'payments.refund', roles: OWNER_MANAGER },
+    crossTenant: { kind: 'refused' },
+    ok: 201,
+    prepare: async (t) => {
+      const { paymentId, paymentVersion, amountMinor } = await freshCapturedPayment(t, {
+        voidAfterCapture: true,
+      });
+      return {
+        path: `payments/${paymentId}/refunds`,
+        body: { amountMinor, reason: 'Guest refunded' },
+        headers: ifMatch(paymentVersion),
+      };
+    },
+    trail: { audit: created('refunds') },
+  },
+  'POST /v1/admin/rounds/:id/manual-refund': {
+    access: { kind: 'tenant', action: 'payments.refund', roles: OWNER_MANAGER },
+    crossTenant: { kind: 'refused' },
+    ok: 201,
+    prepare: async (t) => {
+      const { roundId, roundVersion, amountMinor } = await freshCapturedPayment(t, {
+        voidAfterCapture: true,
+      });
+      return {
+        path: `rounds/${roundId}/manual-refund`,
+        body: { method: 'CASH', amountMinor, reason: 'Till refund' },
+        headers: ifMatch(roundVersion),
+        refs: { roundId },
+      };
+    },
+    trail: {
+      audit: (c) => [
+        { tenant: c.t.fx.tenant, entity: 'rounds', entityId: ref('roundId')(c), action: 'UPDATE' },
+        {
+          tenant: c.t.fx.tenant,
+          entity: 'refunds',
+          entityId: stringField(c.response.data, 'id'),
+          action: 'INSERT',
+        },
+      ],
+    },
+  },
+  'POST /v1/admin/refunds/:id/resolve': {
+    access: { kind: 'tenant', action: 'payments.refund', roles: OWNER_MANAGER },
+    crossTenant: { kind: 'refused' },
+    ok: 200,
+    prepare: async (t) => {
+      const { refundId, version } = await freshUnknownRefund(t);
+      return {
+        path: `refunds/${refundId}/resolve`,
+        body: { outcome: 'SUCCEEDED', reason: 'Confirmed on provider panel' },
+        headers: ifMatch(version),
+        refs: { refundId },
+      };
+    },
+    trail: { audit: row('refunds', 'UPDATE', ref('refundId')) },
+  },
+  'GET /v1/admin/branches/:id/refunds': {
+    access: { kind: 'tenant', action: 'payments.read', roles: OWNER_MANAGER },
+    crossTenant: { kind: 'refused' },
+    ok: 200,
+    prepare: (t) => Promise.resolve({ path: `branches/${t.fx.branchId}/refunds` }),
+  },
+  'GET /v1/admin/branches/:id/day-report': {
+    access: { kind: 'tenant', action: 'payments.read', roles: OWNER_MANAGER },
+    crossTenant: { kind: 'refused' },
+    ok: 200,
+    prepare: (t) =>
+      Promise.resolve({ path: `branches/${t.fx.branchId}/day-report?day=2026-12-14` }),
+  },
+  'GET /v1/admin/branches/:id/day-report.csv': {
+    access: { kind: 'tenant', action: 'payments.read', roles: OWNER_MANAGER },
+    crossTenant: { kind: 'refused' },
+    ok: 200,
+    prepare: (t) =>
+      Promise.resolve({ path: `branches/${t.fx.branchId}/day-report.csv?day=2026-12-14` }),
+  },
+  'GET /v1/admin/findings': {
+    access: { kind: 'tenant', action: 'payments.read', roles: OWNER_MANAGER },
+    crossTenant: { kind: 'list' },
+    ok: 200,
+    prepare: () => Promise.resolve({ path: 'findings' }),
+  },
 };
 
 async function defaultStationOf(t: Tenant, branchId: string) {
@@ -1746,6 +2028,13 @@ export async function snapshotTenant(
     ['round_settlements', 'round_id'],
     ['service_calls', 'id'],
     ['branch_feed', 'id'],
+    ['ledger.payment_accounts', 'id'],
+    ['ledger.payments', 'id'],
+    ['ledger.payment_holds', 'payment_id, round_id'],
+    ['ledger.refunds', 'id'],
+    ['ledger.refund_allocations', 'refund_id, round_id'],
+    ['ledger.payment_events', 'id'],
+    ['ledger.reconciliation_findings', 'id'],
   ] as const;
   const ops: Record<string, unknown[]> = {};
   for (const [table, orderBy] of opsTables) {

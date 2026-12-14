@@ -159,7 +159,7 @@ export const luwi: TenantDefinition = {
           areas: [
             {
               name: 'Salon',
-              settings: methods('PAY_LATER'),
+              settings: { payment: { methods: ['PAY_LATER'], online: true } },
               points: [
                 {
                   alias: 'salon-12',
@@ -170,7 +170,7 @@ export const luwi: TenantDefinition = {
             },
             {
               name: 'Bahçe',
-              settings: methods('ONLINE'),
+              settings: { payment: { methods: ['ONLINE'], online: true } },
               points: [
                 {
                   alias: 'bahce-7',
@@ -200,7 +200,7 @@ export const luwi: TenantDefinition = {
           areas: [
             {
               name: 'Salon',
-              settings: methods('PAY_LATER'),
+              settings: { payment: { methods: ['PAY_LATER'], online: true } },
               points: [
                 { alias: 'kadikoy-5', label: { tr: 'Masa 5', en: 'Table 5' }, kind: 'TABLE' },
               ],

@@ -407,6 +407,9 @@ CREATE INDEX payments_visit_open ON ledger.payments (tenant_id, visit_id)
 CREATE INDEX payments_visit ON ledger.payments (tenant_id, visit_id, created_at);
 -- Staff lists, newest first, and the day-end report.
 CREATE INDEX payments_branch ON ledger.payments (tenant_id, branch_id, created_at, id);
+-- Staff lists filtered by state (ledger.list_payments, `states`), newest first.
+CREATE INDEX payments_branch_state
+  ON ledger.payments (tenant_id, branch_id, state, created_at DESC, id DESC);
 CREATE INDEX payments_captured_day ON ledger.payments (tenant_id, branch_id, captured_day)
   WHERE captured_day IS NOT NULL;
 CREATE INDEX payments_business_day ON ledger.payments (tenant_id, branch_id, business_day);
@@ -899,6 +902,15 @@ BEGIN
   END LOOP;
 END
 $$;
+-- The return page of a guest with no session on the device (ledger.payment_by_return, 0012)
+-- looks a payment up by its return code before any tenant is known. Only for the guest API's
+-- role, only for reading, and only the row whose code ledger.return_lookup names: that function
+-- sets it transaction-locally for its one lookup and clears it. A caller setting it by hand
+-- learns nothing more than the code it already holds gives (every other guest function also
+-- matches the session's visit).
+CREATE POLICY return_lookup ON ledger.payments FOR SELECT TO qr_ledger
+  USING (session_user = 'qr_runtime'
+         AND return_code = NULLIF(current_setting('ledger.return_lookup', true), ''));
 
 -- ---------------------------------------------------------------------------------------------
 -- The debt definitions (docs/tahsilat.md "Borç tanımları"), shared with public code

@@ -1,5 +1,6 @@
 import { can, type StaffAction } from '@qr/domain';
 import { ApiError, forbidden, notFound } from '../errors.js';
+import { paymentApiErrors } from '../payment-errors.js';
 import type { StaffContext } from './staff-database.js';
 
 /**
@@ -14,6 +15,17 @@ export function requirePermission(context: StaffContext, action: StaffAction): v
 
 /** Constraint names the staff API turns into specific answers. */
 const KNOWN_CONSTRAINTS: Readonly<Record<string, ApiError>> = {
+  ...paymentApiErrors(),
+  // Service-only payment errors stay 500 INTERNAL (docs/tahsilat.md "Hata eşlemesi").
+  payments_claim: new ApiError(500, 'INTERNAL'),
+  payments_window: new ApiError(500, 'INTERNAL'),
+  payments_outcome: new ApiError(500, 'INTERNAL'),
+  payments_event: new ApiError(500, 'INTERNAL'),
+  refunds_outcome: new ApiError(500, 'INTERNAL'),
+  payments_platform_switch: new ApiError(500, 'INTERNAL'),
+  payment_events_outcome: new ApiError(500, 'INTERNAL'),
+  payment_events_transition: new ApiError(500, 'INTERNAL'),
+  payment_events_immutable: new ApiError(500, 'INTERNAL'),
   memberships_last_owner: new ApiError(409, 'LAST_OWNER'),
   memberships_not_self: new ApiError(403, 'PERMISSION_DENIED'),
   memberships_owner_by_owner: new ApiError(403, 'PERMISSION_DENIED'),

@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { createHash } from 'node:crypto';
-import { UNMATCHED_ROUTE, loggedRoute, resolveRequestId } from '../../src/http.js';
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  ADMIN_PREFIX,
+  SERVED_ROUTES,
+  UNMATCHED_ROUTE,
+  loggedRoute,
+  matchRoute,
+  resolveRequestId,
+} from '../../src/http.js';
 import { describeError, redactPaths } from '../../src/logging.js';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -52,6 +59,21 @@ describe('loggedRoute', () => {
     expect(loggedRoute('DELETE', '/v1/q/' + token + '/calls/abc').route).toBe(
       '/v1/q/:token/calls/:id',
     );
+    expect(loggedRoute('GET', '/v1/q/' + token + '/bill').route).toBe('/v1/q/:token/bill');
+    expect(loggedRoute('POST', '/v1/q/' + token + '/payments').route).toBe('/v1/q/:token/payments');
+    expect(loggedRoute('GET', '/v1/q/' + token + '/payments/abc').route).toBe(
+      '/v1/q/:token/payments/:id',
+    );
+    expect(loggedRoute('POST', '/v1/q/' + token + '/payments/abc/cancel').route).toBe(
+      '/v1/q/:token/payments/:id/cancel',
+    );
+    const returnCode = 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg';
+    const payGet = loggedRoute('GET', '/v1/pay/' + returnCode);
+    expect(payGet).toEqual({ route: '/v1/pay/:returnCode' });
+    expect(JSON.stringify(payGet)).not.toContain(returnCode);
+    const payPost = loggedRoute('POST', '/v1/pay/' + returnCode);
+    expect(payPost).toEqual({ route: '/v1/pay/:returnCode' });
+    expect(JSON.stringify(payPost)).not.toContain(returnCode);
     expect(loggedRoute('GET', '/readyz')).toEqual({ route: '/readyz' });
     expect(loggedRoute('GET', '/healthz')).toEqual({ route: '/healthz' });
     expect(loggedRoute('HEAD', '/healthz')).toEqual({ route: '/healthz' });
@@ -94,5 +116,63 @@ describe('redactPaths', () => {
     }
     const error = new Error('Cannot GET /V1/Q/' + token + '/menu');
     expect(JSON.stringify(describeError(error))).not.toContain(token);
+  });
+
+  it('removes payment return codes from error text whatever the spelling', () => {
+    const code = 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg';
+    for (const text of ['Cannot GET /v1/pay/' + code, 'Cannot POST //V1/PAY/' + code + '?x=1']) {
+      const redacted = redactPaths(text);
+      expect(redacted).not.toContain(code);
+      expect(redacted).toContain('/v1/pay/:returnCode');
+    }
+  });
+});
+
+describe('route inventory classification', () => {
+  it('classifies every route in SERVED_ROUTES as guest, admin, hook, pay-return or ops', () => {
+    const counts = { guest: 0, admin: 0, hook: 0, payReturn: 0, ops: 0 };
+    const sampleToken = 'AbCdEfGhIjKlMnOpQrStUv';
+    const sampleCode = 'a'.repeat(43);
+    for (const { verb, route } of SERVED_ROUTES) {
+      const url = route
+        .replace(':token', sampleToken)
+        .replace(':returnCode', sampleCode)
+        .replace(':accountId', randomUUID())
+        .replace(':scope', 'branch')
+        .replace(':menuId', randomUUID())
+        .replace(':sectionId', 'coffee')
+        .replace(':productId', 'latte')
+        .replace(':groupId', 'milk')
+        .replace(':choiceId', 'oat')
+        .replace(':itemNo', '1')
+        .replace(':id', randomUUID());
+      const matched = matchRoute(verb, url);
+      expect(matched.route).toBe(route);
+      if (route.startsWith('/v1/q/')) {
+        expect(matched.token).toBe(sampleToken);
+        expect(matched.limit).toBeDefined();
+        expect(matched.admin).toBeUndefined();
+        expect(matched.payReturn).toBeUndefined();
+        counts.guest++;
+      } else if (route.startsWith(ADMIN_PREFIX)) {
+        expect(matched.admin).toBeDefined();
+        expect(matched.token).toBeUndefined();
+        expect(matched.payReturn).toBeUndefined();
+        counts.admin++;
+      } else if (route.startsWith('/v1/hooks/')) {
+        expect(matched).toEqual({ route: '/v1/hooks/payments/:accountId' });
+        counts.hook++;
+      } else if (route.startsWith('/v1/pay/')) {
+        expect(matched).toEqual({ route: '/v1/pay/:returnCode', payReturn: true });
+        counts.payReturn++;
+      } else if (route === '/healthz' || route === '/readyz') {
+        expect(matched).toEqual({ route });
+        counts.ops++;
+      } else {
+        throw new Error(`unclassified route: ${verb} ${route}`);
+      }
+    }
+    expect(counts).toEqual({ guest: 12, admin: 139, hook: 1, payReturn: 2, ops: 2 });
+    expect(Object.values(counts).reduce((a, b) => a + b, 0)).toBe(SERVED_ROUTES.length);
   });
 });

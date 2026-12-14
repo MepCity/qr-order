@@ -188,4 +188,28 @@ describe('staff configuration', () => {
       expect((error as Error).message).not.toContain('staffsecret');
     }
   });
+
+  it('validates optional QR_PAYMENTS_RETURN_BASE', () => {
+    expect(loadConfig(base).paymentsReturnBase).toBeNull();
+    expect(
+      loadConfig({ ...base, QR_PAYMENTS_RETURN_BASE: 'https://menu.example' }).paymentsReturnBase,
+    ).toBe('https://menu.example');
+    expect(
+      loadConfig({ ...base, QR_PAYMENTS_RETURN_BASE: 'http://127.0.0.1:3181' }).paymentsReturnBase,
+    ).toBe('http://127.0.0.1:3181');
+    expect(
+      loadConfig({ ...base, QR_PAYMENTS_RETURN_BASE: 'http://[::1]:3181' }).paymentsReturnBase,
+    ).toBe('http://[::1]:3181');
+    for (const bad of [
+      'http://menu.example',
+      'https://menu.example/',
+      'https://menu.example/odeme',
+      'http://10.0.0.5:3181',
+      'http://menu.localhost:3181',
+      'ftp://menu.example',
+      'not-a-url',
+    ]) {
+      expect(() => loadConfig({ ...base, QR_PAYMENTS_RETURN_BASE: bad })).toThrow(ConfigError);
+    }
+  });
 });

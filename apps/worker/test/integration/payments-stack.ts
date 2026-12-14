@@ -137,6 +137,7 @@ export function apiEnv(db: Scratch, keys: Keys): Record<string, string> {
     QR_STAFF_COOKIE_INSECURE: '1',
     QR_HOOKS_DATABASE: db.url('hooks'),
     QR_PAYMENTS_PUBLIC_KEY: keys.publicKey,
+    QR_PAYMENTS_RETURN_BASE: 'http://127.0.0.1:9',
     QR_RATE_LIMIT_FACTOR: '20',
   };
 }

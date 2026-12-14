@@ -116,7 +116,8 @@ describe('admin route matrix (admin-route-matrix.ts)', () => {
           expect({ key, leaks: r.text.includes(id) ? id : null }).toEqual({ key, leaks: null });
       } else {
         // Names nothing of tenant B: it acts in A's own tenant.
-        expect({ key, status: r.status }).toEqual({ key, status: c.ok });
+        const own = c.crossTenant.kind === 'own-tenant' ? c.crossTenant.status?.code : undefined;
+        expect({ key, status: r.status }).toEqual({ key, status: own ?? c.ok });
       }
     }
     expect(await snapshotTenant(su, b.fx.tenant, b.users)).toBe(before);
@@ -486,8 +487,8 @@ describe('K2 + K3 security matrices', () => {
         !r.route.startsWith('/v1/admin/auth/') &&
         !SAFE_METHODS.has(r.verb),
     );
-    // 19 K2 + 32 K3 + 5 K4 + 20 E2 operations write routes = 76.
-    expect(writes.length).toBe(76);
+    // 19 K2 + 32 K3 + 5 K4 + 20 E2 operations + 5 G2b payment write routes = 81.
+    expect(writes.length).toBe(81);
 
     for (const { verb, route } of writes) {
       const path = route

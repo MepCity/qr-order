@@ -12,6 +12,10 @@ Tüm yollar `/v1/q/{anahtar}` altındadır. `{anahtar}` basılı QR’daki 128 b
 | POST   | /rounds/{id}/withdraw | Bekleyen (`AWAITING_*`) kendi turunu geri çeker (`WITHDRAWN`)                                                                                                              |
 | POST   | /calls                | Garson (`WAITER`) veya hesap (`BILL`) çağrısı açar; aynı türde açık çağrı varsa onu `200` ile döndürür                                                                     |
 | DELETE | /calls/{id}           | Ziyaretin `OPEN` durumundaki çağrısını geri çeker (`WITHDRAWN`)                                                                                                            |
+| GET    | /bill                 | Hesap özeti: kendi turları, masanın diğer toplamı, ödenebilir/ayrılabilir tutarlar, `online` ve `buyerFields`; `ETag` (`If-None-Match` → `304`)                            |
+| POST   | /payments             | Çevrimiçi ödeme başlatır (`CREATED`, 201). `Idempotency-Key` zorunlu; gereken alıcı alanları mühürlenir.                                                                   |
+| GET    | /payments/{id}        | Ziyaretin ödemesi (`redirect` yalnız `PENDING` iken); `ETag` (`If-None-Match` → `304`)                                                                                     |
+| POST   | /payments/{id}/cancel | Başlatan misafir ödemeden vazgeçer (`CREATED` → `CANCELLED`, `PENDING` → `cancelRequested: true`)                                                                          |
 
 Bilinmeyen, biçimsiz, iptal edilmiş ve arşivlenmiş noktaya ait anahtar aynı yanıtı alır: 404 `UNKNOWN_POINT`. Yüzde kodlu anahtar (`%41…`) da biçimsiz sayılır; sunucu çözüp eşleştirmez. Bir servis noktasının birden çok etkin anahtarı olabilir (yeniden basım geçişi). Web istemcisi aynı kökenden `/api/v1/q/{anahtar}` yoluyla erişir, misafir sayfası `/q/{anahtar}` adresindedir.
 
@@ -224,7 +228,7 @@ Her hata aynı gövdeyle döner: `{ "statusCode": 409, "message": "PRICE_CHANGED
 | 404  | `TOKEN_INVALID`                                                                  | Yönetim: davet veya sıfırlama anahtarı kullanılamaz (ayırt edilmez).                                                 |
 | 503  | `TRY_AGAIN`                                                                      | Yönetim: deyim zaman aşımı; işlem geri alındı. `Retry-After` sonrası yeniden deneyin.                                |
 | 503  | `MAIL_DISABLED`                                                                  | Yönetim: posta teslimi kapalı (`QR_MAIL_MODE=disabled`); davet ve sıfırlama açılmaz.                                 |
-| 503  | `PAYMENTS_UNAVAILABLE`                                                           | Ödeme bildirimi: bildirim ucu bu sunucuda yapılandırılmamış (`QR_HOOKS_DATABASE` ve `QR_PAYMENTS_PUBLIC_KEY` yok).   |
+| 503  | `PAYMENTS_UNAVAILABLE`                                                           | Çevrimiçi ödeme / bildirim / dönüş: bu sunucuda ödeme anahtarı, bildirim havuzu veya dönüş adresi yapılandırılmamış. |
 | 412  | `VERSION_MISMATCH`                                                               | Yönetim: kayıt siz okuduktan sonra değişti. Yeniden okuyup tekrar deneyin.                                           |
 | 428  | `PRECONDITION_REQUIRED`                                                          | Yönetim: güncelleme, arşivleme, iptal ve ayar yazımında `If-Match` başlığı zorunludur.                               |
 | 404  | `UNKNOWN_POINT`, `ORDER_NOT_FOUND`, `NOT_FOUND`                                  | Anahtar, oturuma ait sipariş veya yol bulunamadı.                                                                    |
@@ -255,6 +259,12 @@ Her hata aynı gövdeyle döner: `{ "statusCode": 409, "message": "PRICE_CHANGED
 | 409  | `NAME_TAKEN`, `STATION_LIMIT`, `STATION_ROUTED`, `STATION_BUSY`, `DEFAULT_ROUTE` | Yönetim: istasyon adı dolu, 20 istasyon sınırı, yönlendirmeli/meşgul istasyon arşivi, varsayılan yönlendirme silme.  |
 | 422  | `REASON_REQUIRED`, `REASON_TOO_LONG`, `INVALID_REFERENCE`, `INVALID_METHOD`      | Yönetim: zorunlu neden eksik veya >200 karakter; referans 1–64 karakter değil; tahsil yöntemi geçersiz.              |
 | 428  | `VERSION_REQUIRED`                                                               | Yönetim: sürüm zorunlu (işlev düzeyi koruma; uç eksik `If-Match` için `PRECONDITION_REQUIRED` döner).                |
+| 409  | `ONLINE_DISABLED`                                                                | Misafir: noktada çevrimiçi ödeme kapalı, etkin hesap yok veya hesabın sağlayıcı/kip anahtarı kapalı.                 |
+| 422  | `BUYER_DATA_REQUIRED`                                                            | Misafir: etkin ödeme hesabının istediği alıcı alanları veya açık rıza (`buyerConsent: true`) eksik.                  |
+| 422  | `AMOUNT_OUT_OF_RANGE`                                                            | Ödeme/iade tutarı izinli aralığın dışında (asgari tutar, ödenebilir borç veya iade üst sınırı).                      |
+| 429  | `PAYMENT_LIMIT`                                                                  | Misafir: ziyaret başına en çok 5 açık ödeme veya 10 dakikada 10 başlatma sınırı aşıldı (`Retry-After`).              |
+| 409  | `REFUND_IN_PROGRESS`, `NOT_CAPTURED`, `NO_REFUND_DUE`, `ACCOUNT_UNAVAILABLE`     | Yönetim iade: açık iade sürüyor, ödeme tahsil edilmemiş, iade borcu yok veya hesap artık iade edemiyor.              |
+| 409  | `LIVE_DISABLED`, `SIMULATOR_DISABLED`, `PROVIDER_DISABLED`                       | Yönetim hesap: seçilen kip (`LIVE`) veya sağlayıcı (`SIMULATOR`/`IYZICO`/`PAYTR`) platformda kapalı.                 |
 | 500  | `INTERNAL`                                                                       | Durum belirsizse aynı istek anahtarıyla yeniden deneyin.                                                             |
 
 Gövde sınırı şema sınırlarından türetilir (`@qr/domain`, `order-body.ts`): her sınırı dolduran en büyük geçerli gövdenin en pahalı yazımı (`worstCaseJson`: dört boşluk girinti, ASCII dışı her karakter `\uXXXX` kaçışıyla), KiB’e yukarı yuvarlanmış. Notların en pahalısı kontrol karakterleri ve NFC’de birleşmeyen geniş karakterlerden oluşur; birim testi başka hiçbir notun daha pahalı olmadığını denetler. Not uzunluğu normalleştirmeden önce de sınırlıdır (`NOTE_RAW_MAX_LENGTH`, 1200 UTF-16 birimi, 400 `INVALID_REQUEST`): NFC birleştirme, `\r\n` ve kırpma notu kısaltabildiği için sınır, gönderilen metne konur. Geçerli hiçbir sipariş 413 almaz. Vitrin vekili de aynı sınırı uygular: `/api/v1/` isteğinin gövdesi sınırı aşarsa (bildirilen `Content-Length` veya parça parça gönderilmişse sayılan bayt) aynı 413 yanıtını kendisi verir; Next’in vekil için tuttuğu gövde (`proxyClientMaxBodySize`, sınırın iki katı) bu yüzden hiçbir zaman kesilmiş hâliyle API’ye ulaşmaz. 413 alan gövde okunmamıştır: ilk deneme için kesin rettir (istemci düzenlemeye döner, sepet korunur); daha önce yanıtı alınamamış bir denemenin tekrarı 413 alırsa ilk denemenin kaydedilip kaydedilmediği bilinmez, istemci bekleyen denemeyi korur. Vitrin göndermeden önce gövdenin gerçek UTF-8 boyutunu denetler.
@@ -509,7 +519,7 @@ Denetim kaydı okuma ucu `audit.read` izni ister (yalnız `OWNER`, `@qr/domain`)
 
 Bütün uçlar geçerli misafir oturumu (`Authorization: Bearer <token>`) ve açık, boşta kalmamış ziyaret ister; aksi 401 `SESSION_REQUIRED` / `SESSION_INVALID`. Başka ziyarete veya oturuma ait tur/çağrı kimliği 404 `NOT_FOUND` alır.
 
-- **`GET /v1/q/{token}/rounds`**: `{ "rounds": [ ... ], "calls": [ ... ] }` ve güçlü `ETag: "<32 hex>"` döner (`guest_rounds_token` / `guest_rounds`). `calls` ziyaretin (masanın) `OPEN` ve `ACKNOWLEDGED` çağrılarıdır, eskiden yeniye: `id, version, kind, state, createdAt, acknowledgedAt` (personel kimliği yok). Ziyaretin her oturumu aynı çağrıları görür; başka ziyaretin çağrısı hiç görünmez. Çağrı açılınca, görülünce, bitince ya da geri çekilince `ETag` değişir; misafir ekranı böylece "iletildi"den "görüldü"ye geçer, iş bitince rozeti kaldırır ve açık çağrı varken yoklamayı etkin aralıkta sürdürür. İstemci `If-None-Match` gönderdiğinde özet değişmemişse gövdesiz `304 Not Modified` döner. Her tur `id, number, state, status, paymentMethod, currency, totalMinor, voidedMinor, createdAt, reason, lines` taşır (`status` en gerideki iptal edilmemiş fişe göre belirlenir: `PENDING`, `RECEIVED`, `PREPARING`, `READY`, `SERVED`, `REJECTED`, `CANCELLED`, `WITHDRAWN`).
+- **`GET /v1/q/{token}/rounds`**: `{ "rounds": [ ... ], "calls": [ ... ] }` ve güçlü `ETag: "<32 hex>"` döner (`guest_rounds_token` / `guest_rounds`). `calls` ziyaretin (masanın) `OPEN` ve `ACKNOWLEDGED` çağrılarıdır, eskiden yeniye: `id, version, kind, state, createdAt, acknowledgedAt` (personel kimliği yok). Ziyaretin her oturumu aynı çağrıları görür; başka ziyaretin çağrısı hiç görünmez. Çağrı açılınca, görülünce, bitince ya da geri çekilince veya ziyaretin bir ödemesi değişince `ETag` değişir; misafir ekranı böylece "iletildi"den "görüldü"ye geçer, iş bitince rozeti kaldırır ve açık çağrı varken yoklamayı etkin aralıkta sürdürür. İstemci `If-None-Match` gönderdiğinde özet değişmemişse gövdesiz `304 Not Modified` döner. Her tur `id, number, state, status, paymentMethod, currency, totalMinor, voidedMinor, createdAt, reason, reasonCode, lines` taşır (`status` en gerideki iptal edilmemiş fişe göre belirlenir: `PENDING`, `RECEIVED`, `PREPARING`, `READY`, `SERVED`, `REJECTED`, `CANCELLED`, `WITHDRAWN`; `reasonCode` ön ödemeli tur sistemce reddedildiğinde `PAYMENT_TIMEOUT`, `PAYMENT_FAILED` veya `PAYMENT_CANCELLED` olur).
 - **`POST /v1/q/{token}/rounds/{id}/withdraw`**: `AWAITING_*` durumundaki kendi turunu `WITHDRAWN` yapar (200, `GuestRound`). Kabul edilmiş veya bitmiş tur 409 `INVALID_TRANSITION`.
 - **`POST /v1/q/{token}/calls`**: `{ "kind": "WAITER" | "BILL" }`. Yalnız noktanın çözümlenmiş `settings.service.callWaiter` ayarı açıksa (varsayılan kapalı; menü yanıtında `settings.service.callWaiter`); değilse oturum denetiminden sonra 409 `CALLS_DISABLED`. Açık veya onaylanmış aynı türde çağrı varsa onu, yoksa yeni çağrıyı 200 ile döndürür (`Call`). Ayrı `calls` istemci hız sınırı ailesinden geçer; veritabanı ayrıca ziyaret başına 10 dakikada en çok 10 çağrıya izin verir (429 `RATE_LIMITED`, `Retry-After`).
 - **`DELETE /v1/q/{token}/calls/{id}`**: Ziyaretin `OPEN` durumundaki çağrısını `WITHDRAWN` yapar (200, `Call`); ayar sonradan kapatılsa da geri çekme açıktır. Onaylanmış veya bitmiş çağrı 409 `INVALID_TRANSITION`.
@@ -533,27 +543,27 @@ Tüm uçlar `/v1/admin/` altındadır ve yapısal önek korumasından geçer (`C
 
 ### Panolar, turlar, fişler, adisyonlar ve çağrılar
 
-| Yöntem | Yol                                          | İzin                                                 | Davranış                                                                                       |
-| ------ | -------------------------------------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| GET    | `/v1/admin/branches/{id}/board?station=`     | `orders.read`                                        | `{ seq, tickets }` (canlı fiş kartları).                                                       |
-| GET    | `/v1/admin/branches/{id}/pass`               | `orders.read`                                        | `{ seq, tickets, calls }` (hazır fişler ve açık çağrılar).                                     |
-| GET    | `/v1/admin/branches/{id}/inbox`              | `orders.read`                                        | `{ seq, rounds, calls }` (karar bekleyen turlar ve açık çağrılar).                             |
-| GET    | `/v1/admin/branches/{id}/visits`             | `orders.read`                                        | `{ seq, visits }` (açık adisyonlar).                                                           |
-| GET    | `/v1/admin/visits/{id}`                      | `orders.read`                                        | `{ seq, visit, spendMinor, dueMinor, roomChargeMinor, rounds, guests, calls }` + `ETag`.       |
-| POST   | `/v1/admin/points/{id}/visits`               | `orders.manage`                                      | `{ mode: "STAFF" \| "STAY" }` → 201 `Visit` + `ETag`.                                          |
-| POST   | `/v1/admin/visits/{id}/close`                | `orders.manage` (`force: true` → `orders.void`)      | `{ reason?, force? }` (`If-Match` zorunlu) → 200 `Visit + dueMinor, roomChargeMinor` + `ETag`. |
-| POST   | `/v1/admin/rounds/{id}/accept`               | `orders.manage`                                      | `If-Match` zorunlu → 200 `Round` + `ETag`.                                                     |
-| POST   | `/v1/admin/rounds/{id}/reject`               | `orders.manage`                                      | `{ reason }` (`If-Match` zorunlu) → 200 `Round` + `ETag`.                                      |
-| POST   | `/v1/admin/rounds/{id}/cancel`               | `orders.void`                                        | `{ reason }` (`If-Match` zorunlu) → 200 `Round` + `ETag`.                                      |
-| POST   | `/v1/admin/rounds/{id}/settlement`           | `orders.settle`                                      | `{ method, amountMinor, reference? }` (`If-Match` zorunlu) → 200 `Round` + `ETag`.             |
-| POST   | `/v1/admin/rounds/{id}/room-approval`        | `orders.settle`                                      | `{ reference? }` (`If-Match` zorunlu) → 200 `Round` + `ETag`.                                  |
-| POST   | `/v1/admin/tickets/{id}/advance`             | `orders.manage`                                      | `If-Match` zorunlu → 200 `Ticket` + `ETag`.                                                    |
-| POST   | `/v1/admin/tickets/{id}/revert`              | `orders.manage` (`IN_PROGRESS`→`NEW`: `orders.void`) | `If-Match` zorunlu → 200 `Ticket` + `ETag`.                                                    |
-| POST   | `/v1/admin/tickets/{id}/cancel`              | `orders.manage` (başlamış işte `orders.void`)        | `{ reason }` (`If-Match` zorunlu) → 200 `Ticket` + `ETag`.                                     |
-| POST   | `/v1/admin/tickets/{id}/items/{n}/void`      | `orders.manage` (başlamış işte `orders.void`)        | `{ reason }` (`If-Match` zorunlu, fiş sürümü) → 200 `TicketCard` + `ETag`.                     |
-| POST   | `/v1/admin/calls/{id}/acknowledge`           | `orders.manage`                                      | `If-Match` zorunlu → 200 `Call` + `ETag`.                                                      |
-| POST   | `/v1/admin/calls/{id}/done`                  | `orders.manage`                                      | `If-Match` zorunlu → 200 `Call` + `ETag`.                                                      |
-| GET    | `/v1/admin/branches/{id}/feed?after=&limit=` | `orders.read`                                        | `{ seq, reset, more, events }` (`after` ≥ 0 tam sayı, `limit` 1–500, varsayılan 200).          |
+| Yöntem | Yol                                          | İzin                                                 | Davranış                                                                                                                                                                        |
+| ------ | -------------------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/v1/admin/branches/{id}/board?station=`     | `orders.read`                                        | `{ seq, tickets }` (canlı fiş kartları).                                                                                                                                        |
+| GET    | `/v1/admin/branches/{id}/pass`               | `orders.read`                                        | `{ seq, tickets, calls }` (hazır fişler ve açık çağrılar).                                                                                                                      |
+| GET    | `/v1/admin/branches/{id}/inbox`              | `orders.read`                                        | `{ seq, rounds, calls }` (karar bekleyen turlar ve açık çağrılar).                                                                                                              |
+| GET    | `/v1/admin/branches/{id}/visits`             | `orders.read`                                        | `{ seq, visits }` (açık adisyonlar).                                                                                                                                            |
+| GET    | `/v1/admin/visits/{id}`                      | `orders.read`                                        | `{ seq, visit, spendMinor, dueMinor, payableMinor, roomChargeMinor, rounds, guests, calls }` + `ETag`. Her turda `payableMinor`, `heldMinor`, `settlements[]`, `endReasonCode`. |
+| POST   | `/v1/admin/points/{id}/visits`               | `orders.manage`                                      | `{ mode: "STAFF" \| "STAY" }` → 201 `Visit` + `ETag`.                                                                                                                           |
+| POST   | `/v1/admin/visits/{id}/close`                | `orders.manage` (`force: true` → `orders.void`)      | `{ reason?, force? }` (`If-Match` zorunlu) → 200 `Visit + dueMinor, roomChargeMinor` + `ETag`.                                                                                  |
+| POST   | `/v1/admin/rounds/{id}/accept`               | `orders.manage`                                      | `If-Match` zorunlu → 200 `Round` + `ETag`.                                                                                                                                      |
+| POST   | `/v1/admin/rounds/{id}/reject`               | `orders.manage`                                      | `{ reason }` (`If-Match` zorunlu) → 200 `Round` + `ETag`.                                                                                                                       |
+| POST   | `/v1/admin/rounds/{id}/cancel`               | `orders.void`                                        | `{ reason }` (`If-Match` zorunlu) → 200 `Round` + `ETag`.                                                                                                                       |
+| POST   | `/v1/admin/rounds/{id}/settlement`           | `orders.settle`                                      | `{ method, amountMinor, reference?, force? }` (`If-Match` zorunlu) → 200 `Round` + `ETag`.                                                                                      |
+| POST   | `/v1/admin/rounds/{id}/room-approval`        | `orders.settle`                                      | `{ reference? }` (`If-Match` zorunlu) → 200 `Round` + `ETag`.                                                                                                                   |
+| POST   | `/v1/admin/tickets/{id}/advance`             | `orders.manage`                                      | `If-Match` zorunlu → 200 `Ticket` + `ETag`.                                                                                                                                     |
+| POST   | `/v1/admin/tickets/{id}/revert`              | `orders.manage` (`IN_PROGRESS`→`NEW`: `orders.void`) | `If-Match` zorunlu → 200 `Ticket` + `ETag`.                                                                                                                                     |
+| POST   | `/v1/admin/tickets/{id}/cancel`              | `orders.manage` (başlamış işte `orders.void`)        | `{ reason }` (`If-Match` zorunlu) → 200 `Ticket` + `ETag`.                                                                                                                      |
+| POST   | `/v1/admin/tickets/{id}/items/{n}/void`      | `orders.manage` (başlamış işte `orders.void`)        | `{ reason }` (`If-Match` zorunlu, fiş sürümü) → 200 `TicketCard` + `ETag`.                                                                                                      |
+| POST   | `/v1/admin/calls/{id}/acknowledge`           | `orders.manage`                                      | `If-Match` zorunlu → 200 `Call` + `ETag`.                                                                                                                                       |
+| POST   | `/v1/admin/calls/{id}/done`                  | `orders.manage`                                      | `If-Match` zorunlu → 200 `Call` + `ETag`.                                                                                                                                       |
+| GET    | `/v1/admin/branches/{id}/feed?after=&limit=` | `orders.read`                                        | `{ seq, reset, more, events }` (`after` ≥ 0 tam sayı, `limit` 1–500, varsayılan 200).                                                                                           |
 
 ### Canlı akış (`GET /v1/admin/branches/{id}/stream`)
 
@@ -563,7 +573,7 @@ Server-Sent Events (`Content-Type: text/event-stream; charset=utf-8`, `Cache-Con
 
 - **Kaldığı yerden devam:** `Last-Event-ID` başlığı veya `?after=<seq>` (ikisi birden varsa `Last-Event-ID` önceliklidir; negatif olmayan 64-bit tam sayı olmalı, aksi 400 `INVALID_REQUEST`). İkisi de yoksa akış o anki baştan başlar ve yalnızca sonraki değişiklikleri iletir.
 - **Olaylar:**
-  - `changed`: `id: <seq>`, `event: changed`, `data: {"seq":…,"kind":"ROUND|TICKET|CALL|VISIT|STATION|STOCK","entityId":"…","visitId":…,"stationId":…,"at":"…"}`. API süreci başına tek `LISTEN qr_feed` bağlantısı yalnız şube kimliğiyle aboneleri uyandırır; her abone kendi oturumuyla `feed_read` çalıştırır. Başlangıç konumu (`after` verilmediğinde) `feed_position(branch)` ile okunur.
+  - `changed`: `id: <seq>`, `event: changed`, `data: {"seq":…,"kind":"ROUND|TICKET|CALL|VISIT|STATION|STOCK|PAYMENT","entityId":"…","visitId":…,"stationId":…,"at":"…"}`. API süreci başına tek `LISTEN qr_feed` bağlantısı yalnız şube kimliğiyle aboneleri uyandırır; her abone kendi oturumuyla `feed_read` çalıştırır. Başlangıç konumu (`after` verilmediğinde) `feed_position(branch)` ile okunur.
   - `reset`: `after` başın ötesindeyse veya 48 saatlik saklama süresinin gerisinde kalmışsa `event: reset`, `data: {"seq":<head>}` gider; istemci tam görünümü yeniden yükleyip o `seq` değerinden sürdürür.
   - **Kalp atışı:** her 20 saniyede bir `: heartbeat` yorumu gider (ilk açılışta ilk bayt `: connected` yorumuyla hemen gönderilir). Yalnız yerel kipte (`QR_MODE=local`) `QR_FEED_HEARTBEAT_MS` (250–20000) bu aralığı kısaltır; laboratuvarın tarayıcı testleri 2 saniye kullanır, böylece birkaç kalp atışını panel kaynağı üzerinden (kenar → Next vekili → API) saniyeler içinde ölçer. Yerel kip dışında değişken boş da olsa reddedilir.
 - **Yedek yoklama:** bildirim gelmediğinde her 15 saniyede bir `feed_read` ile yedek yoklama yapılır; akış boşta veritabanı bağlantısı tutmaz.
@@ -592,3 +602,135 @@ Server-Sent Events (`Content-Type: text/event-stream; charset=utf-8`, `Cache-Con
 - **Günlük:** istek kaydı yol yerine `/v1/hooks/payments/:accountId` kalıbını yazar. Ek kayıt (`payment_hook`) hesap kimliğini ve olayın yeni saklanıp saklanmadığını içerir. Gövde, imza ve başlık yazılmaz.
 
 Ayrıntı ve hizmet tarafı: [tahsilat.md](tahsilat.md) "G2a".
+
+## Misafir API’si: çevrimiçi ödeme ve dönüş (G2b)
+
+Ödeme uçları misafir oturumu (`Authorization: Bearer <token>`) ister. Başlatma ve hesap okuması canlı oturum ve açık ziyaret ister; ödeme durumu okuma, vazgeçme ve dönüş ucu süresi dolmamış oturumla ziyaret kapandıktan sonra da çalışır (sağlayıcıdan geç dönen misafir durumunu görebilir).
+
+### `GET /v1/q/{token}/bill`
+
+Ziyaretin hesabını misafir görünümüyle döndürür (`Cache-Control: no-store`, güçlü `ETag`; `If-None-Match` eşleşirse gövdesiz `304 Not Modified`). Misafir kendi turlarını satır satır, masadaki diğer turları yalnız tek toplam (`othersPayableMinor`) olarak görür.
+
+```json
+{
+  "currency": "TRY",
+  "online": true,
+  "buyerFields": [],
+  "minAmountMinor": 100,
+  "own": [
+    {
+      "roundId": "…",
+      "number": 1,
+      "state": "ACCEPTED",
+      "totalMinor": 18000,
+      "payableMinor": 18000,
+      "availableMinor": 18000
+    }
+  ],
+  "ownPayableMinor": 18000,
+  "othersPayableMinor": 0,
+  "tablePayableMinor": 18000,
+  "tableAvailableMinor": 18000,
+  "heldMinor": 0,
+  "payments": []
+}
+```
+
+### `POST /v1/q/{token}/payments`
+
+Yeni çevrimiçi ödeme kaydı (`CREATED`, `201 Created`) ve ayırmalarını yazar. `Idempotency-Key` (UUID) zorunludur: aynı anahtar ve aynı istek önceki ödemeyi döndürür, farklı istek 409 `REQUEST_KEY_REUSED`. API'de ödeme yapılandırması (`QR_PAYMENTS_PUBLIC_KEY` + `QR_HOOKS_DATABASE`) yoksa 503 `PAYMENTS_UNAVAILABLE`.
+
+```json
+{
+  "scope": "OWN",
+  "amountMinor": 10000
+}
+```
+
+- `scope`: `OWN` (kendi turları), `TABLE` (masanın tamamı) veya `ROUND` (tek tur; `roundId` zorunlu, `AWAITING_PAYMENT` ön ödemeli tur yalnız `ROUND` kapsamıyla ve tam tutarla ödenir; diğer kapsamlarda `roundId` gönderilmez).
+- `amountMinor`: isteğe bağlı tam sayı (≥ 1); verilmezse kapsamın ayrılabilir tamamı alınır.
+- **Alıcı bilgisi (`buyer`, `buyerConsent`):** yalnız `GET /bill` yanıtındaki `buyerFields` boş değilse gönderilir; tam olarak `buyerFields` alanlarını ve `buyerConsent: true` taşır. Fazla alan, bilinmeyen alan (mühürlü veri dahil) veya `buyerFields` boşken `buyer` göndermek 400 `INVALID_REQUEST` alır; zorunlu alan veya onay eksikse 422 `BUYER_DATA_REQUIRED`. API veriyi açık anahtarla (`purpose: 'buyer'`, `tenantId`, `requestKey`) kendisi mühürler; alıcı değerleri günlükte veya hata gövdesinde yer almaz.
+- **Ön ödeme (`ONLINE`):** `POST /v1/q/{token}/orders` yanıtı `id` ve `state: "AWAITING_PAYMENT"` döndürür; istemci hemen `{ "scope": "ROUND", "roundId": order.id }` ile ödemeyi başlatır.
+
+```json
+{
+  "id": "…",
+  "version": 1,
+  "state": "CREATED",
+  "scope": "OWN",
+  "roundId": null,
+  "amountMinor": 10000,
+  "currency": "TRY",
+  "createdAt": "2026-12-14T15:00:00.000Z",
+  "expiresAt": "2026-12-14T15:15:00.000Z",
+  "returnCode": "…(43 base64url)…",
+  "redirect": null,
+  "cancelRequested": false
+}
+```
+
+### `GET /v1/q/{token}/payments/{id}` ve yoklama
+
+Ziyaretin ödemesini döndürür (`ETag` + `If-None-Match` → `304`). Başka ziyaretin veya bilinmeyen kimlik 404 `NOT_FOUND`. `redirect` yalnız `state === "PENDING"` iken doludur; `CREATED` yanıtını alan istemci `If-None-Match` ile yoklar (1, 2, 4 … en çok 10 sn) ve `state === "PENDING"` + `redirect` geldiğinde yönlendirir.
+
+### `POST /v1/q/{token}/payments/{id}/cancel`
+
+Yalnız ödemeyi başlatan oturum vazgeçebilir (aynı masanın başka misafiri dahil başkası 404 `NOT_FOUND`). `CREATED` hemen `CANCELLED` olur (ön ödemeli tur `PAYMENT_CANCELLED` ile reddedilir); `PENDING` iken `cancelRequested: true` döner ve ödeme hizmeti sağlayıcıya sorarak sonlandırır.
+
+### Dönüş uçları: `GET /v1/pay/{returnCode}` ve `POST /v1/pay/{returnCode}`
+
+Dönüş adresinde QR anahtarı bulunmaz (`/v1/pay/{returnCode}`); istemci adresi başına hız sınırından (`guestPerClient`, adres bilinmiyorsa ortak `unresolved` kovası) geçer. İstek günlüğü yalnız `/v1/pay/:returnCode` kalıbını yazar.
+
+- **`GET /v1/pay/{returnCode}`:** biçimi yanlış kod (`^[A-Za-z0-9_-]{43}$` değil) veritabanına gitmeden 400 `INVALID_REQUEST` alır.
+  - **Oturumla:** `Authorization: Bearer <oturum>` ve cihaz deposundaki nokta anahtarı (`X-QR-Token: <qrToken>`, URL'de değil) ile. Hemen `ledger.guest_check_payment` çalıştırır (sağlayıcı bildirimi hiç gelmediyse ödeme hizmetini uyandırıp sağlayıcıya sordurur, 30 sn'de en çok bir kez). Yalnız `{ id, version, state, amountMinor, currency, createdAt, expiresAt, cancelRequested }` döndürür; oturumun ziyaretinde olmayan her kod 404 `NOT_FOUND`. Başlıklardan yalnız biri gelirse 401 `SESSION_REQUIRED`.
+  - **Oturumsuz** (iki başlık da yok; başka tarayıcı, silinmiş oturum): `ledger.payment_by_return` ile yalnız `{ state, amountMinor, currency, expiresAt, version }`; ödemeyi, işletmeyi veya misafiri tanıtan alan yoktur. Yalnız son 24 saatte oluşturulmuş ödemeler bulunur; bilinmeyen, eski ve başka işletmenin kodu aynı 404 `NOT_FOUND` yanıtını alır. `PENDING` ödemede oturumlu yol gibi "şimdi sor" işini yapar. Vitrin bu durumda yalnız durumu ve "masadaki QR'ı yeniden okutun" yönlendirmesini gösterir.
+  - İkisi de güçlü `ETag` döndürür (`If-None-Match` → `304`, `Cache-Control: no-store`); QR anahtarı veya `redirect` içermez. Dönüş sayfası 1, 2, 4 … en çok 10 sn arayla yoklar.
+- **`POST /v1/pay/{returnCode}`:** sağlayıcı tarayıcıyı form POST ile döndürdüğünde gövdeyi okumadan yok sayar ve `303 See Other` ile `Location: {QR_PAYMENTS_RETURN_BASE}/odeme/{returnCode}` yanıtı verir (`Host` başlığı hiç okunmaz). `QR_PAYMENTS_RETURN_BASE` ayarlı değilse 503 `PAYMENTS_UNAVAILABLE`.
+
+## Yönetim API’si: çevrimiçi tahsilat, iade ve gün sonu (G2b)
+
+Tüm uçlar `/v1/admin/` önek koruması altındadır (`Cache-Control: no-store`, yazmalarda `Origin` ve `X-QR-Panel: 1`). İmleçli listeler `{ items, nextCursor }` döndürür (`limit` 1–100, varsayılan 50; en yeniden eskiye).
+
+| Yöntem | Yol                                      | İzin                 | Davranış                                                                                                              |
+| ------ | ---------------------------------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/v1/admin/payment-account`              | `payments.configure` | Etkin hesap (`account`, varsa `ETag`) ve geçmiş (`history`); `status`, `usable`, `blockedReason`. Kimlik bilgisi yok. |
+| PUT    | `/v1/admin/payment-account`              | `payments.configure` | `{ provider, mode, credential }` → 200 `Account` + `ETag`. Etkin hesap varken `If-Match` zorunlu (bkz. aşağı).        |
+| POST   | `/v1/admin/payment-account/disable`      | `payments.configure` | Etkin hesabı kapatır (`If-Match` zorunlu) → 200 `Account` + `ETag`.                                                   |
+| GET    | `/v1/admin/branches/{id}/payments`       | `payments.read`      | Şubenin ödemeleri (`?day=YYYY-MM-DD&limit=&cursor=&state=`). Bilinmeyen/yabancı şube 404.                             |
+| GET    | `/v1/admin/payments/{id}`                | `payments.read`      | Ödeme ayrıntısı (`holds`, `shares`, `refunds`, `refundedMinor`, `refundingMinor`) + `ETag`.                           |
+| POST   | `/v1/admin/payments/{id}/refunds`        | `payments.refund`    | `{ amountMinor, reason }` (`If-Match`, isteğe bağlı `Idempotency-Key`) → 201 `Refund` + `ETag`.                       |
+| POST   | `/v1/admin/rounds/{id}/manual-refund`    | `payments.refund`    | `{ method, amountMinor, reason, reference? }` (`If-Match`, isteğe bağlı `Idempotency-Key`) → 201 `Refund` + `ETag`.   |
+| POST   | `/v1/admin/refunds/{id}/resolve`         | `payments.refund`    | `UNKNOWN` iadeyi elle kapatır: `{ outcome: "SUCCEEDED" \| "FAILED", reason }` (`If-Match`) → 200 `Refund` + `ETag`.   |
+| GET    | `/v1/admin/branches/{id}/refunds`        | `payments.read`      | Şubenin iadeleri (`?day=YYYY-MM-DD&limit=&cursor=`). Bilinmeyen/yabancı şube 404.                                     |
+| GET    | `/v1/admin/branches/{id}/day-report`     | `payments.read`      | `?day=YYYY-MM-DD[&locale=tr\|en]` → JSON (veya `Accept: text/csv` ile CSV). Bilinmeyen/yabancı şube 404.              |
+| GET    | `/v1/admin/branches/{id}/day-report.csv` | `payments.read`      | `?day=YYYY-MM-DD[&locale=tr\|en]` → CSV dışa aktarımı.                                                                |
+| GET    | `/v1/admin/findings`                     | `payments.read`      | İşletmenin mutabakat bulguları (`?limit=&cursor=`).                                                                   |
+
+### Ödeme hesabı (`PUT /v1/admin/payment-account`)
+
+- `SIMULATOR` için `mode` yalnız `TEST` olabilir; `credential` `{ merchantId: "sim_…", secret: "…(43)", buyerFields?: [...] }` biçimindedir. `IYZICO` ve `PAYTR` uyarlamaları henüz kapalıdır (409 `PROVIDER_DISABLED`); `payments.simulatorEnabled` kapalıysa 409 `SIMULATOR_DISABLED`.
+- API `credentialVersion` değerini işletmenin o sağlayıcı ve kipteki en yüksek sürümünün bir fazlası olarak hesaplar, `requiredBuyerFields` ile zorunlu alıcı alanlarını çıkarır, `seal(publicKey, …, { purpose: 'credential', tenantId, provider, mode, credentialVersion })` ile mühürler ve `credentialFingerprint` ile parmak izini üretir.
+- Etkin hesap varken yazma onun sürümünü `If-Match` ile verir: yoksa 428 `PRECONDITION_REQUIRED`, eskiyse 412 `VERSION_MISMATCH`. Hesap yokken `If-Match` gönderilirse 412. Aynı anda gelen iki yazmadan kimlik bilgisi sürümünü kaybeden 409 `TRY_AGAIN` (`Retry-After: 1`) alır; istemci hesabı yeniden okuyup tekrarlar.
+- `usable: false`, `blockedReason: "UNUSABLE"` yalnız en son `ACCOUNT_UNUSABLE` bulgusu (`unusableAt`) hesabın son kimlik bilgisi değişiminden (`updatedAt`) yeniyse görünür; kimlik bilgisi yenilenince hesap yeniden kullanılabilir sayılır.
+- API'de `QR_PAYMENTS_PUBLIC_KEY` yoksa 503 `PAYMENTS_UNAVAILABLE`. Doğrulama hataları yalnız alan adı ve sabit neden döndürür; gizli anahtar hiçbir yanıtta veya günlükte görünmez.
+
+### Ödeme listesi süzgeci
+
+`GET /v1/admin/branches/{id}/payments?state=…`: durum süzgeci, tekrarlanan (`state=CREATED&state=PENDING`) ya da virgülle ayrılmış (`state=CREATED,PENDING`) biçimde; yalnız `CREATED`, `PENDING`, `CAPTURED`, `FAILED`, `EXPIRED`, `CANCELLED` (büyük harf). Bilinmeyen ya da boş değer 400 `INVALID_REQUEST`. İmleç süzgeçle sayfalanır; sonraki sayfalar aynı `state` ile istenir.
+
+### İade isteklerinin tekrarı
+
+`POST /v1/admin/payments/{id}/refunds` ve `POST /v1/admin/rounds/{id}/manual-refund` aynı `Idempotency-Key` ve aynı gövdeyle tekrarlanırsa kaydedilen iade (`ledger.refund_detail`) döner (201); ilk istek henüz sürerken gelen tekrar 409 `IN_PROGRESS` (`Retry-After: 1`), başka gövdeyle gelen 409 `REQUEST_KEY_REUSED` alır.
+
+### Gün sonu raporu ve CSV biçimi
+
+`GET /v1/admin/branches/{id}/day-report?day=YYYY-MM-DD` JSON gövdesi: `branchId`, `businessDay`, `currency`, `settlements[]`, `payableMinor`, `refundDebtMinor`, `captures`, `refunds[]`, `pendingPayments`, `pendingRefunds`, `stuckRefunds[]`, `unallocated[]`. Tahsilatlar 05:00 iş günü sınırına göre gruplanır.
+
+`Accept: text/csv` başlığıyla veya `/v1/admin/branches/{id}/day-report.csv?day=YYYY-MM-DD` yolundan istenen CSV:
+
+- `Content-Type: text/csv; charset=utf-8`, `Content-Disposition: attachment; filename="day-report-<şube>-YYYY-MM-DD.csv"`; `<şube>` şube adının küçük harf ASCII kısaltmasıdır (Türkçe harfler çevrilir, diğerleri `-`, en çok 40 karakter, boş kalırsa `branch`).
+- UTF-8 BOM (`\uFEFF`) ile başlar, satır sonu `\r\n`.
+- `?locale=tr` (varsayılan): alan ayracı noktalı virgül (`;`), ondalık ayracı virgül. `?locale=en`: alan ayracı virgül (`,`), ondalık ayracı nokta. Başka değer 400.
+- Sütunlar: `section;key;source;method;currency;count;amount;note` (en: virgülle).
+- Tutarlar metin değil sayıdır: `@qr/domain` `CURRENCY_MINOR_DIGITS` basamak sayısıyla kayan nokta yuvarlaması olmadan yazılır (ör. `TRY` için `18050` → tr `180,50`, en `180.50`; eksi tutar `-120,00` olarak sayı kalır).
+- Formül enjeksiyonu koruması yalnız metin hücrelerine uygulanır: `=`, `+`, `-`, `@`, sekme veya CR ile başlayan metnin başına tek tırnak (`'`) eklenir; alan ayracı, `"`, CR veya LF içeren hücreler çift tırnak içine alınır.

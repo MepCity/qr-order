@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { PATH_METADATA } from '@nestjs/common/constants.js';
-import { STAFF_ACTIONS, STAFF_ROLES, can, type StaffRole } from '@qr/domain';
+import { PAYMENT_ERRORS, STAFF_ACTIONS, STAFF_ROLES, can, type StaffRole } from '@qr/domain';
 import { describe, expect, it } from 'vitest';
 import { AdminAuthController } from '../../src/admin/admin-auth.controller.js';
 import { SAFE_METHODS, adminBoundary } from '../../src/admin/admin-http.js';
@@ -19,9 +19,12 @@ import { MenuOverridesController } from '../../src/admin/menu-overrides.controll
 import { MenuSectionsController } from '../../src/admin/menu-sections.controller.js';
 import { MenusController } from '../../src/admin/menus.controller.js';
 import { OptionGroupsController } from '../../src/admin/option-groups.controller.js';
+import { PaymentAccountController } from '../../src/admin/payment-account.controller.js';
+import { AdminPaymentsController } from '../../src/admin/payments.controller.js';
 import { PointsController } from '../../src/admin/points.controller.js';
 import { ProductsController } from '../../src/admin/products.controller.js';
 import { QrLinksController } from '../../src/admin/qr-links.controller.js';
+import { AdminRefundsController } from '../../src/admin/refunds.controller.js';
 import { RoundsController } from '../../src/admin/rounds.controller.js';
 import { SettingsController } from '../../src/admin/settings.controller.js';
 import { StaffController, StaffRecoveryController } from '../../src/admin/staff.controller.js';
@@ -142,11 +145,13 @@ describe('admin boundary', () => {
 
   it('guards every served route under the prefix, and only those', () => {
     const admin = SERVED_ROUTES.filter((r) => r.route.startsWith(ADMIN_PREFIX));
-    // 86 of K1–K3, 12 of K4, 1 of audit, 28 of E2 operations.
-    expect(admin.length).toBe(127);
+    // 86 of K1–K3, 12 of K4, 1 of audit, 28 of E2 operations, 12 of G2b payments.
+    expect(admin.length).toBe(139);
     for (const { verb, route } of SERVED_ROUTES) {
       const url = route
         .replace(':token', 'a'.repeat(43))
+        .replace(':returnCode', 'b'.repeat(43))
+        .replace(':accountId', randomUUID())
         .replace(':scope', 'branch')
         .replace(':menuId', randomUUID())
         .replace(':sectionId', 'coffee')
@@ -203,6 +208,9 @@ describe('admin boundary', () => {
       TicketsController,
       VisitsController,
       CallsController,
+      PaymentAccountController,
+      AdminPaymentsController,
+      AdminRefundsController,
     ]) {
       const base = Reflect.getMetadata(PATH_METADATA, controller) as string;
       expect('/' + base + '/').toMatch(new RegExp('^' + ADMIN_PREFIX));
@@ -316,6 +324,35 @@ describe('staff permission and error mapping', () => {
   ])('maps SQLSTATE %o to %s', (error, expected) => {
     const mapped = staffError(Object.assign(new Error('db'), error));
     expect(mapped instanceof ApiError ? `${mapped.status} ${mapped.code}` : mapped).toBe(expected);
+  });
+
+  it('maps every PAYMENT_ERRORS constraint to its contract status/code and keeps service-only errors 500', () => {
+    for (const [constraint, expected] of Object.entries(PAYMENT_ERRORS)) {
+      const mapped = staffError(Object.assign(new Error('db'), { code: '23514', constraint }));
+      expect(mapped).toBeInstanceOf(ApiError);
+      expect({
+        constraint,
+        status: (mapped as ApiError).status,
+        code: (mapped as ApiError).code,
+      }).toEqual({ constraint, status: expected.status, code: expected.code });
+    }
+    for (const constraint of [
+      'payments_claim',
+      'payments_window',
+      'payments_outcome',
+      'payments_event',
+      'refunds_outcome',
+      'payments_platform_switch',
+      'payment_events_outcome',
+    ]) {
+      const mapped = staffError(Object.assign(new Error('db'), { code: '22023', constraint }));
+      expect(mapped).toBeInstanceOf(ApiError);
+      expect({
+        constraint,
+        status: (mapped as ApiError).status,
+        code: (mapped as ApiError).code,
+      }).toEqual({ constraint, status: 500, code: 'INTERNAL' });
+    }
   });
 
   it('leaves other errors as they are, so they become 500 INTERNAL', () => {

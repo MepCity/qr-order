@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createFirstOwner, deriveStaffKey, newStaffSalt, type StaffKdf } from '@qr/database';
+import { generateSealingKeyPair } from '@qr/payments';
 import { Client } from 'pg';
 import { afterAll, beforeAll } from 'vitest';
 import { memoryAdminLimiters } from '../../src/admin/admin-limits.js';
@@ -8,6 +9,9 @@ import { useApi, type Api } from './support.js';
 
 const CHEAP_KDF: StaffKdf = { logN: 10, r: 8, p: 1 };
 export const PANEL_ORIGIN = 'https://panel.example';
+export const STOREFRONT_ORIGIN = 'https://storefront.example';
+
+const adminSealingKeys = generateSealingKeyPair(1);
 
 const configFor = (mail: 'log' | 'disabled') =>
   loadConfig({
@@ -16,6 +20,13 @@ const configFor = (mail: 'log' | 'disabled') =>
     QR_PANEL_ORIGIN: PANEL_ORIGIN,
     QR_STAFF_COOKIE_INSECURE: undefined,
     QR_MAIL_MODE: mail,
+    ...(process.env.QR_TEST_HOOKS_DATABASE
+      ? {
+          QR_HOOKS_DATABASE: process.env.QR_TEST_HOOKS_DATABASE,
+          QR_PAYMENTS_PUBLIC_KEY: adminSealingKeys.publicKey,
+        }
+      : {}),
+    QR_PAYMENTS_RETURN_BASE: STOREFRONT_ORIGIN,
   });
 
 export interface StaffAccount {
@@ -117,12 +128,13 @@ export async function adminCall(
     headers,
     ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
   });
-  const text = await r.text();
+  const text = Buffer.from(await r.arrayBuffer()).toString('utf8');
+  const isJson = r.headers.get('content-type')?.includes('application/json') ?? false;
   return {
     status: r.status,
     headers: r.headers,
     text,
-    data: text ? JSON.parse(text) : undefined,
+    data: text && isJson ? JSON.parse(text) : undefined,
   };
 }
 
@@ -260,5 +272,18 @@ export async function readMail(
     return rows.filter((row) => kind === undefined || row.kind === kind).at(-1)?.token ?? null;
   } finally {
     await mailer.end();
+  }
+}
+
+/** Runs one callback connected as `qr_payments` (for matrix setup of captured payments and UNKNOWN refunds). */
+export async function withPaymentsRole<T>(fn: (db: Client) => Promise<T>): Promise<T> {
+  const url = process.env.QR_TEST_PAYMENTS_DATABASE ?? '';
+  if (!url || new URL(url).username !== 'qr_payments') throw new Error('Use pnpm verify');
+  const db = new Client({ connectionString: url });
+  await db.connect();
+  try {
+    return await fn(db);
+  } finally {
+    await db.end();
   }
 }
