@@ -122,10 +122,11 @@ test.describe('option groups and set-menu choices', () => {
     await guestPage.getByTestId(`product-${prodId}`).click();
     const groupFieldset = guestPage.getByTestId(`group-${groupId}`);
     await expect(groupFieldset).toBeVisible();
-    const choiceText = await groupFieldset.innerText();
-    expect(choiceText.indexOf('Set Yan Urun')).toBeGreaterThan(-1);
-    expect(choiceText.indexOf('Duzenlenen Secim')).toBeGreaterThan(
-      choiceText.indexOf('Set Yan Urun'),
+    // The guest sheet may print names in Turkish capitals; the order is what is checked here.
+    const choiceText = (await groupFieldset.innerText()).toLocaleLowerCase('tr');
+    expect(choiceText.indexOf('set yan urun')).toBeGreaterThan(-1);
+    expect(choiceText.indexOf('duzenlenen secim')).toBeGreaterThan(
+      choiceText.indexOf('set yan urun'),
     );
     await guestCtx.close();
   });

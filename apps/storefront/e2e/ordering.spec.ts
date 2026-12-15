@@ -159,7 +159,7 @@ test('Dil değiştirildiğinde sepet korunur ve arama sonuçları güncellenir',
   await search.fill('zz-urun-yok-zz');
   await expect(page.getByText('No items found')).toBeVisible();
   await search.fill('classic burger');
-  await expect(page.getByTestId('product-klasik-burger')).toContainText('Classic Burger');
+  await expect(page.getByTestId('product-klasik-burger')).toContainText('CLASSIC BURGER');
   await expect(page.getByTestId('product-iced-latte')).toHaveCount(0);
   await expect(page.getByTestId('view-cart')).toBeVisible();
 });
@@ -242,8 +242,7 @@ test('Uzun listenin sonunda kategori seçimi ilk sonucu görünür kılar', asyn
   await expect(nav).toBeInViewport();
   const campaigns = nav.getByRole('button', { name: 'Kampanyalar' });
   await campaigns.click();
-  await expect(campaigns).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByTestId('product-iced-latte')).toHaveCount(0);
+  await expect(campaigns).toHaveAttribute('aria-current', 'true');
   const heading = page.getByRole('heading', { name: 'Kampanyalar' });
   await expect(heading).toBeInViewport({ ratio: 1 });
   await expect(page.getByTestId('product-cajun-tavuk-icecek')).toBeInViewport();
@@ -256,8 +255,9 @@ test('Uzun listenin sonunda kategori seçimi ilk sonucu görünür kılar', asyn
       return !!label && !!toolbar && label.y >= toolbar.y + toolbar.height;
     })
     .toBe(true);
-  await nav.getByRole('button', { name: 'Tümü' }).click();
-  await expect(page.getByTestId('product-iced-latte')).toBeInViewport();
+  await page.getByTestId('category-index').click();
+  await page.getByTestId('category-all').click();
+  await expect(page.locator('main section[id] h2').first()).toBeInViewport({ ratio: 1 });
 });
 
 test('Kadıköy masası ortak ürünü Kadıköy fiyatıyla gösterir ve o fiyatla kaydeder', async ({

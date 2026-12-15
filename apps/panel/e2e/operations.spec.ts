@@ -74,7 +74,10 @@ test.describe('structure, QR links, guest price change (T10), OPEN_VISITS, and 4
     const guestPage = await guestCtx.newPage();
     await guestPage.goto(guestUrl);
     await expect(guestPage).toHaveTitle(new RegExp(branchName));
-    await expect(guestPage.locator('body')).toContainText(pointLabelTr);
+    // The guest header upper-cases the point label for display; compare case-insensitively.
+    await expect
+      .poll(async () => (await guestPage.locator('body').textContent())?.toLocaleLowerCase('tr'))
+      .toContain(pointLabelTr.toLocaleLowerCase('tr'));
     await expect(guestPage.getByTestId('point-error')).toHaveCount(0);
 
     // Revoke the QR link in the panel and verify the guest gets not-found

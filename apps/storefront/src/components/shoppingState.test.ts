@@ -7,6 +7,7 @@ import {
   flagsFromIssues,
   initialShoppingState,
   productQuantities,
+  productsWithPlainLine,
   replaceCartLine,
   setCartLineQuantity,
   shoppingReducer,
@@ -312,6 +313,15 @@ describe('shoppingState helpers', () => {
     const b = makeItem(latte, 1, 'Hot');
     const cart: Cart = { items: [a, b], note: 'Together' };
     expect(productQuantities(cart.items).get('latte')).toBe(3);
+    expect(productsWithPlainLine(cart.items).has('latte')).toBe(true);
+    // Only customised lines (note or options): "−" has nothing plain to decrement.
+    const custom = [makeItem(latte, 1, 'Hot')];
+    expect(productsWithPlainLine(custom).has('latte')).toBe(false);
+    expect(
+      productsWithPlainLine([makeItem(latte, 1, '', [{ groupId: 'g', choiceIds: ['c'] }])]).has(
+        'latte',
+      ),
+    ).toBe(false);
 
     const replaced = replaceCartLine(cart, 0, latte, 3, 'Warm', [
       { groupId: 'sut-secimi', choiceIds: ['yulaf'] },

@@ -117,8 +117,12 @@ test.describe('menus, reorder, choice overrides, and bindings', () => {
     const guestPage = await guestCtx.newPage();
     await guestPage.goto(pt.guestUrl);
     const bodyText = await guestPage.locator('#section-icecek').innerText();
-    expect(bodyText.indexOf(`Ikinci ${tag}`)).toBeGreaterThan(-1);
-    expect(bodyText.indexOf(`Birinci ${tag}`)).toBeGreaterThan(bodyText.indexOf(`Ikinci ${tag}`));
+    // The guest menu prints product names in Turkish capitals; the order is what is checked here.
+    const second = `Ikinci ${tag}`.toLocaleLowerCase('tr');
+    const first = `Birinci ${tag}`.toLocaleLowerCase('tr');
+    const lowerBody = bodyText.toLocaleLowerCase('tr');
+    expect(lowerBody.indexOf(second)).toBeGreaterThan(-1);
+    expect(lowerBody.indexOf(first)).toBeGreaterThan(lowerBody.indexOf(second));
     expect(bodyText).toContain('220');
     await expect(guestPage.getByTestId(`product-${p2}`)).toHaveAttribute('data-unavailable', '');
     await guestPage.getByTestId(`product-${p1}`).click();

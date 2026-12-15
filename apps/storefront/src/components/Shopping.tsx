@@ -49,10 +49,12 @@ export interface Props extends Partial<GuestRuntime> {
   children: (props: {
     onSelect: (p: Product) => void;
     onQuickAdd: (p: Product) => void;
+    onQuickRemove: (p: Product) => void;
     onCart: () => void;
     count: number;
     totalMinor: number;
     quantities: ReadonlyMap<string, number>;
+    plainProducts: ReadonlySet<string>;
     serviceBar: ReactNode;
   }) => ReactNode;
 }
@@ -250,6 +252,14 @@ function ShoppingAtPoint({
     if (requiresChoice(product)) select(product);
     else add(product, 1, '', []);
   }
+  function quickRemove(product: Product) {
+    if (frozen) return openCart();
+    const result = cartStore.decrementProduct(cart, product.id, products);
+    if (result.kind === 'openBag') return openCart();
+    if (result.kind === 'noop') return;
+    persist(result.cart);
+    dispatch({ type: 'DISMISS_ADDED' });
+  }
   function undo() {
     if (!ui.added || frozen) return;
     const next = cartStore.undoAddition(cart, ui.added);
@@ -287,7 +297,9 @@ function ShoppingAtPoint({
       {children({
         onSelect: (p) => select(p),
         onQuickAdd: quickAdd,
+        onQuickRemove: quickRemove,
         quantities: uiState.productQuantities(lines),
+        plainProducts: uiState.productsWithPlainLine(lines),
         onCart: openCart,
         count,
         totalMinor,
@@ -322,6 +334,7 @@ function ShoppingAtPoint({
       >
         {ui.panel && (
           <div className={s.sheet} lang={i18n.ui}>
+            <div className={s.handle} aria-hidden="true" />
             {ui.panel === 'product' && item && (
               <ProductPanel
                 item={item}

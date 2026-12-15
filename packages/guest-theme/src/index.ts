@@ -12,12 +12,17 @@ export type Label = Readonly<Record<string, string>>;
 export interface GuestTheme {
   readonly key: string;
   readonly wordmark?: { name: string; subtitle: string; accessibleName: string };
-  readonly cover?: string;
-  /** Hero heading; without it the storefront's own word for "Menu" is used. */
+  /** Page heading; without it the storefront's own word for "Menu" is used. */
   readonly title?: Label;
-  readonly link?: { categoryId: string; label: Label };
   /** Heading of the featured picks; without it the storefront's own word is used. */
   readonly selection?: Label;
+  /** Optional one-sentence showcase copy keyed by featured product id. */
+  readonly showcaseCopy?: Readonly<Record<string, Label>>;
+  /**
+   * Extra words that keep Latin/English upper-casing on Turkish/Azerbaijani menus.
+   * Menu data carries no per-name language, so this is a presentation-level workaround.
+   */
+  readonly latinWords?: readonly string[];
   readonly featured: readonly string[];
   readonly photoFor: (id: string) => string | undefined;
 }
@@ -30,13 +35,9 @@ const standard: GuestTheme = {
 const luwi: GuestTheme = {
   key: 'luwi',
   wordmark: { name: 'luwi', subtitle: 'HOUSE COFFEE', accessibleName: 'Luwi House Coffee' },
-  cover: '/house.webp',
   title: { tr: 'Kahve molası', en: 'Coffee break' },
-  link: {
-    categoryId: 'sicak-kahveler',
-    label: { tr: 'Sıcak kahveleri keşfet', en: 'Explore hot coffees' },
-  },
-  selection: { tr: 'Luwi Seçkisi', en: 'Luwi Picks' },
+  selection: { tr: 'Luwi seçkisi', en: 'Luwi picks' },
+  latinWords: ['luwi'],
   featured: ['iced-latte', 'frambuazli-cheesecake', 'cappuccino', 'cevizli-brownie'],
   photoFor: imageFor,
 };

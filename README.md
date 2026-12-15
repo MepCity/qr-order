@@ -49,7 +49,7 @@ Takma adlar yalnız demo çıktısı ve testler içindir; adres rastgele QR anah
 
 Ataşehir kaynağı [Ataşehir QR menüsü](https://luwihouse.com/qr-menu-atasehir), 13 Aralık 2026: 20 kategori, 147 fiyatlı satır. Kadıköy kaynağı [Kadıköy QR menüsü](https://luwihouse.com/qr-menu), aynı tarih: 11 kategori, 117 satır; İngilizce adlar bizim çevirimizdir. İki şubede satılan ürün tek ürün kartıdır, fiyatı şube menüsündedir (ör. Espresso Ataşehir 100 ₺, Kadıköy 120 ₺). Vergi oranları (%10 yiyecek-içecek, %20 hediyelik) doğrulanmamış yer tutuculardır. Oda ve masa dağılımı, harcama kuralları ve ikinci işletme sentetiktir. İçecek veya burger seçimi henüz tanımlanmayan beş kampanya hem arayüzde hem API’de siparişe kapalıdır. Görsel, alerjen, stok ve fiyatlar işletmece teyit edilmeden yayınlanmamalı.
 
-Ürün görselleri yerel tasarım incelemesi için Luwi menüsünden alınmıştır. Güncel kapak görseli yapay zekâ ile oluşturulmuştur ve temsili bir kahve sahnesidir. Ürün kartlarında gerçek menü fotoğrafları kullanılır. Başka bir ürünü veya marka ürününü gösteren eşleşmeler kaldırıldı, bu ürünler görselsiz listelenir. Kaynak listesi `apps/storefront/photos.json` dosyasındadır. Yayın öncesi izinler doğrulanmalı ve her işletmenin kendi marka varlıkları kullanılmalıdır.
+Ürün görselleri yerel tasarım incelemesi için Luwi menüsünden alınmıştır. Ürün kartlarında gerçek menü fotoğrafları kullanılır. Başka bir ürünü veya marka ürününü gösteren eşleşmeler kaldırıldı, bu ürünler görselsiz listelenir. Kaynak listesi `apps/storefront/photos.json` dosyasındadır. Yayın öncesi izinler doğrulanmalı ve her işletmenin kendi marka varlıkları kullanılmalıdır.
 
 ## Sınırlar
 

@@ -42,11 +42,11 @@ const priceOf = (menu: ApiMenu, id: string) =>
   menu.sections.flatMap((section) => section.items).find((item) => item.id === id)!.priceMinor;
 
 for (const [browserLocale, cookie, lang, burger, category, point] of [
-  ['en-GB', undefined, 'en', 'Classic Burger', 'Iced Coffees', 'Indoor • Table 12'],
+  ['en-GB', undefined, 'en', 'CLASSIC BURGER', 'ICED COFFEES', 'INDOOR • TABLE 12'],
   // The branch has no German: its own language, Turkish.
-  ['de-DE', undefined, 'tr', 'Klasik Burger', 'Soğuk Kahveler', 'Salon • Masa 12'],
+  ['de-DE', undefined, 'tr', 'KLASİK BURGER', 'SOĞUK KAHVELER', 'SALON • MASA 12'],
   // The stored choice wins over the browser language.
-  ['tr-TR', 'en', 'en', 'Classic Burger', 'Iced Coffees', 'Indoor • Table 12'],
+  ['tr-TR', 'en', 'en', 'CLASSIC BURGER', 'ICED COFFEES', 'INDOOR • TABLE 12'],
 ] as const) {
   test(
     'Betik olmadan ilk HTML menüdür: ' + browserLocale + (cookie ? ' + seçim ' + cookie : ''),
@@ -117,7 +117,10 @@ test('Farklı noktalar ve işletmeler art arda veya aynı anda açılınca birbi
   // One after the other in the same tab.
   for (const [i, alias] of aliases.entries()) {
     await page.goto(at(alias));
-    await expect(page.getByTestId('point')).toHaveText(labels[i]!);
+    // The label is upper-cased for display; compare case-insensitively.
+    expect((await page.getByTestId('point').textContent())?.toLocaleLowerCase('tr')).toBe(
+      labels[i]!.toLocaleLowerCase('tr'),
+    );
     const venue = menus[i]!.brand.name + ' · ' + menus[i]!.branch.name;
     await expect(page).toHaveTitle(venue + ' · Menü');
   }
@@ -135,7 +138,7 @@ test('Farklı noktalar ve işletmeler art arda veya aynı anda açılınca birbi
   );
   for (const { i, html } of pages) {
     const shown = /data-testid="point"[^>]*>([^<]*)</.exec(html)?.[1];
-    expect(shown).toBe(labels[i]);
+    expect(shown?.toLocaleLowerCase('tr')).toBe(labels[i]!.toLocaleLowerCase('tr'));
     const venue = menus[i]!.brand.name + ' · ' + menus[i]!.branch.name;
     expect(html).toContain('<title>' + venue + ' · Menü</title>');
   }

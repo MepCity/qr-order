@@ -1,0 +1,122 @@
+.showcase {
+  position: relative;
+  overflow: hidden;
+  min-height: min(60vh, 420px);
+  background: var(--ink);
+  color: var(--paper);
+  display: grid;
+  place-items: center;
+  text-align: center;
+  padding: 36px 24px;
+}
+
+.showcaseImg {
+  position: absolute;
+  inset: -12% 0 0 0;
+  width: 100%;
+  height: 124%;
+  object-fit: cover;
+  filter: brightness(0.56);
+  will-change: transform;
+}
+
+.showcaseInner {
+  position: relative;
+  z-index: 1;
+  max-width: 640px;
+  padding: 0 8px;
+}
+
+.showcaseTag {
+  display: inline-block;
+  background: var(--accent);
+  color: var(--ink);
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 0.9375rem;
+  letter-spacing: 0.012em;
+  line-height: 1.08;
+  padding: 6px 12px;
+  border-radius: 3px;
+}
+
+.showcaseTitle {
+  font-family: var(--sans);
+  font-weight: 400;
+  font-size: clamp(2.5rem, 11vw, 5.25rem);
+  letter-spacing: 0.06em;
+  line-height: 1.02;
+  margin: 14px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.showcaseTitle b {
+  display: block;
+  font-weight: 700;
+}
+
+.showcaseCopy {
+  font-weight: 600;
+  font-size: 0.9375rem;
+  line-height: 1.45;
+  max-width: 34ch;
+  margin: 12px auto 0;
+}
+
+button.showcaseCta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  background: var(--accent-strong);
+  color: var(--paper);
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1.3125rem;
+  text-transform: uppercase;
+  letter-spacing: 0.012em;
+  line-height: 1.08;
+  padding: 12px 26px;
+  border-radius: 3px;
+  margin-top: 20px;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  button.showcaseCta {
+    transition:
+      transform 0.12s var(--ease),
+      background-color 0.2s var(--ease),
+      color 0.2s var(--ease);
+  }
+  button.showcaseCta:active {
+    transform: scale(0.96);
+  }
+  .showcaseInner > * {
+    opacity: 0;
+    transform: translateY(14px);
+    animation: showcaseIn 0.42s var(--ease) forwards;
+  }
+  .showcaseInner > *:nth-child(2) {
+    animation-delay: 0.08s;
+  }
+  .showcaseInner > *:nth-child(3) {
+    animation-delay: 0.16s;
+  }
+  .showcaseInner > *:nth-child(4) {
+    animation-delay: 0.24s;
+  }
+}
+
+@keyframes showcaseIn {
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (min-width: 900px) {
+  .showcase {
+    min-height: 440px;
+  }
+}

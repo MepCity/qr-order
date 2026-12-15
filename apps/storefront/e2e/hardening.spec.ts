@@ -455,7 +455,7 @@ test('Görseli olmayan ürün listede, pencerede ve sepette görselsiz düzgün 
   await page.goto(at('salon-12'));
   await page.getByTestId('search').fill('double espresso');
   const product = page.getByTestId('product-double-espresso');
-  await expect(product).toContainText('Double Espresso');
+  await expect(product).toContainText('DOUBLE ESPRESSO');
   await expect(product.locator('img')).toHaveCount(0);
   await page.screenshot({ path: info.outputPath('no-photo-list.png') });
   await product.click();

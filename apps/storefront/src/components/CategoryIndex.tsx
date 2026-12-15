@@ -29,6 +29,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type { I18n } from '../i18n';
+import { upperName, upperUi } from '../i18n/uppercase';
 import type { MenuData } from '../types';
 import s from '@qr/guest-theme/CategoryIndex.module.css';
 
@@ -36,6 +37,7 @@ interface Props {
   data: MenuData;
   i18n: I18n;
   active: string;
+  latinWords?: readonly string[] | undefined;
   onChoose: (id: string) => void;
 }
 
@@ -63,7 +65,7 @@ const icons: Record<string, LucideIcon> = {
   mesrubatlar: GlassWater,
 };
 
-export default function CategoryIndex({ data, i18n, active, onChoose }: Props) {
+export default function CategoryIndex({ data, i18n, active, latinWords, onChoose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   const uid = useId();
@@ -112,7 +114,7 @@ export default function CategoryIndex({ data, i18n, active, onChoose }: Props) {
               <X size={21} aria-hidden="true" />
             </button>
           </div>
-          <div className={s.grid} ref={grid}>
+          <div className={s.grid} ref={grid} data-scroll="">
             {categories.map(({ id, name: label }) => {
               const Icon = (Object.hasOwn(icons, id) ? icons[id] : undefined) ?? UtensilsCrossed;
               const count = id ? (counts.get(id) ?? 0) : data.items.length;
@@ -135,7 +137,7 @@ export default function CategoryIndex({ data, i18n, active, onChoose }: Props) {
                 >
                   <Icon size={21} strokeWidth={1.65} aria-hidden="true" />
                   <span className={s.text}>
-                    {label}
+                    {id ? upperName(label, i18n.locale, latinWords) : upperUi(label, i18n.ui)}
                     <small id={descId} lang={i18n.ui}>
                       {t('menu.categoryCount', { count })}
                     </small>

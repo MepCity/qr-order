@@ -64,10 +64,10 @@ test('Tarayıcı dili İngilizce ise menü İngilizce, desteklenmeyen dilde şub
   const page = await english.newPage();
   const requests = menuRequests(page, 'salon-12');
   await page.goto(at('salon-12'));
-  await expect(page.getByTestId('product-klasik-burger')).toContainText('Classic Burger');
+  await expect(page.getByTestId('product-klasik-burger')).toContainText('CLASSIC BURGER');
   await expect(html(page)).toHaveAttribute('lang', 'en');
   await expect(page.getByTestId('search')).toHaveAccessibleName('Search menu');
-  await expect(page.getByTestId('point')).toHaveText('Indoor • Table 12');
+  await expect(page.getByTestId('point')).toHaveText('INDOOR • TABLE 12');
   const select = page.getByTestId('language');
   await expect(select).toHaveValue('en');
   await expect(select.locator('option')).toHaveText(['Türkçe', 'English']);
@@ -79,10 +79,10 @@ test('Tarayıcı dili İngilizce ise menü İngilizce, desteklenmeyen dilde şub
   const german = await contextWith(browser, 'de-DE');
   const other = await german.newPage();
   await other.goto(at('salon-12'));
-  await expect(other.getByTestId('product-klasik-burger')).toContainText('Klasik Burger');
+  await expect(other.getByTestId('product-klasik-burger')).toContainText('KLASİK BURGER');
   await expect(html(other)).toHaveAttribute('lang', 'tr');
   await expect(other.getByTestId('search')).toHaveAccessibleName('Menüde ara');
-  await expect(other.getByTestId('point')).toHaveText('Salon • Masa 12');
+  await expect(other.getByTestId('point')).toHaveText('SALON • MASA 12');
   await german.close();
 });
 
@@ -98,7 +98,7 @@ test('Accept-Language yoksa tarayıcı dilleri kullanılır, seçim çereze yaz�
     (route) => route.continue({ headers: { ...route.request().headers(), 'accept-language': '' } }),
   );
   await page.goto(stack.origin + at('salon-12'));
-  await expect(page.getByTestId('product-klasik-burger')).toContainText('Classic Burger');
+  await expect(page.getByTestId('product-klasik-burger')).toContainText('CLASSIC BURGER');
   // The server really saw no language (Node's fetch adds `*` itself); the browser negotiated.
   expect(stack.menus(token('salon-12'))[0]?.headers['accept-language'] ?? '*').toBe('*');
   await expect(html(page)).toHaveAttribute('lang', 'en');
@@ -115,10 +115,10 @@ test('Açık dil seçimi yeniden yüklemede korunur ve tarayıcı dilinin önün
   await page.goto(at('salon-12'));
   await expect(html(page)).toHaveAttribute('lang', 'en');
   await switchLanguage(page, 'tr');
-  await expect(page.getByTestId('product-klasik-burger')).toContainText('Klasik Burger');
+  await expect(page.getByTestId('product-klasik-burger')).toContainText('KLASİK BURGER');
   const requests = menuRequests(page, 'salon-12');
   await page.reload();
-  await expect(page.getByTestId('product-klasik-burger')).toContainText('Klasik Burger');
+  await expect(page.getByTestId('product-klasik-burger')).toContainText('KLASİK BURGER');
   await expect(html(page)).toHaveAttribute('lang', 'tr');
   await expect(page.getByTestId('language')).toHaveValue('tr');
   // The server read the stored choice from the cookie; the browser asked for nothing.
@@ -152,20 +152,22 @@ test('Dil değişiminde sepet, kategori ve arama korunur, içerik o dilde yenide
   await page.getByTestId('search').fill('burger');
   await switchLanguage(page, 'en');
   await expect(page.getByTestId('search')).toHaveValue('burger');
-  await expect(page.getByTestId('product-klasik-burger')).toContainText('Classic Burger');
+  await expect(page.getByTestId('product-klasik-burger')).toContainText('CLASSIC BURGER');
   expect(requests).toEqual(['en']);
 
-  // The open category survives the switch, under its name in the new language.
+  // The active category survives the switch, under its name in the new language.
   await page.getByTestId('category-index').click();
   await page.getByTestId('category-soguk-kahveler').click();
-  const pressed = page.locator('nav button[aria-pressed="true"]');
-  await expect(pressed).toHaveText('Iced Coffees');
+  const current = page.locator('nav button[aria-current="true"]');
+  await expect(current).toHaveText('ICED COFFEES');
+  await expect(current).toHaveAccessibleName('Iced Coffees');
   await switchLanguage(page, 'tr');
-  await expect(pressed).toHaveText('Soğuk Kahveler');
+  await expect(current).toHaveText('SOĞUK KAHVELER');
+  await expect(current).toHaveAccessibleName('Soğuk Kahveler');
   // Every switch fetches the menu again, also back to a language shown before.
   await switchLanguage(page, 'en');
   expect(requests).toEqual(['en', 'tr', 'en']);
-  await expect(pressed).toHaveText('Iced Coffees');
+  await expect(current).toHaveText('ICED COFFEES');
 
   // The bag kept both lines and names them, options included, in the new language.
   await page.getByTestId('view-cart').click();
@@ -205,11 +207,14 @@ test('Fiyatlar menünün para birimiyle Intl üzerinden yazılır, dil listesi v
   await expect(page.getByTestId('point')).toHaveAttribute('lang', 'de');
   // The typed query is German; the control's name is the English interface text.
   await expect(page.getByTestId('search')).toHaveAttribute('lang', 'de');
-  const tabs = page.locator('nav button[aria-pressed]');
-  await expect(tabs.first()).toHaveText('All');
-  await expect(tabs.first().locator('[lang]')).toHaveCount(0);
-  await expect(tabs.nth(1).locator('[lang="de"]')).toHaveCount(1);
+  const tabs = page.locator('nav button[data-tab-id]');
+  await expect(tabs.first().locator('[lang="de"]')).toHaveCount(1);
   await expect(page.locator('h1')).toHaveAttribute('lang', 'en');
+  await expect(page.getByTestId('showcase').getByRole('heading', { level: 2 })).toHaveAttribute(
+    'lang',
+    'de',
+  );
+  await expect(page.getByTestId('showcase').locator('[lang="en"]').first()).toBeVisible();
   await page.getByTestId('category-index').click();
   await expect(page.getByTestId('category-all')).not.toHaveAttribute('lang', /./);
   await expect(page.getByTestId('category-soguk-kahveler')).toHaveAttribute('lang', 'de');

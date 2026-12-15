@@ -7,6 +7,7 @@ import type { GuestRoundDto } from './guestApi';
 import { receiptLabels } from './receiptLabels';
 import { OptionLine } from './ShoppingParts';
 import ops from './GuestOps.module.css';
+import cs from '@qr/guest-theme/CartSheet.module.css';
 import s from '@qr/guest-theme/Shopping.module.css';
 
 /** The lines of a receipt, struck through where staff voided them since. */
@@ -30,7 +31,7 @@ export function ReceiptLines({
         const labels = receiptLabels(line, products.get(line.productId), data);
         const voided = liveRound?.lines[i]?.voided === true;
         return (
-          <div key={i + ':' + line.productId} className={s.summary}>
+          <div key={i + ':' + line.productId} className={cs.summary}>
             <div className={s.spread}>
               <strong className={voided ? ops.voidedLine : undefined}>
                 {i18n.number(line.quantity)}&nbsp;×&nbsp;

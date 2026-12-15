@@ -25,7 +25,7 @@ Misafir menüyü kendi dilinde görmeli, dili değiştirince sepeti, açık kate
 
 - İçerik dili menünün dilidir (`locale`). Arayüz kataloğu ondan çözülür: tam etiket, sonra ana dil, sonra İngilizce (`tr-CY` → `tr`, `de` → `en`).
 - `<html lang>` içerik dilidir. Menü, kategori dizini, sepet ve ürün penceresinin kapsayıcıları arayüz kataloğunun dilini (`lang={i18n.ui}`), içlerindeki içerik düğümleri (ürün, kategori, seçenek adları, nokta etiketi, ürün penceresi başlığı) içerik dilini taşır. Almanca menüde İngilizce arayüz böylece doğru işaretlenir; diller aynıysa öznitelikler aynı değeri tekrarlar.
-- Marka metni (`@qr/guest-theme`) hangi dilde seçildiyse o dille işaretlenir: Almanca menüde İngilizce kapak başlığı `lang="en"` alır. Şube adı şubenin varsayılan diliyle işaretlenir.
+- Marka metni (`@qr/guest-theme`) hangi dilde seçildiyse o dille işaretlenir: Almanca menüde İngilizce görünmez sayfa başlığı ve vitrin etiketi `lang="en"` alır. Şube adı şubenin varsayılan diliyle işaretlenir.
 - Fişte şube dilinde saklanmış adlar şube diliyle işaretlenir. Seçenek satırı ("Grup: Seçenek (+fiyat)") katalog iletisinden parçalar halinde kurulur (`i18n.parts`); adlar kendi `lang` değerini korur.
 - Arama kutusuna yazılan metin içerik dilindedir (`input lang`); kutunun adı gizli bir arayüz metninden gelir (`aria-labelledby`). Yer tutucu metin girdinin dilini paylaşır, DOM ayrı bir dil vermeye izin vermez.
 - Arayüz iletisinin içine gömülü adlar (ör. "Seçim gerekli: A ve B", `aria-label` içindeki ürün adı) ayrı işaretlenemez; ileti arayüz dilinde okunur.

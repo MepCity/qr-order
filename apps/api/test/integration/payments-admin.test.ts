@@ -176,7 +176,14 @@ describe('payments API — staff routes', () => {
     expect(manReplay.data.id).toBe(man1.data.id);
 
     // Day report JSON + CSV (both Accept: text/csv and .csv).
-    const today = p1.data.createdAt.slice(0, 10);
+    // The branch's business day (05:00 rule), not the UTC date: they differ before 05:00 local.
+    const dayRow = await owned(
+      api,
+      tA.fx.tenant,
+      'SELECT business_day(now(), time_zone)::text AS day FROM branches WHERE id = $1',
+      [tA.fx.branchId],
+    );
+    const today = dayRow.rows[0].day as string;
     const jsonRep = await adminCall(
       api,
       'GET',

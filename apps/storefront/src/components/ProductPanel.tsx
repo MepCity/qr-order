@@ -2,13 +2,15 @@
 import type { RefObject } from 'react';
 import { ArrowLeft, MapPin } from 'lucide-react';
 import { guestTheme } from '@qr/guest-theme';
+import ps from '@qr/guest-theme/ProductSheet.module.css';
+import s from '@qr/guest-theme/Shopping.module.css';
 import type { I18n } from '../i18n';
+import { upperName } from '../i18n/uppercase';
 import type { MenuData, Product } from '../types';
 import OptionPicker from './OptionPicker';
 import { missingGroups, toSelections, unitPrice, type Picks } from './options';
 import type { ShoppingState } from './shoppingState';
 import { CloseSheetButton, NoteField, Stepper } from './ShoppingParts';
-import s from '@qr/guest-theme/Shopping.module.css';
 
 export interface ProductPanelProps {
   item: Product;
@@ -46,41 +48,69 @@ export default function ProductPanel({
 }: ProductPanelProps) {
   const { t, money: price } = i18n;
   const { editing, qty, note, refused, refusedChoices, showMissing, busy } = draft;
-  const photo = guestTheme(data.brand).photoFor(item.id);
+  const theme = guestTheme(data.brand);
+  const photo = theme.photoFor(item.id);
   const missing = missingGroups(item.optionGroups, picks);
   const unitMinor = unitPrice(item, toSelections(item.optionGroups, picks));
+  const rawCopy = theme.showcaseCopy?.[item.id];
+  const copy = rawCopy ? i18n.pick(rawCopy) : undefined;
+
   return (
     <>
-      <div className={s.top}>
+      <div className={`${s.top} ${s.topCompact}`}>
         {editing !== undefined ? (
-          <button className={s.back} onClick={onBack}>
+          <button type="button" className={s.back} onClick={onBack}>
             <ArrowLeft size={17} />
             {t('bag.back')}
           </button>
         ) : (
           <span lang={i18n.locale}>
-            <MapPin size={15} />
+            <MapPin size={15} aria-hidden="true" />
             {data.point}
           </span>
         )}
         <CloseSheetButton busy={busy} i18n={i18n} onClose={onClose} />
       </div>
-      <div className={s.scroll} data-scroll="">
-        {photo && <img className={s.hero} src={photo} alt="" />}
-        <h2 id="shopping-title" tabIndex={-1} ref={headingRef} lang={i18n.locale}>
-          {item.name}
-        </h2>
-        <div className={s.meta}>{price(item.priceMinor)}</div>
-        {item.optionGroups.length > 0 && (
-          <p className={s.unitPrice} aria-live="polite" data-testid="item-price">
-            {t('product.unitPrice', { price: price(unitMinor) })}
-          </p>
-        )}
+      <div className={`${s.scroll} ${s.scrollFlush}`} data-scroll="">
+        <div className={ps.productHead}>
+          {photo && (
+            <img
+              className={ps.hero}
+              src={photo}
+              width={230}
+              height={230}
+              alt=""
+              draggable={false}
+            />
+          )}
+          {item.optionGroups.length > 0 && (
+            <small className={ps.kicker} lang={i18n.ui}>
+              {t('product.customizeLabel')}
+            </small>
+          )}
+          <h2
+            id="shopping-title"
+            tabIndex={-1}
+            ref={headingRef}
+            lang={i18n.locale}
+            aria-label={item.name}
+          >
+            {upperName(item.name, i18n.locale, theme.latinWords)}
+          </h2>
+          {copy?.text && <p lang={copy.lang}>{copy.text}</p>}
+          <div className={s.meta}>{price(item.priceMinor)}</div>
+          {item.optionGroups.length > 0 && (
+            <p className={ps.unitPrice} aria-live="polite" data-testid="item-price">
+              {t('product.unitPrice', { price: price(unitMinor) })}
+            </p>
+          )}
+        </div>
         {item.optionGroups.length > 0 && (
           <OptionPicker
             groups={item.optionGroups}
             picks={picks}
             onChange={onPicksChange}
+            latinWords={theme.latinWords}
             i18n={i18n}
             disabled={frozen || !item.available}
             refused={refused}
@@ -88,19 +118,26 @@ export default function ProductPanel({
             showMissing={showMissing}
           />
         )}
-        <NoteField
-          isItem
-          value={note}
-          notesEnabled={data.notes}
-          frozen={frozen}
-          i18n={i18n}
-          onChange={onNoteChange}
-        />
-        {!item.available && <p className={s.warning}>{t('product.soldOutNow')}</p>}
+        <div className={ps.padBlock}>
+          <NoteField
+            isItem
+            value={note}
+            notesEnabled={data.notes}
+            frozen={frozen}
+            i18n={i18n}
+            onChange={onNoteChange}
+          />
+          {!item.available && <p className={s.warning}>{t('product.soldOutNow')}</p>}
+        </div>
       </div>
       <div className={s.footer}>
         {item.available && missing.length > 0 && (
-          <p className={s.missing} id="missing-options" role="status" data-testid="missing-options">
+          <p
+            className={ps.missing}
+            id="missing-options"
+            role="status"
+            data-testid="missing-options"
+          >
             {t(showMissing ? 'product.chooseBeforeAdding' : 'product.choose', {
               groups: i18n.list(missing.map((group) => group.name)),
             })}
@@ -111,10 +148,12 @@ export default function ProductPanel({
             value={qty}
             onChange={onQtyChange}
             label={t('product.quantity')}
+            large
             frozen={frozen}
             i18n={i18n}
           />
           <button
+            type="button"
             className={s.primary}
             data-testid="add-item"
             disabled={!item.available || frozen}
@@ -123,7 +162,7 @@ export default function ProductPanel({
             aria-describedby={item.available && missing.length ? 'missing-options' : undefined}
             onClick={onSave}
           >
-            {editing !== undefined ? t('product.update') : t('product.add')}
+            <span>{editing !== undefined ? t('product.update') : t('product.add')}</span>
             <b>{price(unitMinor * qty)}</b>
           </button>
         </div>

@@ -13,10 +13,26 @@ async function checkText(page: Page, selector: string, stage: string) {
     for (const group of groups) {
       const fragments: { text: string; rect: DOMRect; node: Node }[] = [];
       const walker = document.createTreeWalker(group, NodeFilter.SHOW_TEXT);
+      const isVisuallyHidden = (el: Element | null) => {
+        for (let cur = el; cur; cur = cur.parentElement) {
+          const style = getComputedStyle(cur);
+          if (style.clipPath === 'inset(50%)') return true;
+          const box = cur.getBoundingClientRect();
+          if (style.overflow === 'hidden' && box.width <= 1 && box.height <= 1) return true;
+          if (cur === group) break;
+        }
+        return false;
+      };
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         const text = node.textContent?.trim();
         const parent = node.parentElement;
-        if (!text || !parent || parent.closest('svg,textarea,[aria-hidden=true]')) continue;
+        if (
+          !text ||
+          !parent ||
+          parent.closest('svg,textarea,[aria-hidden=true]') ||
+          isVisuallyHidden(parent)
+        )
+          continue;
         const range = document.createRange();
         range.selectNodeContents(node);
         for (const rect of range.getClientRects()) {
@@ -86,18 +102,38 @@ for (const lang of ['tr', 'en']) {
         await expect(page.locator('html')).toHaveAttribute('lang', lang);
         const verify = (tag: string, roots = 'dialog[open]') =>
           checkText(page, roots, width + 'px · ' + tag);
-        await verify('menu', 'header, h1, main h2, article, nav button[aria-pressed]');
-        const clipped = await page.locator('nav button[aria-pressed]').evaluateAll((buttons) =>
-          buttons
-            .filter((button) => {
-              const r = button.getBoundingClientRect();
-              const rail = button.parentElement!.getBoundingClientRect();
-              const visible = Math.min(r.right, rail.right) - Math.max(r.left, rail.left);
-              return visible > 1 && visible < r.width - 1;
-            })
-            .map((button) => button.textContent),
+        await verify(
+          'menu',
+          'header, [data-testid="showcase"], main h2, article, nav button[data-tab-id]',
         );
-        expect(clipped).toEqual([]);
+        const tabIds = await page
+          .locator('nav button[data-tab-id]')
+          .evaluateAll((buttons) => buttons.map((b) => b.getAttribute('data-tab-id') ?? ''));
+        expect(tabIds.length).toBeGreaterThan(1);
+        for (const id of tabIds) {
+          const tab = page.locator(`nav button[data-tab-id="${id}"]`);
+          await tab.click();
+          await expect(tab).toHaveAttribute('aria-current', 'true');
+          await expect
+            .poll(() =>
+              page.evaluate((currentId) => {
+                const rail = document.querySelector('nav:has(button[data-tab-id])');
+                const current = rail?.querySelector<HTMLElement>(
+                  `button[data-tab-id="${currentId}"]`,
+                );
+                if (!rail || !current) return false;
+                const railBox = rail.getBoundingClientRect();
+                const tabBox = current.getBoundingClientRect();
+                const inside =
+                  tabBox.left >= railBox.left - 1 &&
+                  tabBox.right <= railBox.right + 1 &&
+                  tabBox.top >= railBox.top - 1 &&
+                  tabBox.bottom <= railBox.bottom + 1;
+                return inside && document.documentElement.scrollWidth <= window.innerWidth;
+              }, id),
+            )
+            .toBe(true);
+        }
         await page.getByTestId('category-index').click();
         await expect(page.getByTestId('category-soguk-kahveler')).toBeVisible();
         await verify('categories');

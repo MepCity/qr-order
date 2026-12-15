@@ -20,6 +20,7 @@ import type { LineState } from './lineState';
 import { chosenLabels } from './options';
 import { UNVERIFIED, type Problem } from './submission';
 import { CloseSheetButton, NoteField, OptionLine, Stepper } from './ShoppingParts';
+import cs from '@qr/guest-theme/CartSheet.module.css';
 import s from '@qr/guest-theme/Shopping.module.css';
 
 const methodIcons = {
@@ -118,7 +119,7 @@ export default function CartPanel({
         {receipt && (
           <button
             type="button"
-            className={s.lastReceipt}
+            className={cs.lastReceipt}
             data-testid="last-receipt"
             disabled={busy}
             onClick={onOpenReceipt}
@@ -130,7 +131,7 @@ export default function CartPanel({
           </button>
         )}
         {!lines.length ? (
-          <div className={s.empty}>
+          <div className={cs.empty}>
             <ShoppingBag size={34} />
             <p>{t('bag.empty')}</p>
           </div>
@@ -152,18 +153,18 @@ export default function CartPanel({
               return (
                 <div
                   key={lineKey(line)}
-                  className={s.line}
+                  className={cs.line}
                   data-testid={'line-' + line.productId}
                   data-issue={pending || state.kind === 'ok' ? undefined : state.kind}
                 >
                   {img ? (
-                    <img className={s.thumb} src={img} alt="" />
+                    <img className={cs.thumb} src={img} alt="" />
                   ) : (
-                    <span className={s.thumb}>
+                    <span className={cs.thumb}>
                       <Coffee size={21} />
                     </span>
                   )}
-                  <div className={s.body}>
+                  <div className={cs.body}>
                     <div className={s.spread}>
                       <strong lang={p ? i18n.locale : undefined}>{label}</strong>
                       <b>{price(line.expectedUnitMinor * line.quantity)}</b>
@@ -202,10 +203,10 @@ export default function CartPanel({
                           {t('bag.lineNewPrice', { price: price(state.currentUnitMinor) })}
                         </span>
                       ) : null)}
-                    <div className={s.spread}>
+                    <div className={`${s.spread} ${cs.lineActions}`}>
                       {p && (
                         <button
-                          className={s.edit}
+                          className={cs.edit}
                           disabled={frozen || state.kind === 'unavailable'}
                           onClick={() => onEditLine(p, i)}
                           data-testid="edit-line"
@@ -241,7 +242,7 @@ export default function CartPanel({
                 {t('bag.orderNoteRefused')}
               </p>
             )}
-            <fieldset ref={paymentGroup} className={s.payments} disabled={frozen}>
+            <fieldset ref={paymentGroup} className={cs.payments} disabled={frozen}>
               <legend>{t('payment.legend')}</legend>
               {(pending ? [pending.body.payment] : data.policy.methods).map((m) => {
                 const Icon = methodIcons[m];
@@ -267,7 +268,7 @@ export default function CartPanel({
       <div className={s.footer}>
         {lines.length > 0 ? (
           <>
-            {demo && <p className={s.demoNotice}>{t('bag.demo')}</p>}
+            {demo && <p className={cs.demoNotice}>{t('bag.demo')}</p>}
             {problem && (
               <p className={s.warning} role="alert" data-testid="order-problem">
                 {t(`problem.${problem}`)}

@@ -1,0 +1,189 @@
+.options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.optionGroup {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.optionBand {
+  display: block;
+  width: 100%;
+  padding: 16px 20px 14px;
+  background: var(--band);
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  margin-top: -1px;
+}
+
+.optionBandInner {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.optionBandName {
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1.375rem;
+  letter-spacing: 0.012em;
+  line-height: 1.1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.requiredBadge {
+  font-style: normal;
+  font-family: var(--sans);
+  font-weight: 700;
+  font-size: 0.78125rem;
+  color: var(--accent-strong);
+}
+
+.ruleBadge {
+  font-family: var(--sans);
+  font-weight: 700;
+  font-size: 0.78125rem;
+  color: color-mix(in srgb, var(--ink) 76%, var(--band));
+}
+
+.count {
+  margin: 0;
+  padding: 8px 20px 4px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.optionError {
+  margin: 0;
+  padding: 8px 20px;
+  color: var(--danger);
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
+.choice {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  min-height: 68px;
+  padding: 12px 18px 12px 20px;
+  width: 100%;
+  column-gap: 12px;
+  row-gap: 2px;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.choice input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  margin: 0;
+  cursor: pointer;
+}
+
+.choice input:disabled {
+  cursor: not-allowed;
+}
+
+.choiceTitle {
+  grid-column: 1;
+  display: block;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--sans);
+  font-weight: 700;
+  font-size: 1rem;
+  line-height: 1.25;
+}
+
+.choiceSub {
+  grid-column: 1;
+  display: block;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--sans);
+  font-weight: 700;
+  font-size: 0.84375rem;
+  color: color-mix(in srgb, var(--ink) 76%, var(--band));
+  font-variant-numeric: tabular-nums;
+}
+
+.choiceCheck {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  width: 30px;
+  height: 30px;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+}
+
+.choiceCheck::after {
+  content: '';
+  width: 11px;
+  height: 6px;
+  border-left: 2.5px solid var(--paper);
+  border-bottom: 2.5px solid var(--paper);
+  transform: rotate(-45deg) translate(1px, -1px) scale(0);
+}
+
+.choice:has(input:checked) {
+  background: var(--accent-soft);
+}
+
+.choice:has(input:checked) .choiceCheck {
+  background: var(--ink);
+  transform: scale(1.06);
+}
+
+.choice:has(input:checked) .choiceCheck::after {
+  transform: rotate(-45deg) translate(1px, -1px) scale(1);
+}
+
+.choice:has(input:focus-visible) {
+  outline: 3px solid var(--accent-strong);
+  outline-offset: -3px;
+}
+
+.choice:has(input:disabled) {
+  cursor: not-allowed;
+  background: var(--band);
+  color: color-mix(in srgb, var(--ink) 76%, var(--band));
+}
+
+.choice:has(input:disabled) .choiceCheck {
+  border-color: var(--line);
+}
+
+.optionGroup[data-missing] .requiredBadge {
+  color: var(--danger);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .choice {
+    transition: background-color 0.2s var(--ease);
+  }
+  .choiceCheck {
+    transition:
+      background-color 0.2s var(--ease),
+      transform 0.25s var(--ease);
+  }
+  .choiceCheck::after {
+    transition: transform 0.25s var(--ease);
+  }
+}

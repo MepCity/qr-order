@@ -1,0 +1,199 @@
+.note {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 18px 0 4px;
+  gap: 8px;
+  font-weight: 700;
+  font-size: 0.875rem;
+}
+
+.note span {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.note small {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+.note textarea {
+  display: block;
+  width: 100%;
+  font-weight: 500;
+  resize: vertical;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  min-height: 76px;
+  max-height: 165px;
+  font-size: 1rem;
+  line-height: 1.4;
+  background: var(--paper);
+  border-radius: 3px;
+  padding: 12px;
+  border: 1px solid var(--line);
+}
+
+.note textarea::placeholder {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.stepper {
+  display: inline-flex;
+  align-items: center;
+  border: 2px solid var(--ink);
+  border-radius: 3px;
+  background: var(--paper);
+  color: var(--ink);
+  flex-shrink: 0;
+}
+
+.stepper button {
+  width: 44px;
+  height: 44px;
+  border-radius: 0;
+}
+
+.stepperLarge {
+  height: 58px;
+  min-width: 124px;
+}
+
+.stepperLarge button {
+  width: 44px;
+  height: 54px;
+}
+
+.stepper span {
+  min-width: 28px;
+  text-align: center;
+  font-family: var(--display);
+  font-size: 1.375rem;
+  font-weight: 700;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.toast {
+  position: fixed;
+  inset-inline: 0;
+  bottom: calc(80px + env(safe-area-inset-bottom));
+  z-index: 26;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-inline: auto;
+  width: min(calc(100% - 24px), 440px);
+  border: 2px solid var(--ink);
+  border-radius: 3px;
+  background: var(--paper);
+  padding: 8px 10px 8px 14px;
+  color: var(--ink);
+  pointer-events: none;
+}
+
+.tick {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  color: var(--ink);
+  background: var(--accent);
+  flex: none;
+}
+
+.addedName {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  font-size: 0.875rem;
+  line-height: 1.35;
+}
+
+.addedName strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.addedName small {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.toast button {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  gap: 5px;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1rem;
+  text-transform: uppercase;
+  letter-spacing: 0.012em;
+  background: transparent;
+  color: var(--accent-strong);
+  padding: 0 10px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 3px;
+  margin-left: auto;
+}
+
+@media (hover: hover) {
+  .stepper button:enabled:hover,
+  .toast button:hover {
+    background: var(--band);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .toast {
+    animation: toastIn 0.22s var(--ease);
+  }
+}
+
+@keyframes toastIn {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (min-width: 900px) {
+  .toast {
+    left: auto;
+    right: 32px;
+    bottom: 102px;
+    width: 360px;
+    margin-inline: 0;
+  }
+}
+
+@media (max-width: 365px) {
+  .stepperLarge {
+    min-width: 116px;
+  }
+  .stepperLarge button {
+    width: 44px;
+  }
+}

@@ -1,0 +1,245 @@
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--paper);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: var(--header-h, 56px);
+  padding: 0 16px;
+  border-bottom: 1px solid transparent;
+}
+
+.headerScrolled {
+  border-bottom-color: var(--line);
+}
+
+.brandWrap {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.brand svg {
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  color: var(--accent);
+  transform-origin: left center;
+}
+
+.headerScrolled .brand svg {
+  transform: scale(0.85);
+}
+
+.brand > span {
+  display: grid;
+  min-width: 0;
+}
+
+.brand b {
+  font-family: var(--sans);
+  font-weight: 700;
+  font-size: 1.5rem;
+  letter-spacing: -0.05em;
+  line-height: 1.02;
+}
+
+.brand small {
+  display: block;
+  font-size: 0.53125rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  line-height: 1.2;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.venueName {
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1.375rem;
+  letter-spacing: 0.012em;
+  line-height: 1.1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pointWrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.point {
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1.0625rem;
+  letter-spacing: 0.012em;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.demoTag {
+  flex-shrink: 0;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 2px 5px;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--muted);
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+button.cartBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 2px solid var(--ink);
+  border-radius: 3px;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1rem;
+  letter-spacing: 0.012em;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.language {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 2px solid var(--ink);
+  border-radius: 3px;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1rem;
+  letter-spacing: 0.012em;
+  line-height: 1.1;
+  cursor: pointer;
+}
+
+.language select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  font-size: 1rem;
+}
+
+.language:has(select:focus-visible) {
+  outline: 3px solid var(--accent-strong);
+  outline-offset: 2px;
+}
+
+.language[data-busy] {
+  opacity: 0.55;
+  cursor: progress;
+}
+
+@media (hover: hover) {
+  button.cartBtn:hover,
+  .language:hover {
+    background: var(--band);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .header {
+    transition: border-color 0.2s var(--ease);
+  }
+  .brand svg {
+    transition: transform 0.2s var(--ease);
+  }
+  button.cartBtn,
+  .language {
+    transition:
+      transform 0.12s var(--ease),
+      background-color 0.2s var(--ease),
+      color 0.2s var(--ease);
+  }
+  button.cartBtn:active {
+    transform: scale(0.96);
+  }
+}
+
+@media (max-width: 420px) {
+  .header {
+    gap: 6px;
+    padding-inline: 10px;
+  }
+  .brand {
+    gap: 6px;
+  }
+  .brand svg {
+    width: 32px;
+    height: 32px;
+  }
+  .brand b {
+    font-size: 1.25rem;
+  }
+  .brand small {
+    font-size: 0.4375rem;
+    letter-spacing: 0.08em;
+  }
+  .demoTag {
+    display: none;
+  }
+  .point {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 0.875rem;
+    line-height: 1.05;
+  }
+  .headerActions {
+    gap: 6px;
+  }
+  button.cartBtn,
+  .language {
+    padding: 0 6px;
+  }
+}
+
+@media (min-width: 900px) {
+  .header {
+    padding-inline: max(32px, calc(50vw - 600px));
+  }
+}

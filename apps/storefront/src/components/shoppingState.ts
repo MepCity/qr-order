@@ -1,8 +1,18 @@
 import type { Product } from '../types';
-import { lineKey, makeItem, sameLine, type Addition, type Cart, type CartItem } from './cart';
+import {
+  lineKey,
+  makeItem,
+  sameLine,
+  setCartLineQuantity,
+  type Addition,
+  type Cart,
+  type CartItem,
+} from './cart';
 import type { LineState } from './lineState';
 import { picksFrom, type Picks, type Selection } from './options';
 import { issuesByLine, type LineIssue, type Problem } from './submission';
+
+export { setCartLineQuantity };
 
 export type Panel = 'cart' | 'product' | 'receipt' | 'orders' | 'bill' | null;
 
@@ -104,6 +114,15 @@ export function productQuantities(lines: readonly CartItem[]): ReadonlyMap<strin
   return counts;
 }
 
+/** Products with a plain line (no options, empty line note), which the row's "−" can decrement. */
+export function productsWithPlainLine(lines: readonly CartItem[]): ReadonlySet<string> {
+  return new Set(
+    lines
+      .filter((line) => line.selections.length === 0 && line.note === '')
+      .map((line) => line.productId),
+  );
+}
+
 export function replaceCartLine(
   cart: Cart,
   index: number,
@@ -118,14 +137,6 @@ export function replaceCartLine(
       i === index ? sameLine(line, makeItem(product, qty, note, selections)) : line,
     ),
   };
-}
-
-export function setCartLineQuantity(cart: Cart, index: number, quantity: number): Cart {
-  const items =
-    quantity === 0
-      ? cart.items.filter((_, i) => i !== index)
-      : cart.items.map((l, i) => (i === index ? sameLine(l, { ...l, quantity }) : l));
-  return { ...cart, items, note: items.length ? cart.note : '' };
 }
 
 export function acceptCartPrices(cart: Cart, states: readonly LineState[]): Cart {

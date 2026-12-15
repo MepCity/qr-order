@@ -16,6 +16,7 @@ import { CloseSheetButton } from './ShoppingParts';
 import type { GuestBillState } from './useGuestBill';
 import { WithdrawControl } from './WithdrawControl';
 import ops from './GuestOps.module.css';
+import cs from '@qr/guest-theme/CartSheet.module.css';
 import s from '@qr/guest-theme/Shopping.module.css';
 
 export interface ReceiptPanelProps {
@@ -77,12 +78,12 @@ export default function ReceiptPanel({
         <CloseSheetButton busy={busy} i18n={i18n} onClose={onClose} />
       </div>
       <div className={s.scroll} data-scroll="">
-        <CircleCheck className={s.check} size={42} strokeWidth={1.5} />
+        <CircleCheck className={cs.check} size={42} strokeWidth={1.5} />
         <h2 id="shopping-title" tabIndex={-1} ref={headingRef}>
           {hasLines ? t('receipt.last') : t('receipt.recorded')}
         </h2>
-        <section data-testid="receipt" className={s.receipt}>
-          <div className={s.meta}>
+        <section data-testid="receipt">
+          <div className={`${s.meta} ${cs.receiptMeta}`}>
             <span>#{receipt.id.slice(0, 8).toUpperCase()}</span>
             {liveRound?.number !== undefined && liveRound.number !== null && (
               <span data-testid="receipt-round-number">
@@ -93,14 +94,18 @@ export default function ReceiptPanel({
             {t(`payment.${receipt.method}`)}
           </div>
           {liveRound ? (
-            <p className={s.state} data-testid="receipt-live-status" data-status={liveRound.status}>
+            <p
+              className={cs.state}
+              data-testid="receipt-live-status"
+              data-status={liveRound.status}
+            >
               {/* While it waits, say what it waits for (staff, payment, reception). */}
               {liveRound.status === 'PENDING' && receipt.state.startsWith('AWAITING_')
                 ? t(`receipt.${receipt.state}`)
                 : t(`orders.status.${liveRound.status}`)}
             </p>
           ) : (
-            <p className={s.state} data-testid="receipt-initial-status">
+            <p className={cs.state} data-testid="receipt-initial-status">
               {t(`receipt.${receipt.state}`)}
             </p>
           )}
@@ -127,7 +132,7 @@ export default function ReceiptPanel({
             i18n={i18n}
           />
           {receipt.note && <p className={s.lineNote}>{receipt.note}</p>}
-          <div className={s.spread}>
+          <div className={`${s.spread} ${cs.receiptTotal}`}>
             <strong>
               {liveRound && liveRound.voidedMinor > 0 ? t('orders.netTotal') : t('receipt.total')}
             </strong>
@@ -161,7 +166,7 @@ export default function ReceiptPanel({
               onWithdraw={onWithdraw}
             />
           )}
-          {data.mode === 'DEMO' && <p className={s.disclaimer}>{t('receipt.demo')}</p>}
+          {data.mode === 'DEMO' && <p className={cs.disclaimer}>{t('receipt.demo')}</p>}
         </section>
       </div>
       <div className={s.footer}>

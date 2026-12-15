@@ -29,19 +29,20 @@ export function indexMenu(data: MenuData) {
   const picks = theme.featured
     .map((id) => byId.get(id))
     .filter((p): p is Product => !!p?.available && !!theme.photoFor(p.id));
-  const promoted = new Set(picks);
+  const showcaseFeatured = picks.length > 0;
+  const showcase =
+    picks[0] ??
+    data.items.find((p) => p.available && !!theme.photoFor(p.id)) ??
+    data.items.find((p) => p.available);
   function select(categoryId: string, term: string) {
-    const home = !term && !categoryId;
     const sections = [];
     for (const group of groups) {
       if (categoryId && group.category.id !== categoryId) continue;
       const all = group.terms.includes(term);
-      const items = group.products.filter(
-        (item) => !(home && promoted.has(item)) && (all || search.get(item)?.includes(term)),
-      );
+      const items = group.products.filter((item) => all || search.get(item)?.includes(term));
       if (items.length) sections.push({ category: group.category, items });
     }
-    return { featured: home ? picks : [], sections };
+    return { sections };
   }
-  return { theme, categories, select };
+  return { theme, categories, showcase, showcaseFeatured, select };
 }

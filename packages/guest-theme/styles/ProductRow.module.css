@@ -1,0 +1,239 @@
+.row {
+  display: flex;
+  align-items: center;
+  min-height: 108px;
+  border-bottom: 1px solid var(--line);
+  position: relative;
+}
+
+button.rowButton {
+  flex: 1;
+  min-width: 0;
+  min-height: 108px;
+  display: flex;
+  align-items: center;
+  text-align: left;
+}
+
+button.rowButton[data-unavailable] {
+  opacity: 0.6;
+  cursor: default;
+}
+
+button.rowButton:active {
+  background: var(--selected);
+}
+
+button.rowButton:focus-visible {
+  outline-offset: -3px;
+}
+
+.photo {
+  flex: 0 0 116px;
+  height: 108px;
+  overflow: hidden;
+  position: relative;
+}
+
+.photo img {
+  position: absolute;
+  left: -28px;
+  top: -18px;
+  width: 146px;
+  height: 146px;
+  object-fit: cover;
+  mix-blend-mode: multiply;
+  filter: brightness(1.07) contrast(1.1);
+}
+
+.info {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 8px 12px 6px;
+}
+
+.infoNoPhoto {
+  padding-left: 18px;
+}
+
+.productName {
+  display: block;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1.375rem;
+  letter-spacing: 0.012em;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+
+.priceLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin-top: 6px;
+}
+
+.price {
+  font-weight: 700;
+  font-size: 0.90625rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.inBag {
+  font-style: normal;
+  font-weight: 700;
+  font-size: 0.875rem;
+  color: var(--accent-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Row quantity stepper */
+.control {
+  margin-right: 14px;
+  height: 48px;
+  min-width: 48px;
+  border: 2px solid var(--ink);
+  border-radius: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.controlFilled {
+  background: var(--ink);
+  color: var(--paper);
+  min-width: 120px;
+}
+
+button.ctrlBtn {
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
+  display: grid;
+  place-items: center;
+  font-size: 1.5rem;
+  line-height: 1;
+  text-align: center;
+}
+
+button.ctrlBtn:focus-visible {
+  outline-offset: -3px;
+}
+
+.ctrlQty {
+  display: none;
+  flex: 1;
+  min-width: 24px;
+  text-align: center;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1.3125rem;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.controlFilled .ctrlQty {
+  display: block;
+}
+
+.sold {
+  margin-right: 14px;
+  flex-shrink: 0;
+  font-weight: 700;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+@media (hover: hover) {
+  .row:hover .photo img {
+    transform: scale(1.06) rotate(-2deg);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .photo img {
+    transition: transform 0.42s var(--ease);
+  }
+  button.rowButton {
+    transition: background-color 0.15s var(--ease);
+  }
+  .control {
+    transition:
+      background-color 0.2s var(--ease),
+      min-width 0.28s var(--ease);
+  }
+  button.ctrlBtn {
+    transition:
+      transform 0.12s var(--ease),
+      background-color 0.2s var(--ease),
+      color 0.2s var(--ease);
+  }
+  button.ctrlBtn:active {
+    transform: scale(0.96);
+  }
+  .qtyHopA {
+    animation: hopA 0.28s var(--ease);
+  }
+  .qtyHopB {
+    animation: hopB 0.28s var(--ease);
+  }
+}
+
+@keyframes hopA {
+  40% {
+    transform: translateY(-5px);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes hopB {
+  40% {
+    transform: translateY(-5px);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+@media (max-width: 420px) {
+  .photo {
+    flex: 0 0 96px;
+    height: 104px;
+  }
+  .photo img {
+    left: -24px;
+    top: -16px;
+    width: 126px;
+    height: 126px;
+  }
+  .control {
+    margin-right: 10px;
+  }
+}
+
+@media (min-width: 900px) {
+  .row,
+  button.rowButton {
+    min-height: 132px;
+  }
+  .photo {
+    flex-basis: 150px;
+    height: 132px;
+  }
+  .photo img {
+    width: 178px;
+    height: 178px;
+    left: -24px;
+    top: -22px;
+  }
+  .infoNoPhoto {
+    padding-left: 4px;
+  }
+}

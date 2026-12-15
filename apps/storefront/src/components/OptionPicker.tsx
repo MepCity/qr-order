@@ -1,14 +1,16 @@
 'use client';
 import { useId } from 'react';
+import s from '@qr/guest-theme/OptionPicker.module.css';
 import type { I18n } from '../i18n';
+import { upperName } from '../i18n/uppercase';
 import type { OptionGroup } from '../types';
 import { missingGroups, togglePick, type Picks } from './options';
-import s from '@qr/guest-theme/Shopping.module.css';
 
 interface Props {
   groups: readonly OptionGroup[];
   picks: Picks;
   onChange: (picks: Picks) => void;
+  latinWords?: readonly string[] | undefined;
   i18n: I18n;
   disabled: boolean;
   /** Groups whose earlier choice the menu or the server no longer accepts. */
@@ -20,14 +22,15 @@ interface Props {
 }
 
 /**
- * The option groups of the product dialog: a radio group for a single choice (with "None" when
- * the group is optional, so a choice can be taken back), checkboxes up to the maximum otherwise.
- * Choices that are not on sale stay visible but cannot be chosen.
+ * The option groups of the product sheet: full-bleed grey band headers with full-width rows and
+ * an animated circular check indicator. Native radio/checkbox inputs preserve keyboard navigation,
+ * form semantics and assistive technology announcements.
  */
 export default function OptionPicker({
   groups,
   picks,
   onChange,
+  latinWords,
   i18n,
   disabled,
   refused,
@@ -69,20 +72,22 @@ export default function OptionPicker({
             data-missing={missing.has(group.id) || undefined}
             // A single choice is a radio group, which carries required and invalid itself.
             role={single ? 'radiogroup' : undefined}
+            aria-label={`${group.name} ${rule}`}
             aria-required={single && required ? true : undefined}
             aria-invalid={single && error ? true : undefined}
             aria-describedby={described || undefined}
             disabled={disabled}
           >
             {/* The rule is part of the legend, so it is read with the group's name everywhere. */}
-            <legend>
-              <span lang={i18n.locale}>{group.name}</span>
-              {required && (
-                <span className={s.required} aria-hidden="true">
-                  *
+            <legend className={s.optionBand}>
+              <span className={s.optionBandInner}>
+                <span className={s.optionBandName} lang={i18n.locale}>
+                  {upperName(group.name, i18n.locale, latinWords)}
                 </span>
-              )}
-              <span className={s.rule}>{rule}</span>
+                <em className={required ? s.requiredBadge : s.ruleBadge} lang={i18n.ui}>
+                  {rule}
+                </em>
+              </span>
             </legend>
             {!single && (
               <p className={s.count} id={countId}>
@@ -95,27 +100,41 @@ export default function OptionPicker({
               </p>
             )}
             {single && !required && (
-              <label className={s.choice} data-testid={'choice-' + group.id + '-none'}>
+              <label
+                htmlFor={name + '-none'}
+                className={s.choice}
+                data-testid={'choice-' + group.id + '-none'}
+              >
                 <input
+                  id={name + '-none'}
                   type="radio"
                   name={name}
                   checked={chosen.length === 0}
                   onChange={() => onChange(togglePick(picks, group, null, true))}
                 />
-                <span className={s.choiceName}>{t('options.none')}</span>
+                <span className={s.choiceTitle}>{t('options.none')}</span>
+                <span className={s.choiceCheck} aria-hidden="true" />
               </label>
             )}
             {group.choices.map((choice) => {
               const checked = chosen.includes(choice.id);
               const unavailable = !choice.available || groupRefusedChoices.includes(choice.id);
+              const subText = unavailable
+                ? t('options.notAvailable')
+                : choice.priceDeltaMinor > 0
+                  ? '+' + i18n.money(choice.priceDeltaMinor)
+                  : t('options.included');
+              const inputId = name + '-' + choice.id;
               return (
                 <label
                   key={choice.id}
+                  htmlFor={inputId}
                   className={s.choice}
                   data-testid={'choice-' + group.id + '-' + choice.id}
                   data-unavailable={unavailable ? '' : undefined}
                 >
                   <input
+                    id={inputId}
                     type={single ? 'radio' : 'checkbox'}
                     name={name}
                     value={choice.id}
@@ -135,18 +154,13 @@ export default function OptionPicker({
                       )
                     }
                   />
-                  <span className={s.choiceName}>
-                    <span lang={i18n.locale}>{choice.name}</span>
-                    {unavailable && (
-                      <small>
-                        {' · '}
-                        {t('options.notAvailable')}
-                      </small>
-                    )}
+                  <span className={s.choiceTitle} lang={i18n.locale}>
+                    {choice.name}
                   </span>
-                  {choice.priceDeltaMinor > 0 && (
-                    <span className={s.delta}>+{i18n.money(choice.priceDeltaMinor)}</span>
-                  )}
+                  <span className={s.choiceSub} lang={i18n.ui}>
+                    {subText}
+                  </span>
+                  <span className={s.choiceCheck} aria-hidden="true" />
                 </label>
               );
             })}

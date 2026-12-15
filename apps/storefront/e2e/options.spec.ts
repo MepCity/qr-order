@@ -152,7 +152,7 @@ test('Zorunlu seçimli ürün yalnız klavyeyle seçim yapılmadan eklenemez, se
   const dialog = page.getByRole('dialog', { name: 'Klasik Burger' });
   await expect(dialog.getByRole('heading', { name: 'Klasik Burger' })).toBeFocused();
   const doneness = dialog.getByRole('radiogroup', { name: 'Pişirme derecesi' });
-  await expect(doneness).toHaveAccessibleName(/Pişirme derecesi.*Zorunlu, 1 seçin/);
+  await expect(doneness).toHaveAccessibleName(/Pişirme derecesi.*Seçmelisiniz/);
   await expect(doneness).toHaveAttribute('aria-required', 'true');
   for (const radio of await doneness.getByRole('radio').all())
     await expect(radio).toHaveJSProperty('required', true);
@@ -309,7 +309,7 @@ test('Aynı ürün farklı seçimle ayrı satır olur, aynı seçimle adedi arta
   await expect(page.getByTestId('quick-add-iced-latte')).not.toHaveAttribute('aria-haspopup');
   await page.getByTestId('quick-add-iced-latte').click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page.getByTestId('quick-add-iced-latte')).toHaveText('4');
+  await expect(page.getByTestId('qty-iced-latte')).toHaveText('4');
   await page.getByTestId('view-cart').click();
   const lines = page.getByTestId('line-iced-latte');
   await expect(lines).toHaveCount(3);
@@ -524,7 +524,7 @@ test('Sonradan eklenen zorunlu grup gösterilir ve seçilmeden gönderilemez', a
   const line = page.getByTestId('line-iced-latte');
   await expect(line).toHaveAttribute('data-issue', 'selection');
   await line.getByTestId('edit-line').click();
-  const size = page.getByRole('radiogroup', { name: /Boyut.*Zorunlu/ });
+  const size = page.getByRole('radiogroup', { name: /Boyut.*Seçmelisiniz/ });
   await expect(size).toBeVisible();
   await expect(page.getByTestId('add-item')).toHaveAttribute('aria-disabled', 'true');
   // aria-disabled keeps it pressable (Playwright treats it as disabled, hence force).

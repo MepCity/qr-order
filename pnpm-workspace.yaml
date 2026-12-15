@@ -18,7 +18,7 @@ catalog:
   rxjs: 7.8.2
   zod: 4.6.7
   lucide-react: 1.91.0
-  '@fontsource-variable/fraunces': 5.3.2
+  '@fontsource/barlow-condensed': 5.3.1
   '@fontsource-variable/manrope': 5.3.2
   # Tooling and types
   typescript: 5.9.3

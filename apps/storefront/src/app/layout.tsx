@@ -8,7 +8,7 @@ import { POINT_HEADER } from '../point-header';
 import { settledMenu } from '../server/request-menu';
 
 export const metadata = { title: 'QR', robots: { index: false, follow: false } };
-export const viewport = { themeColor: '#fbfaf7', viewportFit: 'cover' };
+export const viewport = { themeColor: '#ffffff', viewportFit: 'cover' };
 
 /**
  * The document language: on a guest page the language its menu is served in (fetched once per

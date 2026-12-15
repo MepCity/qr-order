@@ -1,23 +1,40 @@
 @import '@fontsource-variable/manrope/index.css';
-@import '@fontsource-variable/fraunces/index.css';
+@import '@fontsource/barlow-condensed/700.css';
 
 :root {
-  --paper: #fbfaf7;
-  --ink: #302219;
-  --accent: #a5421c;
-  --sans: 'Manrope Variable', sans-serif;
-  --serif: 'Fraunces Variable', Georgia, serif;
+  --paper: #fff;
+  --ink: #2b1a12;
+  --accent: #12a3b2;
+  --accent-strong: #0a6470;
+  --accent-soft: #e2f4f5;
+  --band: #f3f1ed;
+  --line: #dedad3;
+  --muted: #7b6e66;
+  --selected: #f7fbfb;
+  --danger: #9b341b;
+  --backdrop: rgb(43 26 18 / 55%);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --display: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  --sans: 'Manrope Variable', system-ui, sans-serif;
 }
+
 * {
   box-sizing: border-box;
 }
+
+html {
+  scroll-behavior: smooth;
+}
+
 body {
   margin: 0;
   background: var(--paper);
   color: var(--ink);
-  font: 500 1rem/1.5 var(--sans);
+  font: 500 0.9375rem/1.45 var(--sans);
   -webkit-font-smoothing: antialiased;
+  overscroll-behavior-y: none;
 }
+
 button,
 input,
 textarea,
@@ -25,16 +42,22 @@ select {
   font: inherit;
   color: inherit;
 }
+
 button {
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
 }
+
 button:disabled {
   cursor: default;
 }
+
 :focus-visible {
-  outline: 3px solid var(--accent);
-  outline-offset: 3px;
+  outline: 3px solid var(--accent-strong);
+  outline-offset: 2px;
 }
+
 .pointState {
   display: grid;
   min-height: 100svh;
@@ -43,18 +66,30 @@ button:disabled {
   justify-items: center;
   padding: 24px;
 }
+
 .pointState h1 {
-  font: 500 2rem/1.15 var(--serif);
+  font: 700 2rem/1.05 var(--display);
+  letter-spacing: 0.012em;
+  text-transform: uppercase;
   margin-bottom: 0;
 }
+
 .pointState button {
-  background: var(--ink);
-  color: white;
+  background: var(--accent-strong);
+  color: var(--paper);
   border: 0;
-  border-radius: 50px;
-  padding: 14px 28px;
+  border-radius: 3px;
+  min-height: 44px;
+  padding: 12px 24px;
+  font: 700 1.125rem/1 var(--display);
+  letter-spacing: 0.012em;
+  text-transform: uppercase;
 }
+
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto !important;
+  }
   *,
   *::before,
   *::after {

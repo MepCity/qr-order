@@ -6,7 +6,7 @@ import type { Product } from '../types';
 import type { Addition } from './cart';
 import Pieces from './Pieces';
 import type { Labelled } from './receiptLabels';
-import s from '@qr/guest-theme/Shopping.module.css';
+import s from '@qr/guest-theme/ShoppingParts.module.css';
 
 /** "Group: Choice (+price)" from the catalog, each name marked with its own language. */
 export function OptionLine({
@@ -45,6 +45,7 @@ export function Stepper({
   onChange,
   label,
   canRemove = false,
+  large = false,
   frozen,
   i18n,
 }: {
@@ -52,13 +53,18 @@ export function Stepper({
   onChange: (value: number) => void;
   label: string;
   canRemove?: boolean;
+  large?: boolean;
   frozen: boolean;
   i18n: I18n;
 }) {
   const { t } = i18n;
   const remove = canRemove && value === 1;
   return (
-    <div className={s.stepper} role="group" aria-label={label}>
+    <div
+      className={large ? `${s.stepper} ${s.stepperLarge}` : s.stepper}
+      role="group"
+      aria-label={label}
+    >
       <button
         type="button"
         aria-label={remove ? t('bag.remove') : t('bag.decrease')}

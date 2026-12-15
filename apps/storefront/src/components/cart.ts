@@ -193,6 +193,57 @@ export function undoAddition(cart: Cart, added: Addition): Cart {
   return { ...cart, items: added.before };
 }
 
+export function setCartLineQuantity(cart: Cart, index: number, quantity: number): Cart {
+  const items =
+    quantity === 0
+      ? cart.items.filter((_, i) => i !== index)
+      : cart.items.map((l, i) => (i === index ? sameLine(l, { ...l, quantity }) : l));
+  return { ...cart, items, note: items.length ? cart.note : '' };
+}
+
+export type DecrementResult =
+  | { readonly kind: 'updated'; readonly cart: Cart }
+  | { readonly kind: 'openBag'; readonly cart: Cart }
+  | { readonly kind: 'noop'; readonly cart: Cart };
+
+const isPlainLine = (line: CartItem, productId: string) =>
+  line.productId === productId && line.selections.length === 0 && line.note === '';
+
+/**
+ * Decrements the plain line (no options, empty line note) of `productId` by one, removing it at
+ * zero. If only customised lines exist for `productId`, leaves `cart` unchanged and tells the
+ * caller to open the bag instead of silently dropping customisations. Returns `noop` when the
+ * order is pending, the product is unavailable/unknown, or no line matches.
+ */
+export function decrementProduct(
+  cart: Cart,
+  productId: string,
+  products?: ReadonlyMap<string, Product>,
+): DecrementResult {
+  if (cart.pending) return { kind: 'noop', cart };
+  if (products) {
+    const product = products.get(productId);
+    if (!product || !product.available) return { kind: 'noop', cart };
+  }
+  let plainIndex = -1;
+  let hasAnyLine = false;
+  for (let i = cart.items.length - 1; i >= 0; i--) {
+    const line = cart.items[i];
+    if (!line || line.productId !== productId) continue;
+    hasAnyLine = true;
+    if (isPlainLine(line, productId)) {
+      plainIndex = i;
+      break;
+    }
+  }
+  if (plainIndex >= 0) {
+    const line = cart.items[plainIndex];
+    if (!line) return { kind: 'noop', cart };
+    return { kind: 'updated', cart: setCartLineQuantity(cart, plainIndex, line.quantity - 1) };
+  }
+  return hasAnyLine ? { kind: 'openBag', cart } : { kind: 'noop', cart };
+}
+
 export function totals(items: CartItem[]) {
   return items.reduce(
     (sum, item) => ({

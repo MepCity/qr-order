@@ -4,6 +4,7 @@ import {
   attemptFor,
   addProduct,
   chosenMethod,
+  decrementProduct,
   undoAddition,
   emptyCart,
   makeItem,
@@ -202,6 +203,103 @@ describe('quick add and undo', () => {
     const restored = readCart('salon-12');
     expect(restored.receipt).toEqual(previous.receipt);
     expect(restored.items).toEqual([makeItem(latte, 1, '')]);
+  });
+});
+
+describe('decrementProduct', () => {
+  const latteWithMilk = {
+    ...latte,
+    optionGroups: [
+      {
+        id: 'sut-secimi',
+        name: 'Süt seçimi',
+        min: 0,
+        max: 1,
+        choices: [{ id: 'yulaf', name: 'Yulaf sütü', priceDeltaMinor: 5000, available: true }],
+      },
+    ],
+  };
+
+  it('decrements a plain line 2 -> 1 -> removed and clears order note only when empty', () => {
+    const products = new Map([[latte.id, latte]]);
+    const once = addProduct(emptyCart(), latte);
+    const twice: Cart = { ...addProduct(once, latte), note: 'Acele etmeyin' };
+    expect(twice.items).toHaveLength(1);
+    expect(twice.items[0]?.quantity).toBe(2);
+
+    const afterMinus = decrementProduct(twice, latte.id, products);
+    expect(afterMinus.kind).toBe('updated');
+    expect(afterMinus.cart.items).toHaveLength(1);
+    expect(afterMinus.cart.items[0]?.quantity).toBe(1);
+    expect(afterMinus.cart.note).toBe('Acele etmeyin');
+
+    const emptied = decrementProduct(afterMinus.cart, latte.id, products);
+    expect(emptied.kind).toBe('updated');
+    expect(emptied.cart.items).toEqual([]);
+    expect(emptied.cart.note).toBe('');
+  });
+
+  it('reduces the plain line even when it is first and a customised line is last', () => {
+    const products = new Map([[latteWithMilk.id, latteWithMilk]]);
+    const plain = makeItem(latteWithMilk, 2, '');
+    const customised = makeItem(latteWithMilk, 1, '', [
+      { groupId: 'sut-secimi', choiceIds: ['yulaf'] },
+    ]);
+    const mixed: Cart = { items: [plain, customised], note: 'Birlikte' };
+
+    const first = decrementProduct(mixed, latteWithMilk.id, products);
+    expect(first.kind).toBe('updated');
+    expect(first.cart.items).toEqual([{ ...plain, quantity: 1 }, customised]);
+    expect(first.cart.note).toBe('Birlikte');
+
+    const second = decrementProduct(first.cart, latteWithMilk.id, products);
+    expect(second.kind).toBe('updated');
+    expect(second.cart.items).toEqual([customised]);
+    // Order note stays because the customised line is still in the cart.
+    expect(second.cart.note).toBe('Birlikte');
+  });
+
+  it('opens the bag without changing the cart when only customised lines exist', () => {
+    const products = new Map([[latteWithMilk.id, latteWithMilk]]);
+    const notedOnly: Cart = {
+      items: [makeItem(latteWithMilk, 2, 'Az buz')],
+      note: 'Birlikte',
+    };
+    const notedResult = decrementProduct(notedOnly, latteWithMilk.id, products);
+    expect(notedResult).toEqual({ kind: 'openBag', cart: notedOnly });
+    expect(notedResult.cart).toBe(notedOnly);
+
+    const optionsOnly: Cart = {
+      items: [makeItem(latteWithMilk, 1, '', [{ groupId: 'sut-secimi', choiceIds: ['yulaf'] }])],
+      note: 'Birlikte',
+    };
+    const optionsResult = decrementProduct(optionsOnly, latteWithMilk.id, products);
+    expect(optionsResult).toEqual({ kind: 'openBag', cart: optionsOnly });
+    expect(optionsResult.cart).toBe(optionsOnly);
+  });
+
+  it('leaves the cart unchanged (noop) for unavailable, unknown, absent, or pending orders', () => {
+    const unavailable = { ...latte, available: false };
+    const base = addProduct(emptyCart(), latte);
+
+    expect(decrementProduct(base, latte.id, new Map([[latte.id, unavailable]]))).toEqual({
+      kind: 'noop',
+      cart: base,
+    });
+    expect(decrementProduct(base, 'unknown-item', new Map([[latte.id, latte]]))).toEqual({
+      kind: 'noop',
+      cart: base,
+    });
+    expect(decrementProduct(base, 'unknown-item')).toEqual({ kind: 'noop', cart: base });
+
+    const frozen: Cart = {
+      ...base,
+      pending: attemptFor(base, 'PAY_LATER', '2'.repeat(32), 'TRY'),
+    };
+    expect(decrementProduct(frozen, latte.id, new Map([[latte.id, latte]]))).toEqual({
+      kind: 'noop',
+      cart: frozen,
+    });
   });
 });
 

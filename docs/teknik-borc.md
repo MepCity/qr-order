@@ -334,6 +334,21 @@ Dış denetim raporunun (`QR-kontrol-G3.md`, `b76e8d6`) altı kod bulgusu (F-1�
 | G8  | D    | Başlatma yanıtı kaybolur ve sunucu kaydı işlenmeden okunan hesap "açık ödeme yok" derse kayıtlı deneme silinir; misafir yeniden denediğinde kısmi tutarda iki açık ödeme oluşabilir (`useGuestPayment.ts`). Tam tutarda ayırma bunu reddeder; para çekilmez, zaman aşımı ikisini de kapatır. | Deneme, ödeme zaman aşımı süresince saklanır ve hesap yeniden okunur.                                                                                |
 | G9  | D    | İkinci düzeltme turu ve karar 66 Opus tarafından iki kez bağımsız incelendi (ikincisi kabul); kilitlenme analizi kod okumasına dayanır, eşzamanlılık testi yoktur. Dış denetimin mutabakat betiği yeni `now` alanı eklenerek çalıştırıldı: 14 senaryonun 14'ü geçti.                         | Para birimi değişimi ile eşzamanlı ödeme başlatma için eşzamanlılık testi yazılır.                                                                   |
 
+## F1 misafir menüsü tasarımı (15 Aralık 2026)
+
+Onaylı tasarım misafir menüsüne, ürün paneline, sepet çubuğuna ve satırdaki adet kontrolüne geçirildi. Opus iki kez bağımsız inceledi; bulguların tümü aynı commit içinde kapatıldı. Açık kalanlar:
+
+| No  | Önem | Bulgu                                                                                                                                                                                                                  | Öneri                                                                               |
+| --- | ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| F1  | O    | Menü verisi adın dilini taşımaz. Büyük harf, kelime listesiyle (`apps/storefront/src/i18n/uppercase.ts`, temada `latinWords`) çözülür: listede olmayan yabancı yazımlı bir kelime Türkçe menüde noktalı İ ile yazılır. | Ürün, kategori ve seçenek adına dil alanı eklenir (API ve panel); liste kaldırılır. |
+| F2  | D    | Satırdaki eksi düğmesi yalnız sade satırdan düşer; sade satır yoksa sepeti açar. Erişilebilir adı değişir, ekranda ayrıca açıklama yoktur.                                                                             | Kullanıcı denemesinde izlenir; gerekirse kısa durum iletisi.                        |
+| F3  | D    | Tarayıcı testleri hareketi azaltma açıkken koşar; hareketli yol yalnız `motion.spec.ts` içindeki üç testle sınanır. Odak taşıma yalnız Chromium'da denendi.                                                            | Safari ve Firefox koşusu I aşamasında.                                              |
+| F4  | D    | `Shopping.tsx` 415 satır, `cart.ts` 400 satırın üstünde.                                                                                                                                                               | F2'de sepet ekranı ele alınırken bölünür.                                           |
+| F5  | D    | Başlıktaki Luwi işareti resmî logo dosyası değildir.                                                                                                                                                                   | İşletme sahibinden SVG ve renk kodları gelince değiştirilir.                        |
+| F6  | D    | Gerçek telefonda, Safari'de ve ekran okuyucuyla denenmedi; kontrast oranları hesapla doğrulandı, fotoğraf üstündeki vitrin yazısı ölçülmedi.                                                                           | Saha denemesi.                                                                      |
+
+Bu turda ayrıca `payments-admin.test.ts` içindeki saate bağlı test düzeltildi: test takvim gününü kullanıyordu, şube günü 05:00'te değiştirdiği için 00:00–05:00 arasında düşüyordu.
+
 ## Dış denetim (`a91ada8`, 14 Aralık 2026)
 
 İkinci yapay zekânın bağımsız denetimi. Dört bulgu kendi testleriyle gösterildi; ilgili kod ana oturumca okunarak doğrulandı. C aşaması bu kalemler kapanmadan kapatılmaz.
