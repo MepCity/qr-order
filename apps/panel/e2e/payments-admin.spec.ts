@@ -65,6 +65,9 @@ test.describe('Online payments — account and day-end CSV (i, j)', () => {
         await page.getByTestId('pa-save-btn').click();
         await expect(page.getByTestId('success-banner')).toBeVisible({ timeout: 15_000 });
         await expect(page.getByTestId('pa-usable-badge')).toBeVisible();
+        await expect(page.getByTestId('pay-account-hook-url')).toHaveText(
+          /\/v1\/hooks\/payments\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+        );
         const fp1 = await page.getByTestId('pa-fingerprint').innerText();
         expect(await secretInput.inputValue()).toBe('');
 

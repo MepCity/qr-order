@@ -227,6 +227,10 @@
   text-transform: none;
 }
 
+.wrapText {
+  overflow-wrap: anywhere;
+}
+
 .muted {
   color: color-mix(in srgb, var(--ink) 74%, var(--paper));
   font-size: 0.875rem;

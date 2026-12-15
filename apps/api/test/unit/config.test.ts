@@ -189,6 +189,28 @@ describe('staff configuration', () => {
     }
   });
 
+  it('validates optional QR_PAYMENTS_HOOK_BASE like the payments service', () => {
+    expect(loadConfig(base).paymentsHookBase).toBeNull();
+    expect(
+      loadConfig({ ...base, QR_PAYMENTS_HOOK_BASE: 'https://api.example:10000' }).paymentsHookBase,
+    ).toBe('https://api.example:10000');
+    expect(
+      loadConfig({ ...base, QR_PAYMENTS_HOOK_BASE: 'http://127.0.0.1:3180' }).paymentsHookBase,
+    ).toBe('http://127.0.0.1:3180');
+    for (const bad of [
+      'http://api.example',
+      'https://api.example/v1',
+      'https://api.example/?a=1',
+      'https://user:pw@api.example',
+      'http://10.0.0.5:3180',
+      'ftp://api.example',
+      'not-a-url',
+    ]) {
+      const run = () => loadConfig({ ...base, QR_PAYMENTS_HOOK_BASE: bad });
+      expect(run).toThrow(ConfigError);
+    }
+  });
+
   it('validates optional QR_PAYMENTS_RETURN_BASE', () => {
     expect(loadConfig(base).paymentsReturnBase).toBeNull();
     expect(

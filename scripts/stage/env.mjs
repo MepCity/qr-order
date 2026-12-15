@@ -41,6 +41,7 @@ export function buildEnvs(state, base = baseEnv()) {
     QR_HOOKS_DATABASE: roleUrl(state, 'hooks'),
     QR_PAYMENTS_PUBLIC_KEY: paymentKeys.publicKey,
     QR_PAYMENTS_RETURN_BASE: origins.web,
+    QR_PAYMENTS_HOOK_BASE: origins.hook,
     // The web servers and the hook edge prove themselves with this secret from loopback and name
     // the client in X-QR-Client-Address (apps/api/src/rate-limit/client-address.ts).
     QR_TRUST_PROXY_SECRET: secrets.proxy,

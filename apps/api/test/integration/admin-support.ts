@@ -13,7 +13,7 @@ export const STOREFRONT_ORIGIN = 'https://storefront.example';
 
 const adminSealingKeys = generateSealingKeyPair(1);
 
-const configFor = (mail: 'log' | 'disabled') =>
+const configFor = (mail: 'log' | 'disabled', hookBase?: string) =>
   loadConfig({
     ...process.env,
     QR_RATE_LIMIT_FACTOR: '1000',
@@ -27,6 +27,7 @@ const configFor = (mail: 'log' | 'disabled') =>
         }
       : {}),
     QR_PAYMENTS_RETURN_BASE: STOREFRONT_ORIGIN,
+    QR_PAYMENTS_HOOK_BASE: hookBase,
   });
 
 export interface StaffAccount {
@@ -42,8 +43,10 @@ export interface AdminCallOptions {
 }
 
 /** Starts an API configured for admin tests plus a superuser connection for test setup/assertions. */
-export function useAdminApi(options: { readonly mail?: 'log' | 'disabled' } = {}) {
-  const adminConfig = configFor(options.mail ?? 'log');
+export function useAdminApi(
+  options: { readonly mail?: 'log' | 'disabled'; readonly hookBase?: string } = {},
+) {
+  const adminConfig = configFor(options.mail ?? 'log', options.hookBase);
   const api = useApi({
     config: adminConfig,
     adminLimiters: memoryAdminLimiters({

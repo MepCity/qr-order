@@ -65,6 +65,28 @@ describe('payments API — unconfigured (503 PAYMENTS_UNAVAILABLE)', () => {
   });
 });
 
+describe('payments API — the notification URL of the account', () => {
+  const hookBase = 'https://hooks.example:10000';
+  const configured = useAdminApi({ hookBase });
+  const absent = useAdminApi();
+
+  it('shows {hook base}/v1/hooks/payments/{id} when the base is configured', async () => {
+    const { ownerCookie, account } = await setupPaymentsTenant(configured.api, configured.su);
+    if (!account) throw new Error('account expected');
+    expect(account.hookUrl).toBe(`${hookBase}/v1/hooks/payments/${account.id as string}`);
+    const got = await adminCall(configured.api, 'GET', 'payment-account', { cookie: ownerCookie });
+    expect(got.data.account.hookUrl).toBe(`${hookBase}/v1/hooks/payments/${account.id as string}`);
+  });
+
+  it('is null without a configured hook base', async () => {
+    const { ownerCookie, account } = await setupPaymentsTenant(absent.api, absent.su);
+    if (!account) throw new Error('account expected');
+    expect(account.hookUrl).toBeNull();
+    const got = await adminCall(absent.api, 'GET', 'payment-account', { cookie: ownerCookie });
+    expect(got.data.account.hookUrl).toBeNull();
+  });
+});
+
 describe('payments API — the payment account', () => {
   const { api, su } = useAdminApi();
 

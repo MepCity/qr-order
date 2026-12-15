@@ -118,6 +118,12 @@ export interface AppConfig {
    * (`{paymentsReturnBase}/odeme/{returnCode}`), never read from Host. Null when unset (503).
    */
   readonly paymentsReturnBase: string | null;
+  /**
+   * The public origin providers notify (`{paymentsHookBase}/v1/hooks/payments/{account id}`), the
+   * same QR_PAYMENTS_HOOK_BASE the payments service reads. Shown to the owner as the account's
+   * notification URL; null when unset (no URL is shown).
+   */
+  readonly paymentsHookBase: string | null;
 }
 
 export const RATE_LIMIT_DEFAULTS: RateLimitConfig = Object.freeze({
@@ -162,6 +168,22 @@ const origin = z
       new URL(value).origin === value &&
       ['http:', 'https:'].includes(new URL(value).protocol),
   );
+
+/**
+ * The payments service's rule for QR_PAYMENTS_HOOK_BASE (apps/worker/src/payments/config.ts): an
+ * origin without path, query or credentials; https, or http on loopback in local mode.
+ */
+function readHookBase(raw: string | undefined, local: boolean): string | null {
+  if (raw === undefined) return null;
+  if (!URL.canParse(raw)) throw new ConfigError(['QR_PAYMENTS_HOOK_BASE']);
+  const url = new URL(raw);
+  const plainOrigin = url.origin === raw.replace(/\/$/, '') && !url.username && !url.password;
+  const allowed =
+    url.protocol === 'https:' ||
+    (url.protocol === 'http:' && local && LOOPBACK_HOSTS.has(url.hostname));
+  if (!plainOrigin || !allowed) throw new ConfigError(['QR_PAYMENTS_HOOK_BASE']);
+  return url.origin;
+}
 
 const environment = z.object({
   // Only local demo and test runs exist so far. Anything else must fail at startup.
@@ -264,6 +286,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): A
       );
     }
   }
+  const paymentsHookBase = readHookBase(env.QR_PAYMENTS_HOOK_BASE, result.data.QR_MODE === 'local');
   const d = RATE_LIMIT_DEFAULTS;
   const a = ADMIN_LIMIT_DEFAULTS;
   return Object.freeze({
@@ -310,5 +333,6 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): A
     feed: Object.freeze({ heartbeatMs: result.data.QR_FEED_HEARTBEAT_MS ?? FEED_HEARTBEAT_MS }),
     hooks,
     paymentsReturnBase,
+    paymentsHookBase,
   });
 }

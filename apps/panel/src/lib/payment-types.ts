@@ -157,6 +157,7 @@ export interface PaymentAccountDto {
   readonly status: 'ACTIVE' | 'DISABLED';
   readonly usable: boolean;
   readonly blockedReason: AccountBlockedReason | null;
+  readonly hookUrl: string | null;
 }
 
 export interface PaymentAccountSummaryDto {

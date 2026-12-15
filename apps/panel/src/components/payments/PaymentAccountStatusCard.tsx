@@ -63,6 +63,15 @@ export function PaymentAccountStatusCard({
               </strong>
             </div>
           </div>
+          {active.hookUrl !== null && (
+            <div data-testid="pay-account-hook">
+              <div className={ui.muted}>{i18n.t('payAccount.hookUrl')}</div>
+              <code className={`${ui.dataText} ${ui.wrapText}`} data-testid="pay-account-hook-url">
+                {active.hookUrl}
+              </code>
+              <p className={ui.muted}>{i18n.t('payAccount.hookUrlHelp')}</p>
+            </div>
+          )}
           <div className={ui.inlineActions}>
             <span className={ui.muted}>
               {i18n.t('payAccount.field.receivedEvents')}: {i18n.number(active.receivedEvents)}

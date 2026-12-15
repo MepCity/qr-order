@@ -1,6 +1,7 @@
 import type { PaymentAccountMode, PaymentProvider } from '@qr/domain';
 import {
   credentialFingerprint,
+  hookProfile,
   providerDescriptor,
   requiredBuyerFields,
   seal,
@@ -40,6 +41,8 @@ export interface PaymentAccountDto extends RawPaymentAccount, VersionedEntity {
   readonly status: 'ACTIVE' | 'DISABLED';
   readonly usable: boolean;
   readonly blockedReason: AccountBlockedReason | null;
+  /** Where the provider is told to notify: `{hook base}/v1/hooks/payments/{id}`; else null. */
+  readonly hookUrl: string | null;
 }
 
 export interface PaymentAccountSummaryDto {
@@ -47,7 +50,7 @@ export interface PaymentAccountSummaryDto {
   readonly history: readonly PaymentAccountDto[];
 }
 
-function shapeAccount(raw: RawPaymentAccount): PaymentAccountDto {
+function shapeAccount(raw: RawPaymentAccount, hookBase: string | null): PaymentAccountDto {
   let blockedReason: AccountBlockedReason | null = null;
   if (raw.disabledAt !== null) blockedReason = 'DISABLED';
   else if (raw.credentialPurged) blockedReason = 'CREDENTIAL_PURGED';
@@ -61,6 +64,10 @@ function shapeAccount(raw: RawPaymentAccount): PaymentAccountDto {
     status: raw.disabledAt === null ? 'ACTIVE' : 'DISABLED',
     usable: blockedReason === null,
     blockedReason,
+    hookUrl:
+      hookBase !== null && hookProfile(raw.provider) !== undefined
+        ? `${hookBase}/v1/hooks/payments/${raw.id}`
+        : null,
   };
 }
 
@@ -81,6 +88,7 @@ export class PaymentAccountService {
   constructor(
     private readonly db: StaffDatabase,
     private readonly publicKey: PublicSealingKey | null,
+    private readonly hookBase: string | null = null,
   ) {}
 
   get(token: string | undefined, correlation?: string): Promise<PaymentAccountSummaryDto> {
@@ -91,7 +99,7 @@ export class PaymentAccountService {
         'SELECT ledger.list_payment_accounts() AS r',
         [],
       );
-      const shaped = raw.map(shapeAccount);
+      const shaped = raw.map((item) => shapeAccount(item, this.hookBase));
       const active = shaped.find((item) => item.status === 'ACTIVE') ?? null;
       const history = shaped.filter((item) => item.status === 'DISABLED');
       return { account: active, history };
@@ -172,7 +180,7 @@ export class PaymentAccountService {
             throw new ApiError(409, 'TRY_AGAIN', undefined, 1);
           throw error;
         });
-        return shapeAccount(saved);
+        return shapeAccount(saved, this.hookBase);
       } finally {
         credBytes.fill(0);
       }
@@ -199,7 +207,7 @@ export class PaymentAccountService {
         'SELECT ledger.disable_payment_account($1::uuid, $2::integer) AS r',
         [active.id, expectedVersion],
       );
-      return shapeAccount(disabled);
+      return shapeAccount(disabled, this.hookBase);
     });
   }
 }

@@ -30,6 +30,9 @@ export const enPaymentsExtra: Readonly<Record<keyof typeof trPaymentsExtra, stri
   'payAccount.field.provider': 'Provider',
   'payAccount.field.mode': 'Mode',
   'payAccount.field.fingerprint': 'Fingerprint',
+  'payAccount.hookUrl': 'Notification URL',
+  'payAccount.hookUrlHelp':
+    "Enter this address as the notification (webhook) URL in your payment provider's dashboard.",
   'payAccount.field.credentialVersion': 'Credential version',
   'payAccount.field.keyVersion': 'Key version',
   'payAccount.field.receivedEvents': 'Events received',

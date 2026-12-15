@@ -29,6 +29,9 @@ export const trPaymentsExtra = {
   'payAccount.field.provider': 'Ödeme kuruluşu',
   'payAccount.field.mode': 'Mod',
   'payAccount.field.fingerprint': 'Parmak izi',
+  'payAccount.hookUrl': 'Bildirim adresi',
+  'payAccount.hookUrlHelp':
+    'Ödeme sağlayıcınızın panelinde bildirim (webhook) adresi olarak bu adresi girin.',
   'payAccount.field.credentialVersion': 'Kimlik sürümü',
   'payAccount.field.keyVersion': 'Anahtar sürümü',
   'payAccount.field.receivedEvents': 'Alınan bildirim sayısı',

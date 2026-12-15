@@ -653,6 +653,7 @@ async function runLocked(mode, e2e) {
     env.QR_HOOKS_DATABASE = hooks;
     env.QR_PAYMENTS_PUBLIC_KEY = sealing.publicKey;
     env.QR_PAYMENTS_RETURN_BASE = webOrigin;
+    env.QR_PAYMENTS_HOOK_BASE = apiOrigin;
     env.QR_RATE_LIMIT_FACTOR = LAB_RATE_LIMIT_FACTOR;
     // Both web apps prove themselves with this secret and forward the address their lab edge
     // wrote, so the API limits browser traffic per client address, as in production.

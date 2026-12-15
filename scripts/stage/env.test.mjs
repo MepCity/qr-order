@@ -20,6 +20,7 @@ const NAMES = {
     'QR_MAIL_MODE',
     'QR_MODE',
     'QR_PANEL_ORIGIN',
+    'QR_PAYMENTS_HOOK_BASE',
     'QR_PAYMENTS_PUBLIC_KEY',
     'QR_PAYMENTS_RETURN_BASE',
     'QR_STAFF_DATABASE',
@@ -101,6 +102,7 @@ test('env: no simulator variable, no insecure cookie, mail disabled, production 
   assert.equal(envs.api.QR_MAIL_MODE, 'disabled');
   assert.equal(envs.api.QR_PANEL_ORIGIN, 'https://stage.example.ts.net:8443');
   assert.equal(envs.api.QR_PAYMENTS_RETURN_BASE, 'https://stage.example.ts.net');
+  assert.equal(envs.api.QR_PAYMENTS_HOOK_BASE, envs.payments.QR_PAYMENTS_HOOK_BASE);
   assert.equal(envs.payments.QR_PAYMENTS_HOOK_BASE, 'https://stage.example.ts.net:10000');
   assert.equal(envs.panel.QR_STOREFRONT_ORIGIN, 'https://stage.example.ts.net');
   // Only the API holds the public key, only the payments service the private one.
