@@ -610,7 +610,9 @@ Bunlardan çıkan iki kural:
 - 5122 "ödeme yok" demektir (bulunamadı).
 - Süresi dolan ve sağlayıcıda ödemesi bulunmayan ödeme `EXPIRED` olur ve oturum ömrü sonunda bir kez daha sorulur (geç tahsil yolu). Sağlayıcı ödemeyi hâlâ bekliyor (`PENDING`) diyorsa ödeme beklemeye devam eder.
 
-Hâlâ doğrulanmayanlar: süresi dolmuş bağlantının yanıtı (deneme aracı `--token` ile); bildirim (webhook) ve imza başlığı; 3DS/SMS akışı; reddedilen ödemenin `FAILURE` olarak hiç bildirilip bildirilmediği; iptal (cancel) ve 10223.
+Süresi dolmuş bağlantı da aynı yanıtı verir: başlatmadan 64 dakika sonra sorulan, hiç ödenmemiş bağlantı HTTP 200 ve `5122` döndürdü (15 Aralık 2026, deneme aracı `--token`).
+
+Hâlâ doğrulanmayanlar: bildirim (webhook) ve imza başlığı; 3DS/SMS akışı; reddedilen ödemenin `FAILURE` olarak hiç bildirilip bildirilmediği; iptal (cancel) ve 10223.
 
 ### G4a düzeltmeleri (bağımsız inceleme sonrası)
 

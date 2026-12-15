@@ -34,7 +34,7 @@ export type RetrieveProblem =
  * Retrieve failure codes that mean "no such payment for this merchant" (contract section 9).
  * 5122 (observed in the test account, 15 Dec 2026): iyzico has no completed payment for this
  * token now (a form never paid, or after a declined card; the form may still accept another
- * card). What an EXPIRED token answers is still unobserved.
+ * card). An EXPIRED, never paid token answers the same (observed 64 minutes after initialize).
  */
 export const RETRIEVE_NOT_FOUND_CODES: readonly string[] = Object.freeze(['5086', '5087', '5122']);
 
@@ -49,7 +49,7 @@ const CURRENCY = /^[A-Z]{3}$/;
 /**
  * A retrieve answer (POST .../checkoutform/auth/ecom/detail) for our order code and token.
  * - `failure` 5086/5087/5122: not_found; any other failure: malformed. 5122 is what a form with no
- *   completed payment answers (observed). What an EXPIRED form answers is still UNCONFIRMED:
+ *   completed payment answers, expired or not (observed). Any other failure stays malformed:
  *   calling it PENDING could hide a paid order, FAILED could expire one still payable.
  * - The answer must name our order (conversationId, and basketId when present) and our token.
  * - A present signature must match (paymentStatus:paymentId:currency:basketId:conversationId:
