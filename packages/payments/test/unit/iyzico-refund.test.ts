@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { istanbulTime, reportedRefundState } from '../../src/iyzico/mapping.js';
+import { parseIyzicoJson } from '../../src/iyzico/protocol.js';
 import { istanbulDays } from '../../src/iyzico/reporting.js';
 import { ORDER, TOKEN, bound, failure, retrieved, sign } from './iyzico-support.js';
 
@@ -328,5 +330,31 @@ describe('reporting on and off', () => {
     const long = bound(many, { reporting: true });
     expect(await long.provider.list(window)).toEqual({ kind: 'unknown', reason: 'too_large' });
     expect(long.seen).toHaveLength(200);
+  });
+});
+
+describe('reporting values seen in the test account', () => {
+  it('a refund status: number 1, "1" and SUCCESS succeed, the rest stay pending', () => {
+    const number = parseIyzicoJson('{"s":1}')?.s;
+    expect(reportedRefundState(number)).toBe('succeeded');
+    expect(reportedRefundState('1')).toBe('succeeded');
+    expect(reportedRefundState('SUCCESS')).toBe('succeeded');
+    expect(reportedRefundState('success')).toBe('succeeded');
+    for (const other of [
+      parseIyzicoJson('{"s":0}')?.s,
+      parseIyzicoJson('{"s":2}')?.s,
+      '0',
+      'FAILURE',
+      null,
+      undefined,
+    ])
+      expect(reportedRefundState(other)).toBe('pending');
+  });
+
+  it('a date: both forms are read as Turkey local time, even with a Z', () => {
+    const expected = new Date('2026-12-15T20:51:26+03:00');
+    expect(istanbulTime('2026-12-15 20:51:26')).toEqual(expected);
+    expect(istanbulTime('2026-12-15T20:51:26Z')).toEqual(expected);
+    expect(istanbulTime('not a date')).toBeNull();
   });
 });

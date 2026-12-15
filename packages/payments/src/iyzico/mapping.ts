@@ -30,8 +30,13 @@ export type RetrieveVerdict =
 export type RetrieveProblem =
   'SHAPE' | 'SIGNATURE' | 'MISMATCH' | 'FAILURE_CODE' | 'FRAUD_STATUS' | 'AMOUNT';
 
-/** Retrieve failure codes that mean "no such payment for this merchant" (contract section 9). */
-export const RETRIEVE_NOT_FOUND_CODES: readonly string[] = Object.freeze(['5086', '5087']);
+/**
+ * Retrieve failure codes that mean "no such payment for this merchant" (contract section 9).
+ * 5122 (observed in the test account, 15 Dec 2026): iyzico has no completed payment for this
+ * token now (a form never paid, or after a declined card; the form may still accept another
+ * card). What an EXPIRED token answers is still unobserved.
+ */
+export const RETRIEVE_NOT_FOUND_CODES: readonly string[] = Object.freeze(['5086', '5087', '5122']);
 
 const malformed = (why: RetrieveProblem, code: string | null = null): RetrieveVerdict => ({
   kind: 'malformed',
@@ -43,9 +48,9 @@ const CURRENCY = /^[A-Z]{3}$/;
 
 /**
  * A retrieve answer (POST .../checkoutform/auth/ecom/detail) for our order code and token.
- * - `failure` 5086/5087: not_found; any other failure: malformed. What iyzico answers for a form
- *   never completed or expired is UNCONFIRMED: calling it PENDING could hide a paid order, FAILED
- *   could expire one still payable.
+ * - `failure` 5086/5087/5122: not_found; any other failure: malformed. 5122 is what a form with no
+ *   completed payment answers (observed). What an EXPIRED form answers is still UNCONFIRMED:
+ *   calling it PENDING could hide a paid order, FAILED could expire one still payable.
  * - The answer must name our order (conversationId, and basketId when present) and our token.
  * - A present signature must match (paymentStatus:paymentId:currency:basketId:conversationId:
  *   paidPrice:price:token, numbers without trailing zeros); an absent one is tolerated.
@@ -128,10 +133,14 @@ export interface ReportedPayment {
   readonly raw: Record<string, unknown>;
 }
 
-/** "yyyy-MM-dd HH:mm:ss" in Turkey time (UNCONFIRMED zone: assumed Europe/Istanbul, UTC+3). */
+/**
+ * "yyyy-MM-dd HH:mm:ss" or "yyyy-MM-ddTHH:mm:ssZ", read as Turkey time (UTC+3). Observed in the
+ * test account (15 Dec 2026): reporting's createdDate ends in "Z" but its clock value is Turkey
+ * local time, not UTC, so the "Z" is ignored.
+ */
 export function istanbulTime(value: unknown): Date | null {
   const raw = str(value);
-  const match = raw && /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})(?:\.\d{1,3})?$/.exec(raw);
+  const match = raw && /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.\d{1,3})?Z?$/.exec(raw);
   if (!match) return null;
   const at = new Date(`${match[1]}T${match[2]}+03:00`);
   return Number.isNaN(at.getTime()) ? null : at;
@@ -183,9 +192,11 @@ export const webhookState = (status: string): ProviderPaymentState =>
   status === 'SUCCESS' ? 'CAPTURED' : status === 'FAILURE' ? 'FAILED' : 'PENDING';
 
 /**
- * A refund or cancel status in reporting (UNCONFIRMED strings): only SUCCESS is a definite claim;
- * everything else, FAILURE included, stays pending (a wrong 'failed' would send a retry refund).
+ * A refund or cancel status in reporting: the number 1 (observed for a successful refund) or
+ * '1', or 'SUCCESS' in any case, is succeeded; everything else, failures included, stays pending
+ * (a wrong 'failed' would send a retry refund).
  */
 export function reportedRefundState(value: unknown): 'succeeded' | 'pending' {
-  return text(value)?.toUpperCase() === 'SUCCESS' ? 'succeeded' : 'pending';
+  const raw = text(value);
+  return raw === '1' || raw?.toUpperCase() === 'SUCCESS' ? 'succeeded' : 'pending';
 }

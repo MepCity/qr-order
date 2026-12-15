@@ -103,6 +103,16 @@ export async function handlePayment(
     return openSession(ctx, claimed, lease, binding);
   if (claimed.state === 'CREATED' && expired && status.kind === 'not_found')
     return void (await record(ctx, claimed, lease, 'EXPIRED', null));
+  if (
+    claimed.state === 'PENDING' &&
+    expired &&
+    status.kind === 'not_found' &&
+    claimed.provider_ref !== null &&
+    adapter.sessionOutlivesMs !== null
+  )
+    // The session cannot be closed: ours ends at our expiry, and the provider is asked once more
+    // after the session's lifetime (recheck_at; the late capture path).
+    return void (await record(ctx, claimed, lease, 'EXPIRED', claimed.provider_ref));
   if (status.kind === 'payment' && expired && adapter.capabilities.cancel) {
     // Still open at the provider past our expiry: close it, then it is expired for us too.
     if (!leaseAllows(ctx, lease, provider, 'write')) return later('LEASE_SHORT');

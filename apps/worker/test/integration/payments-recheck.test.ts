@@ -36,8 +36,13 @@ const throwing = new Set<string>();
 class Outliving implements ProviderAdapter {
   readonly provider = 'SIMULATOR' as const;
   readonly mode = 'TEST' as const;
-  readonly sessionOutlivesMs = OUTLIVES_MS;
-  constructor(private readonly inner: SimulatorAdapter) {}
+  readonly sessionOutlivesMs: number | null;
+  constructor(
+    private readonly inner: SimulatorAdapter,
+    outlives: number | null = OUTLIVES_MS,
+  ) {
+    this.sessionOutlivesMs = outlives;
+  }
   get capabilities() {
     return this.inner.capabilities;
   }
@@ -75,6 +80,8 @@ afterAll(async () => {
 }, 60_000);
 
 const outliving = () => s.service({ wrap: (simulator) => new Outliving(simulator) });
+/** The same answers, but a session that ends with ours (sessionOutlivesMs null). */
+const closing = () => s.service({ wrap: (simulator) => new Outliving(simulator, null) });
 
 interface Row {
   state: string;
@@ -293,6 +300,40 @@ describe('the late re-ask (0014)', { timeout: 90_000 }, () => {
     await endBackoff(s);
     await cycle(service);
     expect(await unresolved()).toHaveLength(1);
+  });
+
+  it('pending past expiry and not found at the provider: EXPIRED, re-asked, late capture once', async () => {
+    const service = outliving();
+    const p = await s.pay(s.a);
+    await opened(s, p, service);
+    const open = await row(p.payment);
+    expect(open).toMatchObject({ state: 'PENDING', rechecks: false });
+    answers.set(open.order_code, { kind: 'not_found' });
+    await expire(s, p.payment);
+    await cycle(service);
+    const ended = await row(p.payment);
+    expect(ended).toMatchObject({ state: 'EXPIRED', rechecks: true });
+    expect(ended.in_seconds).toBeGreaterThan(50);
+    answers.set(ended.order_code, capturedAnswer(ended));
+    await due(p.payment);
+    await cycle(service);
+    await capturedOnce(p);
+    expect(await recordedByRecheck(p.payment)).toBe(1);
+    await endBackoff(s);
+    await cycle(service);
+    await capturedOnce(p);
+    expect(await recordedByRecheck(p.payment)).toBe(1);
+  });
+
+  it('pending past expiry and not found, sessions that end with ours: no EXPIRED, no re-ask', async () => {
+    const service = closing();
+    const p = await s.pay(s.a);
+    await opened(s, p, service);
+    const open = await row(p.payment);
+    answers.set(open.order_code, { kind: 'not_found' });
+    await expire(s, p.payment);
+    await cycle(service);
+    expect(await row(p.payment)).toMatchObject({ state: 'PENDING', rechecks: false });
   });
 
   it('a simulator payment never gets a re-ask (its sessions do not outlive their end)', async () => {

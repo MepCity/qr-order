@@ -285,6 +285,17 @@ describe('fetch (retrieve by token)', () => {
       why: 'FAILURE_CODE',
       errorCode: '5099',
     });
+    expect(classifyRetrieve(failure('9999'), { orderCode: ORDER, token: TOKEN }, SECRET)).toEqual({
+      kind: 'malformed',
+      why: 'FAILURE_CODE',
+      errorCode: '9999',
+    });
+    // 5122: no completed payment for the token (observed in the test account).
+    expect(await fetchWith(failure('5122'))).toEqual({ kind: 'not_found' });
+    expect(classifyRetrieve(failure('5122'), { orderCode: ORDER, token: TOKEN }, SECRET)).toEqual({
+      kind: 'not_found',
+      errorCode: '5122',
+    });
     expect(
       classifyRetrieve(parseIyzicoJson(retrieved()), { orderCode: ORDER, token: TOKEN }, SECRET),
     ).toMatchObject({ kind: 'payment' });
