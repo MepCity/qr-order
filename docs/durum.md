@@ -33,7 +33,8 @@ G4a (15 Aralık 2026): iyzico bağdaştırıcısı yalnız test ortamı (sandbox
 - Sağlayıcıya özgü her şey kendi klasöründedir (`packages/payments/src/iyzico/`, `simulator/`); çekirdek, sağlayıcı tanımları listesini dolaşır ve sağlayıcı adına koşul içermez.
 - Genel eklemeler: alıcı alanlarına şehir ve ülke (`0013`), ödeme sayfasından form gönderimiyle dönüş (303), kapatılamayan oturumlar için "sonradan bir kez daha sor" kuralı (`0014`, `recheck_at`; 24 saat yanıt alınamazsa `PROVIDER_RECHECK_UNRESOLVED` bulgusu).
 - İş bölümü: Neon haftalık kotası %1 olduğu için (sıfırlanma 20 Aralık) uygulama Opus'a, dar düzeltmeler Sonnet'e verildi; iki tur bağımsız Opus incelemesi yapıldı.
-- Sıradaki: deneme aracının çıktısıyla eşlemeyi kesinleştirmek, ardından kalıcı deneme kurulumu (I1, Mac mini) ve test hesabıyla uçtan uca deneme.
+- I1 (15 Aralık 2026): kalıcı deneme kurulumu `pnpm stage` ile yapılır (kalıcı PostgreSQL, sabit anahtarlar ve QR bağlantıları, süreç gözetimi, launchd şablonu, yalnız bildirim yolunu açan ayrı uç). Bu bir deneme ortamıdır, canlı değildir: [deneme-ortami.md](deneme-ortami.md). Bağımsız incelemesi yapıldı; kilit dosyası ve silme komutundaki süreç kimliği bulguları kapatıldı.
+- Sıradaki: Mac mini'ye kurulum ve Tailscale Funnel ile açma (hesap sahibinin Tailscale'de HTTPS ve Funnel izni gerekir), deneme aracının çıktısıyla iyzico eşlemesini kesinleştirmek, test hesabıyla uçtan uca deneme.
 
 Yok: kasa ve yazarkasa bağlantısı, oda hesabı, canlı sağlayıcıyla tahsilat.
 

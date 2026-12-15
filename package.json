@@ -11,6 +11,8 @@
     "verify": "node scripts/verify.mjs",
     "verify:e2e": "node scripts/e2e.mjs",
     "demo": "node scripts/demo.mjs",
+    "stage": "node scripts/stage.mjs",
+    "test:stage": "node scripts/stage/run-tests.mjs",
     "staff:create": "node packages/database/dist/cli/staff-create.js",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

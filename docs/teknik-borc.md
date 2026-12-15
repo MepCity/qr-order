@@ -388,6 +388,16 @@ Bu turda ayrıca panel testlerindeki ad karşılaştırması sağlamlaştırıld
 | G4-6 | Düşük  | Sağlayıcı anahtarı kapalıyken bekleyen sonradan sorma işleri süresiz bekler ve 24 saat sınırı işlemez.                                                                                                  | Kapatma sırasında bekleyen işler için bulgu.                                                     | I     | Açık  |
 | G4-7 | Düşük  | Dönüşteki 303 yanıtına güvenlik başlıklarının eklendiği tarayıcıda doğrulanmadı.                                                                                                                        | Uçtan uca denemede yanıt başlıkları okunur.                                                      | G4    | Açık  |
 
+## I1 kalıcı deneme kurulumu (15 Aralık 2026)
+
+| No   | Önem  | Açık kalem                                                                                                                             | Ne yapılacak                                                    | Aşama | Durum |
+| ---- | ----- | -------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ----- | ----- |
+| I1-1 | Orta  | Tailscale Funnel'ın ziyaretçi adresini `X-Forwarded-For` ile ilettiği gerçek kurulumda doğrulanmadı; iletmezse hız sınırı tek kovadır. | Kurulumda API günlüğünde ziyaretçi adresi okunur.               | I     | Açık  |
+| I1-2 | Orta  | Deneme ortamında yedekleme elle; personel e-postası kapalı (davet ve parola sıfırlama 503).                                            | Canlıya hazırlıkta otomatik yedek ve gerçek e-posta gönderici.  | I     | Açık  |
+| I1-3 | Düşük | Elle çalıştırılan `stage up` çökerse alt süreçler kapıları tutabilir (launchd altında süreç grubu temizlenir).                         | Süreç grubuyla sonlandırma.                                     | I     | Açık  |
+| I1-4 | Düşük | Uçlarda yukarı akış zaman aşımı ve bağlantı sınırı yok; launchd'nin kendi günlük dosyaları döndürülmüyor.                              | Canlıya hazırlıkta ters vekil ile birlikte ele alınır.          | I     | Açık  |
+| I1-5 | Orta  | CI'da `typography.spec.ts:116` (mobil, kategori sekmesi "seçili" işareti) `9087bce` koşusunda kaldı; yerelde üç tam koşuda geçti.      | Yinelenirse sekme kaydırma izleyicisinin zamanlaması incelenir. | F     | Açık  |
+
 ## Dış denetim (`a91ada8`, 14 Aralık 2026)
 
 İkinci yapay zekânın bağımsız denetimi. Dört bulgu kendi testleriyle gösterildi; ilgili kod ana oturumca okunarak doğrulandı. C aşaması bu kalemler kapanmadan kapatılmaz.
