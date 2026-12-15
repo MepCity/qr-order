@@ -1,10 +1,12 @@
 'use client';
 
 import type { I18n } from '../i18n';
+import { upperUi } from '../i18n/uppercase';
 import { paymentStateKey } from './payLogic';
 import { waitingBodyKey } from './payPhaseText';
 import type { GuestBillState } from './useGuestBill';
-import ops from './GuestOps.module.css';
+import b from '@qr/guest-theme/Bill.module.css';
+import o from '@qr/guest-theme/Orders.module.css';
 
 /**
  * The guest's active payment: being prepared, open at the provider (continue or cancel), being
@@ -26,13 +28,13 @@ export function PayWaitingCard({
   return (
     <>
       {payError && (
-        <p className={ops.reasonText} role="alert" data-testid="pay-error">
+        <p className={o.reasonBox} role="alert" data-testid="pay-error">
           {t(payError.key, payError.params)}
         </p>
       )}
       {open && (
         <div
-          className={ops.payWaitingBox}
+          className={b.waitingBox}
           role="status"
           aria-live="polite"
           data-testid="pay-waiting"
@@ -40,35 +42,42 @@ export function PayWaitingCard({
           data-payment-state={activePayment.state}
           data-phase={phase}
         >
-          <strong>{t(phase === 'resume' ? 'bill.resumeTitle' : 'bill.waitingTitle')}</strong>
-          <p className={ops.payHint}>{t(waitingBodyKey(phase, waitingTimeout))}</p>
-          <div className={ops.lineRow}>
+          <strong className={b.waitingTitle}>
+            {upperUi(t(phase === 'resume' ? 'bill.resumeTitle' : 'bill.waitingTitle'), i18n.ui)}
+          </strong>
+          <p className={b.hintOnBand}>{t(waitingBodyKey(phase, waitingTimeout))}</p>
+          <div className={b.row}>
             <span>{t(paymentStateKey(activePayment.state, activePayment.cancelRequested))}</span>
-            <strong>{money(activePayment.amountMinor, activePayment.currency)}</strong>
+            <strong className={b.rowAmount}>
+              {money(activePayment.amountMinor, activePayment.currency)}
+            </strong>
           </div>
           {(canCancel || phase === 'cancelling') && (
-            <div className={ops.actionRow}>
+            <div className={o.actionRow}>
               {phase === 'resume' && (
                 <button
                   type="button"
-                  className={ops.payDockBtn}
+                  className={o.payDockBtn}
                   disabled={cancelling}
                   onClick={billState.continuePayment}
                   data-testid="pay-continue-btn"
                 >
-                  {t('bill.resumeContinue')}
+                  {upperUi(t('bill.resumeContinue'), i18n.ui)}
                 </button>
               )}
               <button
                 type="button"
-                className={ops.secondaryBtn}
+                className={o.secondaryBtn}
                 disabled={cancelling || !canCancel}
                 onClick={() => void billState.cancelPayment()}
                 data-testid="pay-cancel-btn"
               >
-                {cancelling || phase === 'cancelling'
-                  ? t('bill.cancelling')
-                  : t('bill.cancelPayment')}
+                {upperUi(
+                  cancelling || phase === 'cancelling'
+                    ? t('bill.cancelling')
+                    : t('bill.cancelPayment'),
+                  i18n.ui,
+                )}
               </button>
             </div>
           )}
@@ -76,13 +85,15 @@ export function PayWaitingCard({
       )}
       {activePayment && phase === 'done' && (
         <p
-          className={activePayment.state === 'CAPTURED' ? ops.paySuccessBox : ops.reasonText}
+          className={activePayment.state === 'CAPTURED' ? b.successBox : o.reasonBox}
           role="status"
           data-testid="pay-terminal-status"
           data-payment-state={activePayment.state}
         >
-          {t(paymentStateKey(activePayment.state))} ·{' '}
-          {money(activePayment.amountMinor, activePayment.currency)}
+          {activePayment.state === 'CAPTURED'
+            ? upperUi(t(paymentStateKey(activePayment.state)), i18n.ui)
+            : t(paymentStateKey(activePayment.state))}{' '}
+          · {money(activePayment.amountMinor, activePayment.currency)}
         </p>
       )}
     </>

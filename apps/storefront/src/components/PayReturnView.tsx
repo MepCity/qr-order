@@ -4,6 +4,7 @@ import type { PaymentState } from '@qr/domain';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createI18n } from '../i18n';
 import type { MessageKey } from '../i18n/messages';
+import { upperUi } from '../i18n/uppercase';
 import { ApiError, readCart } from './cart';
 import { fetchPayReturn, type PayReturnStateDto } from './guestPayApi';
 import { BackoffPoller, paymentStateKey } from './payLogic';
@@ -14,7 +15,7 @@ import {
   readPayReturnSession,
   type StoredPayReturn,
 } from './payStorage';
-import s from './PayReturn.module.css';
+import s from '@qr/guest-theme/PayReturn.module.css';
 
 const TERMINAL_STATES = new Set<PaymentState>(['CAPTURED', 'FAILED', 'EXPIRED', 'CANCELLED']);
 const FAILED_PREPAID_STATES = new Set<PaymentState>(['FAILED', 'EXPIRED', 'CANCELLED']);
@@ -148,11 +149,16 @@ export default function PayReturnView({
 
   return (
     <main className={s.shell} lang={ui} data-testid="pay-return-page">
-      <section className={s.card} aria-live="polite" data-payment-state={data?.state ?? 'CHECKING'}>
+      <div className={s.topBar} aria-hidden="true" />
+      <section
+        className={s.content}
+        aria-live="polite"
+        data-payment-state={data?.state ?? 'CHECKING'}
+      >
         {notFound ? (
           <>
             <h1 className={s.title} data-testid="pay-return-title">
-              {t('payReturn.notFoundTitle')}
+              {upperUi(t('payReturn.notFoundTitle'), ui)}
             </h1>
             <p className={s.body}>{t('payReturn.notFoundBody')}</p>
             <p className={s.hint} data-testid="pay-return-rescan-hint">
@@ -162,22 +168,22 @@ export default function PayReturnView({
         ) : (
           <>
             <span className={`${s.badge} ${badgeTone ?? ''}`} data-testid="pay-return-badge">
-              {t(paymentStateKey(state))}
+              {upperUi(t(paymentStateKey(state)), ui)}
             </span>
             <h1 className={s.title} data-testid="pay-return-title">
-              {t(titleKeyFor(state))}
+              {upperUi(t(titleKeyFor(state)), ui)}
             </h1>
             <p className={s.body} data-testid="pay-return-body">
               {t(bodyKeyFor(state, slow))}
             </p>
             {data && (
               <div className={s.amountRow} data-testid="pay-return-amount">
-                <span>{t('payReturn.amountLabel')}</span>
-                <strong>{money(data.amountMinor, data.currency)}</strong>
+                <span className={s.amountLabel}>{t('payReturn.amountLabel')}</span>
+                <strong className={s.amountValue}>{money(data.amountMinor, data.currency)}</strong>
               </div>
             )}
             {loadFailed && !data && (
-              <div className={s.actions} role="alert" data-testid="pay-return-error">
+              <div className={s.errorBox} role="alert" data-testid="pay-return-error">
                 <p className={s.body}>{t('payReturn.errorBody')}</p>
                 <button
                   type="button"
@@ -185,7 +191,7 @@ export default function PayReturnView({
                   onClick={() => setRetryCount((c) => c + 1)}
                   data-testid="pay-return-retry"
                 >
-                  {t('action.retry')}
+                  {upperUi(t('action.retry'), ui)}
                 </button>
               </div>
             )}
@@ -198,7 +204,7 @@ export default function PayReturnView({
                   referrerPolicy="no-referrer"
                   data-testid="pay-return-back-to-menu"
                 >
-                  {t('payReturn.backToMenu')}
+                  {upperUi(t('payReturn.backToMenu'), ui)}
                 </a>
               </div>
             ) : (

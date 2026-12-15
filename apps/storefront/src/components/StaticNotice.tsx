@@ -27,7 +27,7 @@ export default function StaticNotice({
       <h1 lang={primary}>{translate(primary, `page.${page}.title`)}</h1>
       <p lang={primary}>{translate(primary, `page.${page}.body`)}</p>
       {others.map((locale) => (
-        <p key={locale} lang={locale}>
+        <p key={locale} lang={locale} className="pointStateSummary">
           {translate(locale, `page.${page}.summary`)}
         </p>
       ))}

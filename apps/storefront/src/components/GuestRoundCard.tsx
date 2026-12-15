@@ -1,13 +1,14 @@
 'use client';
 
 import type { I18n } from '../i18n';
+import { upperUi } from '../i18n/uppercase';
 import type { GuestRoundDto } from './guestApi';
 import type { GuestBillRoundDto } from './guestPayApi';
 import { RestoreCartAction } from './RestoreCartAction';
 import { RoundPayInfo } from './RoundPayInfo';
 import { isWithdrawableState } from './roundPolling';
 import { WithdrawControl } from './WithdrawControl';
-import ops from './GuestOps.module.css';
+import o from '@qr/guest-theme/Orders.module.css';
 
 const PAYMENT_END_REASONS = new Set(['PAYMENT_FAILED', 'PAYMENT_TIMEOUT', 'PAYMENT_CANCELLED']);
 
@@ -18,8 +19,10 @@ export function paymentEndReason(round: Pick<GuestRoundDto, 'reasonCode'> | unde
 }
 
 function badgeTone(status: GuestRoundDto['status']): string {
-  if (status === 'READY' || status === 'SERVED') return ops.statusReady ?? '';
-  if (status === 'REJECTED' || status === 'CANCELLED') return ops.statusBad ?? '';
+  if (status === 'READY' || status === 'SERVED') return o.statusPositive ?? '';
+  if (status === 'REJECTED' || status === 'CANCELLED' || status === 'WITHDRAWN') {
+    return o.statusNegative ?? '';
+  }
   return '';
 }
 
@@ -52,47 +55,49 @@ export function GuestRoundCard({
 
   return (
     <article
-      className={ops.roundCard}
+      className={o.roundBlock}
       data-testid={`guest-round-${round.id}`}
       data-round-status={round.status}
     >
-      <div className={ops.roundTop}>
-        <strong>{roundLabel}</strong>
+      <div className={o.roundHead}>
+        <h3 className={o.roundTitle}>{upperUi(roundLabel, i18n.ui)}</h3>
         <span
-          className={`${ops.statusBadge} ${badgeTone(round.status)}`}
+          className={`${o.statusTag} ${badgeTone(round.status)}`}
           data-testid={`guest-round-status-${round.id}`}
         >
-          {t(`orders.status.${round.status}`)}
+          {upperUi(t(`orders.status.${round.status}`), i18n.ui)}
         </span>
       </div>
 
       {round.reason && (
-        <p className={ops.reasonText} data-testid={`guest-round-reason-${round.id}`}>
+        <p className={o.reasonBox} data-testid={`guest-round-reason-${round.id}`}>
           {t('orders.reason', { reason: round.reason })}
         </p>
       )}
       {endReasonCode && (
-        <p className={ops.reasonText} data-testid={`guest-round-end-reason-${round.id}`}>
+        <p className={o.reasonBox} data-testid={`guest-round-end-reason-${round.id}`}>
           {t(`orders.endReason.${endReasonCode}`)}
         </p>
       )}
 
-      <ul className={ops.lineList}>
+      <ul className={o.lineList}>
         {round.lines.map((line) => (
-          <li key={line.position} className={ops.lineRow}>
-            <span className={line.voided ? ops.voidedLine : undefined}>
+          <li key={line.position} className={o.lineRow}>
+            <span className={`${o.lineName} ${line.voided ? (o.voidedLine ?? '') : ''}`}>
               {i18n.number(line.quantity)} × {line.name}
               {line.voided ? ` (${t('orders.voidedLine')})` : ''}
             </span>
-            <span className={line.voided ? ops.voidedLine : undefined}>
+            <span className={`${o.lineAmount} ${line.voided ? (o.voidedLine ?? '') : ''}`}>
               {money(line.quantity * line.unitMinor, round.currency)}
             </span>
           </li>
         ))}
       </ul>
 
-      <div className={ops.roundTop}>
-        <strong>{round.voidedMinor > 0 ? t('orders.netTotal') : t('receipt.total')}</strong>
+      <div className={o.totalRow}>
+        <span>
+          {upperUi(round.voidedMinor > 0 ? t('orders.netTotal') : t('receipt.total'), i18n.ui)}
+        </span>
         <strong data-testid={`guest-round-total-${round.id}`}>
           {money(netMinor, round.currency)}
         </strong>

@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import type { I18n } from '../i18n';
+import { upperUi } from '../i18n/uppercase';
 import {
   BuyerFieldsForm,
   EMPTY_BUYER_DRAFT,
@@ -12,7 +13,8 @@ import type { GuestBillRoundDto } from './guestPayApi';
 import { roundPayRequest } from './payAmounts';
 import { PayWaitingCard } from './PayWaitingCard';
 import type { GuestBillState } from './useGuestBill';
-import ops from './GuestOps.module.css';
+import b from '@qr/guest-theme/Bill.module.css';
+import o from '@qr/guest-theme/Orders.module.css';
 
 /**
  * Paying a prepaid round. The amount is the round's available amount from the bill, sent with
@@ -53,10 +55,10 @@ export function PrepaidPayBox({
   }
 
   return (
-    <div data-testid="prepaid-pay-box">
+    <div className={b.prepaidBox} data-testid="prepaid-pay-box">
       <PayWaitingCard billState={billState} i18n={i18n} />
       {onlineDisabled && (
-        <p className={ops.reasonText} data-testid="prepaid-online-disabled">
+        <p className={o.reasonBox} data-testid="prepaid-online-disabled">
           {t('bill.payRoundUnavailable')}
         </p>
       )}
@@ -71,24 +73,30 @@ export function PrepaidPayBox({
             onChange={setBuyerDraft}
           />
           {localError && (
-            <p className={ops.reasonText} role="alert" data-testid="prepaid-local-error">
+            <p className={o.reasonBox} role="alert" data-testid="prepaid-local-error">
               {localError}
             </p>
           )}
-          <div className={ops.actionRow}>
+          <div className={o.actionRow}>
             <button
               type="button"
-              className={ops.payDockBtn}
+              className={b.prepaidBtn}
               disabled={starting || !request}
               onClick={handlePayNow}
               data-testid="pay-round-now"
               data-amount-minor={request?.amountMinor ?? 0}
             >
-              {starting
-                ? t('bill.starting')
-                : request && bill
-                  ? t('bill.payRoundButton', { amount: money(request.amountMinor, bill.currency) })
-                  : t('bill.loading')}
+              <span>
+                {upperUi(
+                  starting
+                    ? t('bill.starting')
+                    : request && bill
+                      ? t('bill.payRoundButton')
+                      : t('bill.loading'),
+                  i18n.ui,
+                )}
+              </span>
+              {!starting && request && bill && <b>{money(request.amountMinor, bill.currency)}</b>}
             </button>
           </div>
         </>

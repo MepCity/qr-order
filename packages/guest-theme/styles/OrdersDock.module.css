@@ -1,0 +1,74 @@
+.ordersDock {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  z-index: 25;
+  max-width: calc(100vw - 24px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.ordersDockRaised {
+  bottom: calc(76px + env(safe-area-inset-bottom));
+}
+
+button.ordersBtn,
+button.payBtn {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  min-width: 44px;
+  max-width: 100%;
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 8px;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1.125rem;
+  letter-spacing: 0.012em;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+button.ordersBtn {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+button.payBtn {
+  background: var(--accent-strong);
+  color: var(--paper);
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  button.ordersBtn,
+  button.payBtn {
+    transition:
+      transform 0.15s var(--ease),
+      background-color 0.2s var(--ease);
+  }
+  button.ordersBtn:active,
+  button.payBtn:active {
+    transform: scale(0.97);
+  }
+}
+
+@media (min-width: 900px) {
+  .ordersDock,
+  .ordersDockRaised {
+    left: 32px;
+    right: auto;
+    bottom: 24px;
+    max-width: calc(100vw - 440px);
+  }
+}

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNod
 import { ArrowUp, Search, X } from 'lucide-react';
 import styles from '@qr/guest-theme/Menu.module.css';
 import type { I18n } from '../i18n';
-import { upperName } from '../i18n/uppercase';
+import { upperName, upperUi } from '../i18n/uppercase';
 import type { MenuData, Product } from '../types';
 import CartBar from './CartBar';
 import CategoryIndex from './CategoryIndex';
@@ -366,7 +366,7 @@ export default function Menu({
         ))}
         {!sections.length && (
           <div className={styles.empty}>
-            <h2>{t('menu.empty')}</h2>
+            <h2>{upperUi(t('menu.empty'), i18n.ui)}</h2>
             <button
               type="button"
               className={styles.emptyBtn}
@@ -375,7 +375,7 @@ export default function Menu({
                 chooseCategory('');
               }}
             >
-              {t('menu.showAll')}
+              {upperUi(t('menu.showAll'), i18n.ui)}
             </button>
           </div>
         )}

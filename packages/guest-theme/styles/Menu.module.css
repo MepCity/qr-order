@@ -267,20 +267,39 @@ button.tab:focus-visible {
 
 /* Empty state & footer */
 .empty {
-  text-align: center;
-  padding: 48px 16px;
+  text-align: left;
+  max-width: 1200px;
+  margin-inline: auto;
+  padding: 32px 16px;
 }
 
 .empty h2 {
   font-family: var(--display);
   font-weight: 700;
-  font-size: 1.75rem;
-  text-transform: uppercase;
+  font-size: 1.25rem;
   letter-spacing: 0.012em;
-  margin: 0 0 12px;
+  line-height: 1.15;
+  margin: 0 0 14px;
 }
 
-button.emptyBtn,
+button.emptyBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 16px;
+  border: 1px solid var(--ink);
+  border-radius: 3px;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1rem;
+  letter-spacing: 0.012em;
+  line-height: 1.1;
+}
+
 button.backTop {
   display: inline-flex;
   align-items: center;

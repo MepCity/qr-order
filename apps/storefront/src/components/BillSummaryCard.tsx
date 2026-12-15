@@ -1,11 +1,13 @@
 'use client';
 
 import type { I18n } from '../i18n';
+import { upperUi } from '../i18n/uppercase';
 import type { GuestRoundDto } from './guestApi';
 import type { GuestBillDto } from './guestPayApi';
 import { paymentStateKey } from './payLogic';
 import { RoundPayInfo } from './RoundPayInfo';
-import ops from './GuestOps.module.css';
+import b from '@qr/guest-theme/Bill.module.css';
+import o from '@qr/guest-theme/Orders.module.css';
 
 export function BillSummaryCard({
   bill,
@@ -21,31 +23,37 @@ export function BillSummaryCard({
 
   return (
     <>
-      <section className={ops.roundCard} aria-label={t('bill.ownSection')}>
-        <strong>{t('bill.ownSection')}</strong>
+      <section className={b.section} aria-label={t('bill.ownSection')}>
+        <h3 className={b.sectionTitle}>{upperUi(t('bill.ownSection'), i18n.ui)}</h3>
         {bill.own.length === 0 ? (
-          <p className={ops.payHint}>{t('bill.ownEmpty')}</p>
+          <p className={o.payHint}>{t('bill.ownEmpty')}</p>
         ) : (
           bill.own.map((ownRound) => {
             const full = roundById.get(ownRound.roundId);
+            const roundLabel =
+              ownRound.number !== null
+                ? t('orders.roundNumber', { number: ownRound.number })
+                : t('orders.roundFallback');
             return (
-              <div key={ownRound.roundId} className={ops.billRoundBlock}>
-                <div className={ops.lineRow}>
-                  <strong>
-                    {ownRound.number !== null
-                      ? t('orders.roundNumber', { number: ownRound.number })
-                      : t('orders.roundFallback')}
+              <div key={ownRound.roundId} className={b.roundBlock}>
+                <div className={b.row}>
+                  <strong>{upperUi(roundLabel, i18n.ui)}</strong>
+                  <strong className={b.rowAmount}>
+                    {money(ownRound.totalMinor, bill.currency)}
                   </strong>
-                  <strong>{money(ownRound.totalMinor, bill.currency)}</strong>
                 </div>
                 {full && (
-                  <ul className={ops.lineList}>
+                  <ul className={o.lineList}>
                     {full.lines.map((line) => (
-                      <li key={line.position} className={ops.lineRow}>
-                        <span className={line.voided ? ops.voidedLine : undefined}>
+                      <li key={line.position} className={o.lineRow}>
+                        <span
+                          className={`${o.lineName} ${line.voided ? (o.voidedLine ?? '') : ''}`}
+                        >
                           {i18n.number(line.quantity)} × {line.name}
                         </span>
-                        <span className={line.voided ? ops.voidedLine : undefined}>
+                        <span
+                          className={`${o.lineAmount} ${line.voided ? (o.voidedLine ?? '') : ''}`}
+                        >
                           {money(line.quantity * line.unitMinor, bill.currency)}
                         </span>
                       </li>
@@ -63,22 +71,22 @@ export function BillSummaryCard({
           })
         )}
         {bill.othersPayableMinor > 0 && (
-          <div className={ops.lineRow} data-testid="bill-others-line">
+          <div className={b.row} data-testid="bill-others-line">
             <span>{t('bill.othersLabel')}</span>
-            <strong>{money(bill.othersPayableMinor, bill.currency)}</strong>
+            <strong className={b.rowAmount}>{money(bill.othersPayableMinor, bill.currency)}</strong>
           </div>
         )}
-        <hr className={ops.payDivider} />
-        <div className={ops.lineRow} data-testid="bill-own-payable">
+        <hr className={b.divider} />
+        <div className={b.row} data-testid="bill-own-payable">
           <span>{t('bill.ownPayable')}</span>
-          <strong>{money(bill.ownPayableMinor, bill.currency)}</strong>
+          <strong className={b.rowAmount}>{money(bill.ownPayableMinor, bill.currency)}</strong>
         </div>
-        <div className={ops.lineRow} data-testid="bill-table-payable">
-          <strong>{t('bill.tablePayable')}</strong>
-          <strong>{money(bill.tablePayableMinor, bill.currency)}</strong>
+        <div className={b.dueRow} data-testid="bill-table-payable">
+          <span>{upperUi(t('bill.tablePayable'), i18n.ui)}</span>
+          <strong className={b.rowAmount}>{money(bill.tablePayableMinor, bill.currency)}</strong>
         </div>
         {bill.heldMinor > 0 && (
-          <p className={ops.payHint} data-testid="bill-in-progress">
+          <p className={o.payHint} data-testid="bill-in-progress">
             {t('bill.inProgressTotal', { amount: money(bill.heldMinor, bill.currency) })}
           </p>
         )}
@@ -86,20 +94,20 @@ export function BillSummaryCard({
 
       {bill.payments.length > 0 && (
         <section
-          className={ops.roundCard}
+          className={b.section}
           aria-label={t('bill.paymentsSection')}
           data-testid="bill-payments"
         >
-          <strong>{t('bill.paymentsSection')}</strong>
-          <ul className={ops.lineList}>
+          <h3 className={b.sectionTitle}>{upperUi(t('bill.paymentsSection'), i18n.ui)}</h3>
+          <ul className={o.lineList}>
             {bill.payments.map((p) => (
               <li key={p.id} data-testid={`bill-payment-${p.id}`}>
-                <div className={ops.lineRow}>
+                <div className={b.row}>
                   <span>{t(paymentStateKey(p.state, p.cancelRequested))}</span>
-                  <strong>{money(p.amountMinor, p.currency)}</strong>
+                  <strong className={b.rowAmount}>{money(p.amountMinor, p.currency)}</strong>
                 </div>
                 {p.refundedMinor > 0 && (
-                  <div className={ops.payMetaRow} data-testid={`bill-payment-refunded-${p.id}`}>
+                  <div className={o.payMetaRow} data-testid={`bill-payment-refunded-${p.id}`}>
                     <span>
                       {t('orders.refundedAmount', { amount: money(p.refundedMinor, p.currency) })}
                     </span>

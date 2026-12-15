@@ -14,7 +14,6 @@ button.trigger[aria-haspopup='dialog'] {
   font-weight: 700;
   font-size: 1rem;
   letter-spacing: 0.012em;
-  text-transform: uppercase;
   line-height: 1.1;
 }
 
@@ -65,7 +64,6 @@ button.trigger[aria-haspopup='dialog'] {
   font-weight: 700;
   font-size: 1.75rem;
   letter-spacing: 0.012em;
-  text-transform: uppercase;
   line-height: 1.1;
 }
 

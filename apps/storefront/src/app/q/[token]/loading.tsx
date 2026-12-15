@@ -6,7 +6,8 @@ export default async function Loading() {
   const ui = guessUi(await requestPreferences());
   return (
     <main className="pointState" role="status" lang={ui} data-testid="menu-loading">
-      {translate(ui, 'menu.loading')}
+      <p>{translate(ui, 'menu.loading')}</p>
+      <span className="pointStateProgress" aria-hidden="true" />
     </main>
   );
 }

@@ -2,7 +2,8 @@
 
 import { useState } from 'react';
 import type { I18n } from '../i18n';
-import ops from './GuestOps.module.css';
+import { upperUi } from '../i18n/uppercase';
+import o from '@qr/guest-theme/Orders.module.css';
 
 /**
  * "Put this order back in the bag" for an order whose payment failed. An empty bag is filled at
@@ -24,41 +25,41 @@ export function RestoreCartAction({
 
   if (confirming && cartHasLines) {
     return (
-      <div className={ops.confirmBox} role="alertdialog" data-testid="restore-cart-confirm">
+      <div className={o.confirmBox} role="alertdialog" data-testid="restore-cart-confirm">
         <span>{t('orders.restoreCartConfirm')}</span>
-        <div className={ops.actionRow}>
+        <div className={o.actionRow}>
           <button
             type="button"
-            className={ops.dangerBtn}
+            className={o.dangerConfirmBtn}
             onClick={() => {
               setConfirming(false);
               onRestore();
             }}
             data-testid="restore-cart-replace"
           >
-            {t('orders.restoreCartReplace')}
+            {upperUi(t('orders.restoreCartReplace'), i18n.ui)}
           </button>
           <button
             type="button"
-            className={ops.secondaryBtn}
+            className={o.secondaryBtn}
             onClick={() => setConfirming(false)}
             data-testid="restore-cart-keep"
           >
-            {t('orders.restoreCartKeep')}
+            {upperUi(t('orders.restoreCartKeep'), i18n.ui)}
           </button>
         </div>
       </div>
     );
   }
   return (
-    <div className={ops.actionRow}>
+    <div className={o.actionRow}>
       <button
         type="button"
-        className={ops.payDockBtn}
+        className={o.payDockBtn}
         onClick={() => (cartHasLines ? setConfirming(true) : onRestore())}
         data-testid={testId}
       >
-        {t('orders.restoreCart')}
+        {upperUi(t('orders.restoreCart'), i18n.ui)}
       </button>
     </div>
   );

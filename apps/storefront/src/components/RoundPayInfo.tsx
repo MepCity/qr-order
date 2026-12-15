@@ -2,7 +2,7 @@
 
 import type { I18n } from '../i18n';
 import type { GuestBillRoundDto } from './guestPayApi';
-import ops from './GuestOps.module.css';
+import o from '@qr/guest-theme/Orders.module.css';
 
 /**
  * What the bill says about one of the guest's rounds: what is left to pay, what was refunded, and
@@ -24,7 +24,7 @@ export function RoundPayInfo({
   return (
     <>
       {(partlyPaid || billRound.refundedMinor > 0) && (
-        <div className={ops.payMetaRow} data-testid={`${testIdPrefix}-paid`}>
+        <div className={o.payMetaRow} data-testid={`${testIdPrefix}-paid`}>
           {partlyPaid && (
             <span data-testid={`${testIdPrefix}-remaining`}>
               {t('orders.remainingAmount', { amount: money(billRound.payableMinor, currency) })}
@@ -38,7 +38,7 @@ export function RoundPayInfo({
         </div>
       )}
       {billRound.availableMinor < billRound.payableMinor && (
-        <p className={ops.payHint} data-testid={`${testIdPrefix}-in-progress`}>
+        <p className={o.payHint} data-testid={`${testIdPrefix}-in-progress`}>
           {t('orders.paymentInProgress')}
         </p>
       )}

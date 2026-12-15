@@ -2,8 +2,10 @@
 
 import { useId } from 'react';
 import type { I18n } from '../i18n';
+import { upperUi } from '../i18n/uppercase';
 import type { GuestBuyerField, StartPaymentRequest } from './guestPayApi';
-import ops from './GuestOps.module.css';
+import b from '@qr/guest-theme/Bill.module.css';
+import o from '@qr/guest-theme/Orders.module.css';
 
 export interface BuyerDraft {
   readonly values: Readonly<Record<GuestBuyerField, string>>;
@@ -75,20 +77,23 @@ export function BuyerFieldsForm({
   const baseId = useId();
   if (fields.length === 0) return null;
   const { t } = i18n;
+  const errorId = `${baseId}-buyer-error`;
 
   return (
-    <fieldset className={ops.payFieldset} data-testid="buyer-fields-form" disabled={disabled}>
-      <legend className={ops.payLegend}>{t('buyer.sectionTitle')}</legend>
+    <fieldset className={b.fieldset} data-testid="buyer-fields-form" disabled={disabled}>
+      <legend className={b.legend}>{upperUi(t('buyer.sectionTitle'), i18n.ui)}</legend>
       {fields.map((field) => {
         const meta = FIELD_INPUT_TYPE[field];
         return (
-          <label key={field} className={ops.payField} htmlFor={`${baseId}-${field}`}>
+          <label key={field} className={b.field} htmlFor={`${baseId}-${field}`}>
             <span>{t(`buyer.${field}`)}</span>
             <input
               id={`${baseId}-${field}`}
               type={meta.type}
               autoComplete={meta.autoComplete}
               required
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? errorId : undefined}
               value={draft.values[field]}
               onChange={(e) =>
                 onChange({ ...draft, values: { ...draft.values, [field]: e.target.value } })
@@ -98,18 +103,21 @@ export function BuyerFieldsForm({
           </label>
         );
       })}
-      <label className={ops.consentRow} htmlFor={`${baseId}-consent`}>
-        <input
-          id={`${baseId}-consent`}
-          type="checkbox"
-          checked={draft.consent}
-          onChange={(e) => onChange({ ...draft, consent: e.target.checked })}
-          data-testid="buyer-consent"
-        />
-        <span>{t('buyer.consent')}</span>
+      <label className={b.consentRow} htmlFor={`${baseId}-consent`}>
+        <span className={b.consentControl}>
+          <input
+            id={`${baseId}-consent`}
+            type="checkbox"
+            checked={draft.consent}
+            onChange={(e) => onChange({ ...draft, consent: e.target.checked })}
+            data-testid="buyer-consent"
+          />
+          <span className={b.consentBox} aria-hidden="true" />
+        </span>
+        <span className={b.consentText}>{t('buyer.consent')}</span>
       </label>
       {error && (
-        <p className={ops.reasonText} role="alert" data-testid="buyer-error">
+        <p className={o.reasonBox} id={errorId} role="alert" data-testid="buyer-error">
           {error}
         </p>
       )}

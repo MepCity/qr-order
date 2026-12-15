@@ -5,7 +5,7 @@ import { guestTheme } from '@qr/guest-theme';
 import ps from '@qr/guest-theme/ProductSheet.module.css';
 import s from '@qr/guest-theme/Shopping.module.css';
 import type { I18n } from '../i18n';
-import { upperName } from '../i18n/uppercase';
+import { upperName, upperUi } from '../i18n/uppercase';
 import type { MenuData, Product } from '../types';
 import OptionPicker from './OptionPicker';
 import { missingGroups, toSelections, unitPrice, type Picks } from './options';
@@ -85,7 +85,7 @@ export default function ProductPanel({
           )}
           {item.optionGroups.length > 0 && (
             <small className={ps.kicker} lang={i18n.ui}>
-              {t('product.customizeLabel')}
+              {upperUi(t('product.customizeLabel'), i18n.ui)}
             </small>
           )}
           <h2
@@ -162,7 +162,9 @@ export default function ProductPanel({
             aria-describedby={item.available && missing.length ? 'missing-options' : undefined}
             onClick={onSave}
           >
-            <span>{editing !== undefined ? t('product.update') : t('product.add')}</span>
+            <span>
+              {upperUi(editing !== undefined ? t('product.update') : t('product.add'), i18n.ui)}
+            </span>
             <b>{price(unitMinor * qty)}</b>
           </button>
         </div>

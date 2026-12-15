@@ -205,7 +205,8 @@ export default function Storefront({
   if (state === 'loading')
     return (
       <main className="pointState" role="status">
-        {i18n.t('menu.loading')}
+        <p>{i18n.t('menu.loading')}</p>
+        <span className="pointStateProgress" aria-hidden="true" />
       </main>
     );
   if (typeof state === 'string')

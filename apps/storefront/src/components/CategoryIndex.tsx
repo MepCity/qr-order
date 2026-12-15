@@ -91,7 +91,7 @@ export default function CategoryIndex({ data, i18n, active, latinWords, onChoose
         }}
       >
         <LayoutGrid size={19} aria-hidden="true" />
-        <span>{title}</span>
+        <span>{upperUi(title, i18n.ui)}</span>
       </button>
       <dialog
         ref={dialog}
@@ -104,7 +104,9 @@ export default function CategoryIndex({ data, i18n, active, latinWords, onChoose
       >
         <div className={s.sheet}>
           <div className={s.header}>
-            <h2 id={uid}>{title}</h2>
+            <h2 id={uid} aria-label={title}>
+              {upperUi(title, i18n.ui)}
+            </h2>
             <button
               type="button"
               className={s.close}

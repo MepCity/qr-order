@@ -2,10 +2,12 @@
 
 import { useId } from 'react';
 import type { I18n } from '../i18n';
+import { upperUi } from '../i18n/uppercase';
 import type { GuestBillDto } from './guestPayApi';
 import type { MessageKey } from '../i18n/messages';
 import { splitShareMinor, type BillPayChoice } from './payAmounts';
-import ops from './GuestOps.module.css';
+import b from '@qr/guest-theme/Bill.module.css';
+import o from '@qr/guest-theme/Orders.module.css';
 
 export type { BillPayChoice };
 
@@ -49,11 +51,11 @@ export function BillScopeSelector({
   const errorId = `${baseId}-amount-error`;
 
   return (
-    <fieldset className={ops.payFieldset} disabled={disabled} data-testid="bill-scope-selector">
-      <legend className={ops.payLegend}>{t('bill.scopeLegend')}</legend>
+    <fieldset className={b.fieldset} disabled={disabled} data-testid="bill-scope-selector">
+      <legend className={b.legend}>{upperUi(t('bill.scopeLegend'), i18n.ui)}</legend>
 
       {bill.ownAvailableMinor > 0 && (
-        <label className={ops.radioRow}>
+        <label className={b.scopeRow} data-selected={choice === 'own' ? 'true' : undefined}>
           <input
             type="radio"
             name={`${baseId}-scope`}
@@ -62,14 +64,15 @@ export function BillScopeSelector({
             onChange={() => onChoiceChange('own')}
             data-testid="bill-scope-own"
           />
-          <span>
+          <span className={b.scopeLabel}>
             {t('bill.scopeOwn', { amount: money(bill.ownAvailableMinor, bill.currency) })}
           </span>
+          <span className={b.scopeCheck} aria-hidden="true" />
         </label>
       )}
 
       {bill.tableAvailableMinor > 0 && (
-        <label className={ops.radioRow}>
+        <label className={b.scopeRow} data-selected={choice === 'table' ? 'true' : undefined}>
           <input
             type="radio"
             name={`${baseId}-scope`}
@@ -78,14 +81,15 @@ export function BillScopeSelector({
             onChange={() => onChoiceChange('table')}
             data-testid="bill-scope-table"
           />
-          <span>
+          <span className={b.scopeLabel}>
             {t('bill.scopeTable', { amount: money(bill.tableAvailableMinor, bill.currency) })}
           </span>
+          <span className={b.scopeCheck} aria-hidden="true" />
         </label>
       )}
 
       {bill.customMaxMinor > 0 && (
-        <label className={ops.radioRow}>
+        <label className={b.scopeRow} data-selected={choice === 'custom' ? 'true' : undefined}>
           <input
             type="radio"
             name={`${baseId}-scope`}
@@ -94,13 +98,14 @@ export function BillScopeSelector({
             onChange={() => onChoiceChange('custom')}
             data-testid="bill-scope-custom"
           />
-          <span>{t('bill.scopeCustom')}</span>
+          <span className={b.scopeLabel}>{t('bill.scopeCustom')}</span>
+          <span className={b.scopeCheck} aria-hidden="true" />
         </label>
       )}
 
       {choice === 'custom' && (
-        <div className={ops.customAmountBox} data-testid="bill-custom-box">
-          <label className={ops.payField} htmlFor={`${baseId}-amount`}>
+        <div className={b.bandBox} data-testid="bill-custom-box">
+          <label className={b.field} htmlFor={`${baseId}-amount`}>
             <span>{t('bill.customAmount')}</span>
             <input
               id={`${baseId}-amount`}
@@ -115,31 +120,31 @@ export function BillScopeSelector({
               data-testid="bill-custom-input"
             />
           </label>
-          <p className={ops.payHint} id={`${baseId}-range`} data-testid="bill-custom-range">
+          <p className={b.hintOnBand} id={`${baseId}-range`} data-testid="bill-custom-range">
             {t('bill.amountRangeHint', {
               min: money(bill.customMinMinor, bill.currency),
               max: money(bill.customMaxMinor, bill.currency),
             })}
           </p>
           {customError && (
-            <p className={ops.reasonText} id={errorId} role="alert" data-testid="bill-custom-error">
+            <p className={o.reasonBox} id={errorId} role="alert" data-testid="bill-custom-error">
               {t(customError)}
             </p>
           )}
-          <div className={ops.actionRow}>
+          <div className={o.actionRow}>
             <button
               type="button"
-              className={ops.secondaryBtn}
+              className={o.secondaryBtn}
               aria-expanded={splitOpen}
               onClick={onSplitToggle}
               data-testid="bill-split-toggle"
             >
-              {t('bill.splitToggle')}
+              {upperUi(t('bill.splitToggle'), i18n.ui)}
             </button>
           </div>
           {splitOpen && (
-            <div className={ops.splitBox} data-testid="bill-split-box">
-              <label className={ops.payField} htmlFor={`${baseId}-people`}>
+            <div className={b.splitBox} data-testid="bill-split-box">
+              <label className={b.field} htmlFor={`${baseId}-people`}>
                 <span>{t('bill.splitPeople')}</span>
                 <input
                   id={`${baseId}-people`}
@@ -153,24 +158,26 @@ export function BillScopeSelector({
                 />
               </label>
               {splitMinor !== null && (
-                <p className={ops.payHint} data-testid="bill-split-preview">
+                <p className={b.hintOnBand} data-testid="bill-split-preview">
                   {t('bill.splitResult', {
                     people: parsedPeople,
                     amount: money(splitMinor, bill.currency),
                   })}
                 </p>
               )}
-              <button
-                type="button"
-                className={ops.secondaryBtn}
-                disabled={splitMinor === null}
-                onClick={() => {
-                  if (splitMinor !== null) onSplitApply(splitMinor);
-                }}
-                data-testid="bill-split-apply"
-              >
-                {t('bill.splitApply')}
-              </button>
+              <div className={o.actionRow}>
+                <button
+                  type="button"
+                  className={o.secondaryBtn}
+                  disabled={splitMinor === null}
+                  onClick={() => {
+                    if (splitMinor !== null) onSplitApply(splitMinor);
+                  }}
+                  data-testid="bill-split-apply"
+                >
+                  {upperUi(t('bill.splitApply'), i18n.ui)}
+                </button>
+              </div>
             </div>
           )}
         </div>

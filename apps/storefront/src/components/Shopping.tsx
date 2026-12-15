@@ -29,7 +29,7 @@ import { keepAsDraft, submitCart, type SubmitContext } from './submitFlow';
 import { useShoppingPay, type GuestRuntime } from './useShoppingPay';
 import { useGuestRounds } from './useGuestRounds';
 import { useWaiterCall } from './useWaiterCall';
-import ops from './GuestOps.module.css';
+import ops from '@qr/guest-theme/Orders.module.css';
 import s from '@qr/guest-theme/Shopping.module.css';
 
 export type { GuestRuntime };

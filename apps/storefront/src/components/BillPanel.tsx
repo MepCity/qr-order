@@ -3,6 +3,7 @@
 import { ChevronRight, MapPin } from 'lucide-react';
 import { useEffect, useState, type RefObject } from 'react';
 import type { I18n } from '../i18n';
+import { upperUi } from '../i18n/uppercase';
 import type { MenuData } from '../types';
 import { BillScopeSelector } from './BillScopeSelector';
 import { BillSummaryCard } from './BillSummaryCard';
@@ -17,7 +18,8 @@ import { PayWaitingCard } from './PayWaitingCard';
 import { CloseSheetButton } from './ShoppingParts';
 import { useBillChoice } from './useBillChoice';
 import type { GuestBillState } from './useGuestBill';
-import ops from './GuestOps.module.css';
+import b from '@qr/guest-theme/Bill.module.css';
+import o from '@qr/guest-theme/Orders.module.css';
 import s from '@qr/guest-theme/Shopping.module.css';
 
 /** While the sheet is open the bill is read again (conditionally) this often. */
@@ -82,8 +84,8 @@ export default function BillPanel({
   return (
     <>
       <div className={s.top}>
-        <h2 id="shopping-title" tabIndex={-1} ref={headingRef}>
-          {t('bill.title')}
+        <h2 id="shopping-title" tabIndex={-1} ref={headingRef} aria-label={t('bill.title')}>
+          {upperUi(t('bill.title'), i18n.ui)}
         </h2>
         <span lang={i18n.locale}>
           <MapPin size={15} />
@@ -96,36 +98,38 @@ export default function BillPanel({
         {billError && (
           // No bill yet: nothing to show. A bill already shown stays, marked as possibly old.
           <div
-            className={ops.confirmBox}
+            className={o.confirmBox}
             role={bill ? 'status' : 'alert'}
             data-testid={bill ? 'bill-stale' : 'bill-error'}
           >
             <span>{t(bill ? 'bill.refreshFailed' : 'bill.loadFailed')}</span>
-            <button
-              type="button"
-              className={ops.secondaryBtn}
-              onClick={billState.refreshBill}
-              data-testid={bill ? 'bill-stale-retry' : 'bill-error-retry'}
-            >
-              {t('action.retry')}
-            </button>
+            <div className={o.actionRow}>
+              <button
+                type="button"
+                className={o.secondaryBtn}
+                onClick={billState.refreshBill}
+                data-testid={bill ? 'bill-stale-retry' : 'bill-error-retry'}
+              >
+                {upperUi(t('action.retry'), i18n.ui)}
+              </button>
+            </div>
           </div>
         )}
         {bill && (
           <>
             <BillSummaryCard bill={bill} rounds={rounds} i18n={i18n} />
             {!owed && (
-              <p className={ops.paySuccessBox} data-testid="bill-nothing-due">
-                {t('bill.nothingDue')}
-              </p>
+              <div className={b.empty} data-testid="bill-nothing-due">
+                <p className={b.emptyTitle}>{upperUi(t('bill.nothingDue'), i18n.ui)}</p>
+              </div>
             )}
             {owed && !bill.online && (
-              <p className={ops.reasonText} data-testid="bill-online-disabled">
+              <p className={o.reasonBox} data-testid="bill-online-disabled">
                 {t('bill.onlineDisabled')}
               </p>
             )}
             {allHeld && !isWaiting && (
-              <p className={ops.reasonText} data-testid="bill-all-held">
+              <p className={o.reasonBox} data-testid="bill-all-held">
                 {t('bill.allHeld')}
               </p>
             )}
@@ -133,12 +137,12 @@ export default function BillPanel({
             {canPay && !isWaiting && (
               <>
                 {pick.scopeCleared !== null && (
-                  <p className={ops.reasonText} role="alert" data-testid="bill-scope-cleared">
+                  <p className={o.reasonBox} role="alert" data-testid="bill-scope-cleared">
                     {t('bill.scopeCleared')}
                   </p>
                 )}
                 {pick.changedTo !== null && (
-                  <p className={ops.reasonText} role="alert" data-testid="bill-amount-changed">
+                  <p className={o.reasonBox} role="alert" data-testid="bill-amount-changed">
                     {t('bill.amountUpdated', { amount: money(pick.changedTo, bill.currency) })}
                   </p>
                 )}
@@ -170,7 +174,7 @@ export default function BillPanel({
                   onChange={setBuyerDraft}
                 />
                 {localError && (
-                  <p className={ops.reasonText} role="alert" data-testid="bill-local-error">
+                  <p className={o.reasonBox} role="alert" data-testid="bill-local-error">
                     {localError}
                   </p>
                 )}
@@ -189,12 +193,10 @@ export default function BillPanel({
             data-testid="bill-pay-submit"
             data-amount-minor={pick.request?.amountMinor ?? 0}
           >
-            {starting
-              ? t('bill.starting')
-              : pick.request
-                ? t('bill.payButton', { amount: money(pick.request.amountMinor, bill.currency) })
-                : t('bill.payButtonPlain')}
-            <ChevronRight size={17} />
+            <span>
+              {upperUi(starting ? t('bill.starting') : t('bill.payButtonPlain'), i18n.ui)}
+            </span>
+            {!starting && pick.request && <b>{money(pick.request.amountMinor, bill.currency)}</b>}
           </button>
         ) : (
           <button
@@ -203,7 +205,7 @@ export default function BillPanel({
             onClick={onClose}
             data-testid="bill-back-to-menu"
           >
-            {t('bag.backToMenu')}
+            {upperUi(t('bag.backToMenu'), i18n.ui)}
             <ChevronRight size={17} />
           </button>
         )}

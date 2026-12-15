@@ -6,7 +6,7 @@ import type { Receipt } from './cart';
 import type { GuestRoundDto } from './guestApi';
 import { receiptLabels } from './receiptLabels';
 import { OptionLine } from './ShoppingParts';
-import ops from './GuestOps.module.css';
+import o from '@qr/guest-theme/Orders.module.css';
 import cs from '@qr/guest-theme/CartSheet.module.css';
 import s from '@qr/guest-theme/Shopping.module.css';
 
@@ -33,12 +33,12 @@ export function ReceiptLines({
         return (
           <div key={i + ':' + line.productId} className={cs.summary}>
             <div className={s.spread}>
-              <strong className={voided ? ops.voidedLine : undefined}>
+              <strong className={voided ? o.voidedLine : undefined}>
                 {i18n.number(line.quantity)}&nbsp;×&nbsp;
                 <span lang={labels.name.lang}>{labels.name.text}</span>
                 {voided ? ` (${t('orders.voidedLine')})` : ''}
               </strong>
-              <b className={voided ? ops.voidedLine : undefined}>
+              <b className={voided ? o.voidedLine : undefined}>
                 {price(line.quantity * line.unitMinor, receipt.currency)}
               </b>
             </div>

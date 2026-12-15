@@ -1,0 +1,380 @@
+.section {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.section:first-child {
+  padding-top: 4px;
+}
+
+.sectionTitle {
+  margin: 0;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1.125rem;
+  letter-spacing: 0.012em;
+  line-height: 1.15;
+  color: var(--ink);
+}
+
+.roundBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.roundBlock:first-of-type {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  font-family: var(--sans);
+  font-size: 0.9375rem;
+  line-height: 1.4;
+}
+
+.rowAmount {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.divider {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 6px 0;
+}
+
+.dueRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1.25rem;
+  letter-spacing: 0.012em;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.fieldset {
+  border: 0;
+  padding: 16px 0 0;
+  margin: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.legend {
+  padding: 0;
+  margin: 0 0 4px;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1.125rem;
+  letter-spacing: 0.012em;
+  line-height: 1.15;
+  color: var(--ink);
+}
+
+.scopeRow {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-weight: 700;
+  font-size: 0.9375rem;
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.scopeRow input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  margin: 0;
+  cursor: pointer;
+}
+
+.scopeLabel {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.scopeCheck {
+  width: 24px;
+  height: 24px;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.scopeCheck::after {
+  content: '';
+  width: 9px;
+  height: 5px;
+  border-left: 2.5px solid var(--paper);
+  border-bottom: 2.5px solid var(--paper);
+  transform: rotate(-45deg) translate(1px, -1px) scale(0);
+}
+
+.scopeRow:has(input:checked) {
+  border-color: var(--accent-strong);
+  background: var(--accent-soft);
+}
+
+.scopeRow:has(input:checked) .scopeCheck {
+  border-color: var(--accent-strong);
+  background: var(--accent-strong);
+}
+
+.scopeRow:has(input:checked) .scopeCheck::after {
+  transform: rotate(-45deg) translate(1px, -1px) scale(1);
+}
+
+.scopeRow:has(input:focus-visible) {
+  outline: 3px solid var(--accent-strong);
+  outline-offset: 2px;
+}
+
+.bandBox {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 0;
+  border-radius: 3px;
+  background: var(--band);
+  color: var(--ink);
+}
+
+.splitBox {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 0 0;
+  border: 0;
+  border-radius: 3px;
+  background: var(--band);
+  color: var(--ink);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-family: var(--sans);
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.field input {
+  width: 100%;
+  height: 48px;
+  min-height: 48px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 1rem;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.field input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+
+.hintOnBand {
+  margin: 0;
+  font-family: var(--sans);
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: color-mix(in srgb, var(--ink) 76%, var(--band));
+}
+
+.consentRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 44px;
+  font-family: var(--sans);
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.consentControl {
+  position: relative;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+}
+
+.consentControl input {
+  position: absolute;
+  inset: 0;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.consentBox {
+  width: 24px;
+  height: 24px;
+  border: 2px solid var(--ink);
+  border-radius: 3px;
+  background: var(--paper);
+  display: grid;
+  place-items: center;
+}
+
+.consentBox::after {
+  content: '';
+  width: 10px;
+  height: 5px;
+  border-left: 2.5px solid var(--paper);
+  border-bottom: 2.5px solid var(--paper);
+  transform: rotate(-45deg) translate(1px, -1px) scale(0);
+}
+
+.consentControl input:checked + .consentBox {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+}
+
+.consentControl input:checked + .consentBox::after {
+  transform: rotate(-45deg) translate(1px, -1px) scale(1);
+}
+
+.consentControl:has(input:focus-visible) .consentBox {
+  outline: 3px solid var(--accent-strong);
+  outline-offset: 2px;
+}
+
+.consentText {
+  padding-top: 10px;
+  min-width: 0;
+}
+
+.waitingBox {
+  margin: 12px 0;
+  padding: 14px;
+  border-radius: 3px;
+  background: var(--band);
+  color: var(--ink);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.waitingTitle {
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1.125rem;
+  letter-spacing: 0.012em;
+  line-height: 1.15;
+}
+
+.successBox {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border-radius: 3px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1.125rem;
+  letter-spacing: 0.012em;
+  line-height: 1.2;
+}
+
+.prepaidBox {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.prepaidBtn.prepaidBtn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 18px;
+  border: 0;
+  border-radius: 3px;
+  background: var(--accent-strong);
+  color: var(--paper);
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1.25rem;
+  letter-spacing: 0.012em;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.empty {
+  text-align: left;
+  padding: 20px 0 8px;
+}
+
+.emptyTitle {
+  margin: 0;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1.25rem;
+  letter-spacing: 0.012em;
+  line-height: 1.15;
+  color: var(--ink);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .scopeRow,
+  .scopeCheck,
+  .scopeCheck::after,
+  .consentBox,
+  .consentBox::after {
+    transition:
+      background-color 0.2s var(--ease),
+      border-color 0.2s var(--ease),
+      transform 0.2s var(--ease);
+  }
+}

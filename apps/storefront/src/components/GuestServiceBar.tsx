@@ -4,7 +4,7 @@ import type { CallKind } from '@qr/domain';
 import { Bell, ReceiptText } from 'lucide-react';
 import type { I18n } from '../i18n';
 import type { WaiterCallState } from './useWaiterCall';
-import s from './GuestOps.module.css';
+import s from '@qr/guest-theme/Service.module.css';
 
 const KINDS: readonly {
   readonly kind: CallKind;

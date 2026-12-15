@@ -9,11 +9,11 @@ import {
   MapPin,
   Pencil,
   ReceiptText,
-  ShoppingBag,
   Truck,
 } from 'lucide-react';
 import { guestTheme } from '@qr/guest-theme';
 import type { I18n } from '../i18n';
+import { upperUi } from '../i18n/uppercase';
 import type { MenuData, Method, Product } from '../types';
 import { chosenMethod, lineKey, totals, type Cart } from './cart';
 import type { LineState } from './lineState';
@@ -106,8 +106,8 @@ export default function CartPanel({
   return (
     <>
       <div className={s.top}>
-        <h2 id="shopping-title" tabIndex={-1} ref={headingRef}>
-          {t('bag.title')}
+        <h2 id="shopping-title" tabIndex={-1} ref={headingRef} aria-label={t('bag.title')}>
+          {upperUi(t('bag.title'), i18n.ui)}
         </h2>
         <span lang={i18n.locale}>
           <MapPin size={15} />
@@ -132,8 +132,7 @@ export default function CartPanel({
         )}
         {!lines.length ? (
           <div className={cs.empty}>
-            <ShoppingBag size={34} />
-            <p>{t('bag.empty')}</p>
+            <p className={cs.emptyTitle}>{upperUi(t('bag.empty'), i18n.ui)}</p>
           </div>
         ) : (
           <>
@@ -243,7 +242,7 @@ export default function CartPanel({
               </p>
             )}
             <fieldset ref={paymentGroup} className={cs.payments} disabled={frozen}>
-              <legend>{t('payment.legend')}</legend>
+              <legend>{upperUi(t('payment.legend'), i18n.ui)}</legend>
               {(pending ? [pending.body.payment] : data.policy.methods).map((m) => {
                 const Icon = methodIcons[m];
                 return (
@@ -282,15 +281,15 @@ export default function CartPanel({
                 disabled={busy}
                 onClick={onKeepAsDraft}
               >
-                {t('bag.keepDraft')}
+                {upperUi(t('bag.keepDraft'), i18n.ui)}
               </button>
             ) : problem === 'recheck' ? (
-              <button className={s.primary} onClick={onReload}>
-                {t('bag.refreshMenu')}
+              <button className={s.primary} aria-label={t('bag.refreshMenu')} onClick={onReload}>
+                {upperUi(t('bag.refreshMenu'), i18n.ui)}
               </button>
             ) : changed && !soldOut && !reselect && !pending ? (
               <button className={s.primary} data-testid="accept-prices" onClick={onAcceptPrices}>
-                {t('bag.acceptPrices')}
+                {upperUi(t('bag.acceptPrices'), i18n.ui)}
               </button>
             ) : (
               <button
@@ -304,22 +303,25 @@ export default function CartPanel({
                 }
                 onClick={needsChoice ? showPaymentOptions : onSubmit}
               >
-                {busy
-                  ? t('bag.submitting')
-                  : pending
-                    ? t('bag.retry')
-                    : needsChoice
-                      ? t('bag.choosePayment')
-                      : problem === 'released' || problem === 'alreadySent'
-                        ? t('bag.sendAsNew')
-                        : t('bag.placeOrder')}
+                {upperUi(
+                  busy
+                    ? t('bag.submitting')
+                    : pending
+                      ? t('bag.retry')
+                      : needsChoice
+                        ? t('bag.choosePayment')
+                        : problem === 'released' || problem === 'alreadySent'
+                          ? t('bag.sendAsNew')
+                          : t('bag.placeOrder'),
+                  i18n.ui,
+                )}
                 <b>{price(totalMinor)}</b>
               </button>
             )}
           </>
         ) : (
           <button className={s.primary} data-testid="back-to-menu" onClick={onClose}>
-            {t('bag.backToMenu')}
+            {upperUi(t('bag.backToMenu'), i18n.ui)}
             <ChevronRight size={17} />
           </button>
         )}

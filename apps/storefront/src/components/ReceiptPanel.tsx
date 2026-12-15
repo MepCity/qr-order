@@ -2,6 +2,7 @@
 import type { RefObject } from 'react';
 import { ChevronRight, CircleCheck, MapPin } from 'lucide-react';
 import type { I18n } from '../i18n';
+import { upperUi } from '../i18n/uppercase';
 import type { MenuData, Product } from '../types';
 import type { Receipt } from './cart';
 import type { GuestRoundDto } from './guestApi';
@@ -15,7 +16,7 @@ import { isWithdrawableState } from './roundPolling';
 import { CloseSheetButton } from './ShoppingParts';
 import type { GuestBillState } from './useGuestBill';
 import { WithdrawControl } from './WithdrawControl';
-import ops from './GuestOps.module.css';
+import o from '@qr/guest-theme/Orders.module.css';
 import cs from '@qr/guest-theme/CartSheet.module.css';
 import s from '@qr/guest-theme/Shopping.module.css';
 
@@ -79,8 +80,13 @@ export default function ReceiptPanel({
       </div>
       <div className={s.scroll} data-scroll="">
         <CircleCheck className={cs.check} size={42} strokeWidth={1.5} />
-        <h2 id="shopping-title" tabIndex={-1} ref={headingRef}>
-          {hasLines ? t('receipt.last') : t('receipt.recorded')}
+        <h2
+          id="shopping-title"
+          tabIndex={-1}
+          ref={headingRef}
+          aria-label={hasLines ? t('receipt.last') : t('receipt.recorded')}
+        >
+          {upperUi(hasLines ? t('receipt.last') : t('receipt.recorded'), i18n.ui)}
         </h2>
         <section data-testid="receipt">
           <div className={`${s.meta} ${cs.receiptMeta}`}>
@@ -110,17 +116,17 @@ export default function ReceiptPanel({
             </p>
           )}
           {liveRound?.reason && (
-            <p className={ops.reasonText} data-testid="receipt-live-reason">
+            <p className={o.reasonBox} data-testid="receipt-live-reason">
               {t('orders.reason', { reason: liveRound.reason })}
             </p>
           )}
           {endReasonCode && (
-            <p className={ops.reasonText} data-testid="receipt-end-reason">
+            <p className={o.reasonBox} data-testid="receipt-end-reason">
               {t(`orders.endReason.${endReasonCode}`)}
             </p>
           )}
           {withdrawMessage && (
-            <p className={ops.reasonText} role="alert" data-testid="withdraw-message">
+            <p className={o.reasonBox} role="alert" data-testid="withdraw-message">
               {withdrawMessage}
             </p>
           )}
@@ -134,7 +140,10 @@ export default function ReceiptPanel({
           {receipt.note && <p className={s.lineNote}>{receipt.note}</p>}
           <div className={`${s.spread} ${cs.receiptTotal}`}>
             <strong>
-              {liveRound && liveRound.voidedMinor > 0 ? t('orders.netTotal') : t('receipt.total')}
+              {upperUi(
+                liveRound && liveRound.voidedMinor > 0 ? t('orders.netTotal') : t('receipt.total'),
+                i18n.ui,
+              )}
             </strong>
             <b data-testid="receipt-total">{price(netMinor, receipt.currency)}</b>
           </div>
@@ -169,15 +178,15 @@ export default function ReceiptPanel({
           {data.mode === 'DEMO' && <p className={cs.disclaimer}>{t('receipt.demo')}</p>}
         </section>
       </div>
-      <div className={s.footer}>
+      <div className={`${s.footer} ${o.footerStack}`}>
         {roundCount > 1 && onOpenOrders && (
           <button
             type="button"
-            className={ops.secondaryBtn}
+            className={`${o.secondaryBtn} ${o.fullWidth}`}
             onClick={onOpenOrders}
             data-testid="open-all-orders"
           >
-            {t('orders.viewAll')}
+            {upperUi(t('orders.viewAll'), i18n.ui)}
           </button>
         )}
         <button
@@ -185,7 +194,7 @@ export default function ReceiptPanel({
           data-testid={hasLines ? 'back-to-cart' : 'back-to-menu'}
           onClick={hasLines ? onBackToCart : onClose}
         >
-          {hasLines ? t('bag.backToBag') : t('bag.backToMenu')}
+          {upperUi(hasLines ? t('bag.backToBag') : t('bag.backToMenu'), i18n.ui)}
           <ChevronRight size={17} />
         </button>
       </div>

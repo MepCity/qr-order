@@ -29,7 +29,7 @@ test('Hızlı ekleme ürün penceresi açmaz ve geri alma sepeti eski haline get
   await expect(undo).toBeHidden();
   await page.reload();
   await page.getByTestId('open-cart').click();
-  await expect(page.getByText('Sepetiniz henüz boş.')).toBeVisible();
+  await expect(page.getByText('SEPETİNİZ HENÜZ BOŞ.')).toBeVisible();
 });
 
 test('Kategori dizininden yatay kaydırma yapmadan soğuk kahvelere geçilir', async ({ page }) => {
@@ -60,7 +60,7 @@ test('Oda siparişi ödeme yöntemi seçilmeden gönderilemez', async ({ page })
   const room = page.getByTestId('payment-ROOM_CHARGE');
   await expect(online.locator('input')).not.toBeChecked();
   await expect(room.locator('input')).not.toBeChecked();
-  await expect(submit).toContainText('Ödeme yöntemi seç');
+  await expect(submit).toContainText('ÖDEME YÖNTEMİ SEÇ');
   const posts: string[] = [];
   page.on('request', (r) => {
     if (r.method() === 'POST' && r.url().endsWith(api('oda-204', 'orders'))) posts.push(r.url());

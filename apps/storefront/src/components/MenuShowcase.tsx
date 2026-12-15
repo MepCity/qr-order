@@ -2,7 +2,7 @@
 import type { RefObject } from 'react';
 import styles from '@qr/guest-theme/Showcase.module.css';
 import type { I18n, PickedLabel } from '../i18n';
-import { upperName } from '../i18n/uppercase';
+import { upperName, upperUi } from '../i18n/uppercase';
 import type { Product } from '../types';
 
 export interface MenuShowcaseProps {
@@ -68,7 +68,7 @@ export default function MenuShowcase({
           data-testid="showcase-order"
           onClick={() => onSelect(product)}
         >
-          {i18n.t('menu.orderNow')}
+          {upperUi(i18n.t('menu.orderNow'), i18n.ui)}
         </button>
       </div>
     </section>

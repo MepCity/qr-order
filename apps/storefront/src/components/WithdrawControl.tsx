@@ -2,7 +2,8 @@
 
 import { useState } from 'react';
 import type { I18n } from '../i18n';
-import ops from './GuestOps.module.css';
+import { upperUi } from '../i18n/uppercase';
+import o from '@qr/guest-theme/Orders.module.css';
 
 /** "Withdraw this order" with its confirmation, for a round the guest may still withdraw. */
 export function WithdrawControl({
@@ -23,26 +24,26 @@ export function WithdrawControl({
 
   if (!confirming) {
     return (
-      <div className={ops.actionRow}>
+      <div className={o.actionRow}>
         <button
           type="button"
-          className={ops.secondaryBtn}
+          className={o.destructiveBtn}
           disabled={busy}
           onClick={() => setConfirming(true)}
           data-testid={buttonTestId}
         >
-          {t('orders.withdraw')}
+          {upperUi(t('orders.withdraw'), i18n.ui)}
         </button>
       </div>
     );
   }
   return (
-    <div className={ops.confirmBox} role="alertdialog" data-testid="withdraw-confirm-box">
+    <div className={o.confirmBox} role="alertdialog" data-testid="withdraw-confirm-box">
       <span>{t('orders.withdrawConfirm')}</span>
-      <div className={ops.actionRow}>
+      <div className={o.actionRow}>
         <button
           type="button"
-          className={ops.dangerBtn}
+          className={o.dangerConfirmBtn}
           disabled={busy}
           onClick={() => {
             setConfirming(false);
@@ -50,16 +51,16 @@ export function WithdrawControl({
           }}
           data-testid="withdraw-confirm-accept"
         >
-          {busy ? t('orders.withdrawBusy') : t('orders.withdrawAccept')}
+          {upperUi(busy ? t('orders.withdrawBusy') : t('orders.withdrawAccept'), i18n.ui)}
         </button>
         <button
           type="button"
-          className={ops.secondaryBtn}
+          className={o.secondaryBtn}
           disabled={busy}
           onClick={() => setConfirming(false)}
           data-testid="withdraw-confirm-cancel"
         >
-          {t('orders.withdrawKeep')}
+          {upperUi(t('orders.withdrawKeep'), i18n.ui)}
         </button>
       </div>
     </div>

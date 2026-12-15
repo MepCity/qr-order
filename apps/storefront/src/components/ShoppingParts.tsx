@@ -2,6 +2,7 @@
 import type { ReactNode } from 'react';
 import { Check, Minus, Plus, Trash2, Undo2, X } from 'lucide-react';
 import type { I18n } from '../i18n';
+import { upperUi } from '../i18n/uppercase';
 import type { Product } from '../types';
 import type { Addition } from './cart';
 import Pieces from './Pieces';
@@ -200,7 +201,7 @@ export function AddedFeedback({
           </span>
           <button type="button" data-testid="undo-add" onClick={onUndo}>
             <Undo2 size={16} />
-            {t('bag.undo')}
+            {upperUi(t('bag.undo'), i18n.ui)}
           </button>
         </div>
       )}

@@ -144,7 +144,6 @@
   font-family: var(--display);
   font-weight: 700;
   font-size: 1rem;
-  text-transform: uppercase;
   letter-spacing: 0.012em;
   background: transparent;
   color: var(--accent-strong);

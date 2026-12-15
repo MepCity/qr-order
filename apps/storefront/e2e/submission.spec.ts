@@ -134,7 +134,7 @@ test('413 kesin rettir: sepet düzenlemeye döner, hiçbir şey kaybolmaz', asyn
   await expect(page.getByTestId('order-note')).toBeEnabled();
   await expect(page.getByTestId('order-note')).toHaveValue('Büyük sepet');
   await expect(page.getByTestId('line-iced-latte')).toBeVisible();
-  await expect(page.getByTestId('submit-order')).toContainText('Sipariş ver');
+  await expect(page.getByTestId('submit-order')).toContainText('SİPARİŞ VER');
   expect(await page.evaluate((key) => localStorage.getItem(key), pendingKey)).toBeNull();
 });
 
@@ -149,7 +149,7 @@ test('Sonucu belirsiz denemenin tekrarı 413 alırsa bekleyen sipariş korunur',
   });
   const submit = page.getByTestId('submit-order');
   await submit.click();
-  await expect(submit).toContainText('Tekrar dene');
+  await expect(submit).toContainText('TEKRAR DENE');
   await submit.click();
   // The first attempt may have been recorded: the guest decides, with staff, as after a 401.
   await expect(page.getByTestId('keep-draft')).toBeVisible();
@@ -306,7 +306,7 @@ test('Bekleyen sipariş, menüdeki seçenek fiyatı değişse de gönderildiği 
   await expect(options).toContainText('50');
   await page.route(ordersPath, (route) => route.abort('connectionreset'), { times: 1 });
   await page.getByTestId('submit-order').click();
-  await expect(page.getByTestId('submit-order')).toContainText('Tekrar dene');
+  await expect(page.getByTestId('submit-order')).toContainText('TEKRAR DENE');
   // The menu now asks more for oat milk; the waiting attempt still sends the old price.
   await rewriteMenu(page, (menu) =>
     JSON.parse(

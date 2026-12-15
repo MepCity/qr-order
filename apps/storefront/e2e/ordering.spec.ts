@@ -107,7 +107,7 @@ test('Sepet sayfa yenilendiğinde korunur, başka masaya, odaya veya işletmeye 
     await page.goto(at(code));
     await expect(page.getByTestId('open-cart')).toBeVisible();
     await page.getByTestId('open-cart').click();
-    await expect(page.getByText('Sepetiniz henüz boş.')).toBeVisible();
+    await expect(page.getByText('SEPETİNİZ HENÜZ BOŞ.')).toBeVisible();
     await expect(page.getByTestId('view-cart')).toBeHidden();
     await expect(page.getByTestId('submit-order')).toBeHidden();
     await expect(page.getByText(itemNote)).toHaveCount(0);
@@ -182,9 +182,9 @@ test('Sunucu kaydettikten sonra bağlantı koparsa tekrar aynı siparişi dönd�
   });
   await page.getByTestId('submit-order').click();
   await expect.poll(() => attempts.length).toBe(1);
-  await expect(page.getByTestId('submit-order')).toContainText('Tekrar dene');
+  await expect(page.getByTestId('submit-order')).toContainText('TEKRAR DENE');
   await page.reload();
-  await expect(page.getByTestId('submit-order')).toContainText('Tekrar dene');
+  await expect(page.getByTestId('submit-order')).toContainText('TEKRAR DENE');
   await expect(page.getByTestId('order-note')).toBeDisabled();
   await expect(page.getByTestId('receipt')).toHaveCount(0);
   await page.getByTestId('submit-order').click();

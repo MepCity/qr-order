@@ -153,7 +153,7 @@ test('Bekleyen sipariş 401 alırsa sepet açık bir seçimle taslağa döner', 
   });
   const submit = page.getByTestId('submit-order');
   await submit.click();
-  await expect(submit).toContainText('Tekrar dene');
+  await expect(submit).toContainText('TEKRAR DENE');
   await submit.click();
   const problem = page.getByTestId('order-problem');
   await expect(problem).toContainText('personele sorun');
@@ -162,7 +162,7 @@ test('Bekleyen sipariş 401 alırsa sepet açık bir seçimle taslağa döner', 
   await page.waitForTimeout(300);
   expect(calls).toBe(2);
   await page.reload();
-  await expect(submit).toContainText('Tekrar dene');
+  await expect(submit).toContainText('TEKRAR DENE');
   await submit.click();
   await expect(page.getByTestId('keep-draft')).toBeVisible();
   expect(calls).toBe(3);
@@ -174,7 +174,7 @@ test('Bekleyen sipariş 401 alırsa sepet açık bir seçimle taslağa döner', 
   await expect(page.getByTestId('line-iced-latte')).toBeVisible();
   await expect(page.getByTestId('order-note')).toBeEnabled();
   await expect(page.getByTestId('order-note')).toHaveValue('Kurtarma');
-  await expect(submit).toContainText('Yeni sipariş olarak gönder');
+  await expect(submit).toContainText('YENİ SİPARİŞ OLARAK GÖNDER');
   const posted = page.waitForRequest((r) => isOrder(r.url()) && r.method() === 'POST');
   await submit.click();
   const request = await posted;
@@ -190,7 +190,7 @@ test('Bekleyen sipariş yeni sekmede aynı anahtarla sürer ve ikinci sipariş o
   await context.route(ordersPath, (route) => loseFirstResponse(route, seen));
   await openBag(page, 'salon-12', 'iced-latte', 'klasik-burger');
   await page.getByTestId('submit-order').click();
-  await expect(page.getByTestId('submit-order')).toContainText('Tekrar dene');
+  await expect(page.getByTestId('submit-order')).toContainText('TEKRAR DENE');
   expect(seen).toHaveLength(1);
 
   const rescan = await context.newPage();
@@ -215,7 +215,7 @@ test('Bekleyen sipariş yeni sekmede aynı anahtarla sürer ve ikinci sipariş o
   const later = await context.newPage();
   await later.goto(at('salon-12'));
   await later.getByTestId('open-cart').click();
-  await expect(later.getByText('Sepetiniz henüz boş.')).toBeVisible();
+  await expect(later.getByText('SEPETİNİZ HENÜZ BOŞ.')).toBeVisible();
 });
 
 test('Bir sekmede sipariş beklerken diğer sekme kendi sepetini korur, o sonuçlanınca gönderir', async ({
@@ -228,7 +228,7 @@ test('Bir sekmede sipariş beklerken diğer sekme kendi sepetini korur, o sonuç
   await context.route(ordersPath, (route) => loseFirstResponse(route, seen));
   await openBag(page, 'salon-12', 'klasik-burger');
   await page.getByTestId('submit-order').click();
-  await expect(page.getByTestId('submit-order')).toContainText('Tekrar dene');
+  await expect(page.getByTestId('submit-order')).toContainText('TEKRAR DENE');
   // The other tab's own bag is a different order: it is kept, not replaced by the waiting one.
   await other.getByTestId('submit-order').click();
   await expect(other.getByTestId('order-problem')).toContainText('hâlâ onay bekliyor');
@@ -261,7 +261,7 @@ test('POLICY_CHANGED bekleyen denemeyi bırakır ve menü yenilemesi ister', asy
   await page.unroute(ordersPath);
   await refresh.click();
   await page.getByTestId('open-cart').click();
-  await expect(page.getByTestId('submit-order')).toContainText('Sipariş ver');
+  await expect(page.getByTestId('submit-order')).toContainText('SİPARİŞ VER');
   await expect(page.getByTestId('order-note')).toBeEnabled();
   expect(
     await page.evaluate((key) => localStorage.getItem(key), 'qr:pending:v5:' + slot('salon-12')),
@@ -336,7 +336,7 @@ test('429 siparişte bekleyen denemeyi korur ve misafire yoğunluğu söyler', a
   );
   await page.getByTestId('submit-order').click();
   await expect(page.getByTestId('order-problem')).toContainText('çok yoğunuz');
-  await expect(page.getByTestId('submit-order')).toContainText('Tekrar dene');
+  await expect(page.getByTestId('submit-order')).toContainText('TEKRAR DENE');
   await page.unroute(ordersPath);
   const response = page.waitForResponse((r) => isOrder(r.url()) && r.request().method() === 'POST');
   await page.getByTestId('submit-order').click();

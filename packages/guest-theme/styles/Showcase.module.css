@@ -73,7 +73,6 @@ button.showcaseCta {
   font-family: var(--display);
   font-weight: 700;
   font-size: 1.3125rem;
-  text-transform: uppercase;
   letter-spacing: 0.012em;
   line-height: 1.08;
   padding: 12px 26px;

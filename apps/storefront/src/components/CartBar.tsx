@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import styles from '@qr/guest-theme/CartBar.module.css';
 import type { I18n } from '../i18n';
+import { upperUi } from '../i18n/uppercase';
 
 export interface CartBarProps {
   count: number;
@@ -72,7 +73,7 @@ export default function CartBar({ count, totalMinor, i18n, onCart }: CartBarProp
         }
       }}
     >
-      <span>{t('menu.viewBag')}</span>
+      <span>{upperUi(t('menu.viewBag'), i18n.ui)}</span>
       <b className={styles.cartBadge}>{i18n.number(displayCount)}</b>
       <strong className={styles.cartTotal}>{price(displayTotal)}</strong>
     </button>

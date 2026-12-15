@@ -225,7 +225,7 @@ test('Fiyatlar menünün para birimiyle Intl üzerinden yazılır, dil listesi v
   await page.keyboard.press('Escape');
   await latte.click();
   const sheet = page.getByRole('dialog').locator('[lang="en"]').first();
-  await expect(sheet).toContainText('Add to bag');
+  await expect(sheet).toContainText('ADD TO BAG');
   await expect(page.getByRole('dialog').getByRole('heading', { level: 2 })).toHaveAttribute(
     'lang',
     'de',
@@ -442,11 +442,11 @@ test('Dil değişse de yanıtı kaybolan sipariş aynı anahtar ve gövdeyle tek
     else await route.fulfill({ response });
   });
   await page.getByTestId('submit-order').click();
-  await expect(page.getByTestId('submit-order')).toContainText('Tekrar dene');
+  await expect(page.getByTestId('submit-order')).toContainText('TEKRAR DENE');
   await page.getByTestId('close-sheet').click();
   await switchLanguage(page, 'en');
   await page.getByTestId('view-cart').click();
-  await expect(page.getByTestId('submit-order')).toContainText('Retry');
+  await expect(page.getByTestId('submit-order')).toContainText('RETRY');
   await page.getByTestId('submit-order').click();
   await expect(page.getByTestId('receipt')).toBeVisible();
   expect(attempts).toHaveLength(2);
