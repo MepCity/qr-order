@@ -14,7 +14,7 @@ Hedef basit bir ilk sürüm değil, müşteriyle görüşmeden büyük oranda ta
 
 - Geliştirmeyi ana oturum yönetir ve işleri böler ([AGENTS.md](../AGENTS.md)). Uygulama görevleri `agy` ile Gemini 4 Neon'a verilir ve ana oturumca denetlenir; yetersiz kalan görev Opus 5.5'e geri alınır. Küçük, tarif edilmiş düzeltmeler Sonnet 5.5 ile yapılır. Opus bağımsız incelemesi güvenlik açısından kritik değişikliklerde ve aşama kapanışında yapılır.
 - İkinci bir yapay zekâ belirli aralıklarla bağımsız denetim yapar.
-- Çalışma `main` dalında yürür. Doğrulanmış her adım `origin` (`MepCity/qr-order`) deposuna gönderilir.
+- Çalışma `main` dalında yürür. Doğrulanmış her adım `origin` (`Workinton-Atasehir/qr-order`) deposuna gönderilir.
 - Commit mesajı tek satır, kısa ve açıklayıcıdır. Yapay zekâ imzası eklenmez.
 - Müşteriyle henüz teknik görüşme yapılmadı. Müşteriye özgü her şey ayar veya bağlantı olarak kurulur, gerçek sağlayıcı yokken simülatör kullanılır. Simülatörde çalışan bağlantı canlıya hazır diye raporlanmaz.
 

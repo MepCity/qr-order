@@ -30,7 +30,7 @@ Bu bir **deneme ortamıdır, üretim değildir.** API yalnız yerel kipte (`QR_M
 Aşağıda `H`, makinenin Tailscale adıdır (ör. `macmini.tailnet-adi.ts.net`; `tailscale status --json | grep DNSName` ile görülür).
 
 ```sh
-git clone git@github.com:MepCity/qr-order.git && cd qr-order
+git clone git@github.com:Workinton-Atasehir/qr-order.git && cd qr-order
 pnpm install --frozen-lockfile
 pnpm build
 pnpm stage init \

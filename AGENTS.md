@@ -27,5 +27,5 @@ Bu depo birden çok makinede ve oturumda sürdürülür. Devralan oturum şunlar
   - Tasarım kararları ana ajanda kalır. Aynı anda tek yazar: `agy` çalışırken başka ajan aynı dosyalara dokunmaz. `agy` commit ve push yapmaz.
 - Her uygulama görevinden sonra ana ajan `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm format:check`, `pnpm verify`, `pnpm verify:e2e` komutlarını kendisi çalıştırır. Bağımsız inceleme yukarıdaki kurala göre yapılır; bulgular `docs/teknik-borc.md` içine işlenir.
 - Commit mesajı tek satırdır (ör. `fix(api): ...`). Commit ve PR metinlerinde yapay zekâ imzası, `Co-Authored-By` satırı veya benzeri yer almaz.
-- Çalışma `main` dalında yürür. Doğrulanmış her adım `origin` (`MepCity/qr-order`) deposuna gönderilir. İşe başlamadan önce `git pull --ff-only` yapılır; aynı anda iki makinede düzenleme yapılmaz.
+- Çalışma `main` dalında yürür. Doğrulanmış her adım `origin` (`Workinton-Atasehir/qr-order`) deposuna gönderilir. İşe başlamadan önce `git pull --ff-only` yapılır; aynı anda iki makinede düzenleme yapılmaz.
 - Gereksinimler: Node 24–26, pnpm 10, Docker (testler tek kullanımlık PostgreSQL açar), Google Chrome (tarayıcı testleri).
