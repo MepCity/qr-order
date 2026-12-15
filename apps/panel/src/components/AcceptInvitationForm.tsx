@@ -116,7 +116,7 @@ export function AcceptInvitationForm() {
   return (
     <main className={authStyles.container}>
       <section className={authStyles.card}>
-        <h1 className={ui.pageTitle}>{i18n.t('auth.inviteTitle')}</h1>
+        <h1 className={authStyles.title}>{i18n.t('auth.inviteTitle')}</h1>
         <ErrorBanner error={error} />
         {loading ? (
           <p className={ui.muted}>{i18n.t('app.loading')}</p>
@@ -173,7 +173,11 @@ export function AcceptInvitationForm() {
                   <span className={ui.muted}>{i18n.t('auth.passwordHint')}</span>
                   <FieldError message={fields.password} />
                 </div>
-                <button type="submit" className={`${ui.button} ${ui.primary}`} disabled={pending}>
+                <button
+                  type="submit"
+                  className={`${ui.button} ${ui.primary} ${authStyles.submitBtn}`}
+                  disabled={pending}
+                >
                   {pending ? i18n.t('action.saving') : i18n.t('auth.inviteCreateAccount')}
                 </button>
               </form>
@@ -184,7 +188,7 @@ export function AcceptInvitationForm() {
                 </p>
                 <button
                   type="button"
-                  className={`${ui.button} ${ui.primary}`}
+                  className={`${ui.button} ${ui.primary} ${authStyles.submitBtn}`}
                   disabled={pending}
                   onClick={() => void joinExisting()}
                 >
@@ -220,7 +224,11 @@ export function AcceptInvitationForm() {
                     onChange={(e) => setLoginPassword(e.target.value)}
                   />
                 </div>
-                <button type="submit" className={`${ui.button} ${ui.primary}`} disabled={pending}>
+                <button
+                  type="submit"
+                  className={`${ui.button} ${ui.primary} ${authStyles.submitBtn}`}
+                  disabled={pending}
+                >
                   {pending ? i18n.t('auth.signingIn') : i18n.t('auth.signIn')}
                 </button>
               </form>

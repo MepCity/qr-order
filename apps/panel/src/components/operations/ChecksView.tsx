@@ -135,7 +135,7 @@ export function ChecksView() {
                 >
                   <div className={styles.itemTop}>
                     <strong>{localize(v.pointLabel, i18n.ui, defaultLocale)}</strong>
-                    <span className={ui.badge}>{v.mode}</span>
+                    <span className={ui.badgeData}>{v.mode}</span>
                   </div>
                   <div className={ui.muted}>
                     {i18n.t('ops.checks.spend')}: {i18n.money(v.spendMinor, v.currency ?? currency)}{' '}

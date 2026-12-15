@@ -44,10 +44,18 @@ export function TicketCard({
 
   const showRevert = canRevertTicket(ticket, canManage, canVoid);
   const showVoid = canVoidTicket(ticket, canManage, canVoid);
+  const stateClass =
+    ticket.state === 'NEW'
+      ? styles.ticketStateAttention
+      : ticket.state === 'READY'
+        ? styles.ticketStateReady
+        : ticket.state === 'CANCELLED'
+          ? styles.ticketStateProblem
+          : '';
 
   return (
     <article
-      className={`${styles.ticketCard} ${isNew ? styles.ticketCardNew : ''} ${pending ? styles.ticketCardPending : ''}`}
+      className={`${styles.ticketCard} ${stateClass} ${isNew ? styles.ticketCardNew : ''} ${pending ? styles.ticketCardPending : ''}`}
       aria-busy={pending || undefined}
       data-testid={`ticket-card-${ticket.id}`}
       data-ticket-state={ticket.state}
@@ -93,7 +101,7 @@ export function TicketCard({
                   )}
                 </span>
                 {voided ? (
-                  <span className={`${ui.badge} ${ui.badgeWarn}`}>
+                  <span className={`${ui.badge} ${ui.badgeBad}`}>
                     {i18n.t('ops.ticket.voided')}
                   </span>
                 ) : (

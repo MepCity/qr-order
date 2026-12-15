@@ -46,10 +46,10 @@ export function SignInForm() {
   return (
     <main className={authStyles.container}>
       <div className={authStyles.topBar}>
-        <strong>{i18n.t('app.title')}</strong>
+        <strong className={authStyles.brandTitle}>{i18n.t('app.title')}</strong>
         <select
           aria-label={i18n.t('app.language')}
-          className={ui.select}
+          className={authStyles.langSelect}
           value={i18n.ui}
           onChange={(e) => setLocale(e.target.value)}
         >
@@ -61,7 +61,7 @@ export function SignInForm() {
         </select>
       </div>
       <section className={authStyles.card}>
-        <h1 className={ui.pageTitle}>{i18n.t('auth.signInTitle')}</h1>
+        <h1 className={authStyles.title}>{i18n.t('auth.signInTitle')}</h1>
         <ErrorBanner error={error} />
         <form onSubmit={(e) => void submit(e)} className={ui.stack} noValidate>
           <div className={ui.field}>
@@ -96,7 +96,7 @@ export function SignInForm() {
           </div>
           <button
             type="submit"
-            className={`${ui.button} ${ui.primary}`}
+            className={`${ui.button} ${ui.primary} ${authStyles.submitBtn}`}
             disabled={pending}
             data-testid="signin-submit"
           >

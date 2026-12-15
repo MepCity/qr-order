@@ -166,7 +166,7 @@ export function ProductsView() {
                       {product.archivedAt ? (
                         <span className={ui.badge}>{i18n.t('status.archived')}</span>
                       ) : product.orderable === false ? (
-                        <span className={`${ui.badge} ${ui.badgeWarn}`}>
+                        <span className={`${ui.badgeData} ${ui.badgeWarn}`}>
                           {i18n.t('menu.notOrderable', {
                             groups: (product.unsatisfiedGroupIds ?? []).join(', '),
                           })}

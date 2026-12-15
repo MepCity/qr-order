@@ -165,3 +165,12 @@ export async function verifyQrSvgWithBarcodeDetector(
     description: 'Verified: Chrome BarcodeDetector read the rendered QR SVG as the guest link.',
   });
 }
+
+/**
+ * Folds text for a comparison that must not depend on how the guest menu prints capitals: a name is
+ * upper-cased word by word with Turkish or English rules (dotted İ or plain I), so both `ı` and `i`
+ * fold to `i` after Turkish lower-casing.
+ */
+export function foldCase(text: string): string {
+  return text.toLocaleLowerCase('tr').replaceAll('ı', 'i');
+}

@@ -96,7 +96,7 @@ export function ProductEditor({
   return (
     <div className={`${ui.card} ${ui.stack}`} data-testid="product-editor">
       <div className={ui.row}>
-        <h2 className={ui.sectionTitle}>
+        <h2 className={current ? ui.sectionTitleData : ui.sectionTitle}>
           {current ? `${i18n.t('action.edit')} · ${current.id}` : i18n.t('menu.newProduct')}
         </h2>
         {current && (

@@ -37,9 +37,23 @@ export function VisitRoundCard({
     (round.state === 'ACCEPTED' || round.state === 'COMPLETED') &&
     payableMinor > 0;
   const refundDebtMinor = round.refundDebtMinor;
+  const stateClass =
+    round.state === 'CANCELLED' || round.state === 'REJECTED' || refundDebtMinor > 0
+      ? styles.ticketStateProblem
+      : round.state === 'AWAITING_STAFF' ||
+          round.state === 'AWAITING_ROOM_APPROVAL' ||
+          round.state === 'AWAITING_PAYMENT' ||
+          heldMinor > 0
+        ? styles.ticketStateAttention
+        : round.state === 'COMPLETED' || (round.state === 'ACCEPTED' && payableMinor === 0)
+          ? styles.ticketStateReady
+          : '';
 
   return (
-    <article className={styles.ticketCard} data-testid={`visit-round-${round.id}`}>
+    <article
+      className={`${styles.ticketCard} ${stateClass}`}
+      data-testid={`visit-round-${round.id}`}
+    >
       <div className={styles.ticketHeader}>
         <div>
           <strong>
@@ -53,7 +67,7 @@ export function VisitRoundCard({
             <>
               {' '}
               <span
-                className={`${ui.badge} ${ui.badgeWarn}`}
+                className={`${ui.badgeData} ${ui.badgeWarn}`}
                 data-testid={`round-payment-in-progress-${round.id}`}
               >
                 {i18n.t('ops.checks.paymentInProgress')} ({i18n.money(heldMinor, round.currency)})
@@ -61,7 +75,9 @@ export function VisitRoundCard({
             </>
           )}
         </div>
-        <strong>{i18n.money(round.totalMinor, round.currency)}</strong>
+        <strong className={styles.amountDisplay}>
+          {i18n.money(round.totalMinor, round.currency)}
+        </strong>
       </div>
 
       <ul className={styles.itemList}>
@@ -81,7 +97,7 @@ export function VisitRoundCard({
           {settlements.map((st, idx) => (
             <span
               key={st.id ?? `${st.source}-${idx}`}
-              className={`${ui.badge} ${ui.badgeOk}`}
+              className={`${ui.badgeData} ${ui.badgeOk}`}
               data-settlement-source={st.source}
             >
               {st.source === 'PROVIDER'
@@ -113,7 +129,7 @@ export function VisitRoundCard({
       {refundDebtMinor > 0 && (
         <div className={ui.inlineActions}>
           <span
-            className={`${ui.badge} ${ui.badgeWarn}`}
+            className={`${ui.badgeData} ${ui.badgeWarn}`}
             data-testid={`round-refund-debt-${round.id}`}
           >
             {i18n.t('ops.checks.refundDebt')}: {i18n.money(refundDebtMinor, round.currency)}
@@ -131,7 +147,8 @@ export function VisitRoundCard({
             id={settleButtonId(round.id)}
             data-testid={`detail-settle-round-${round.id}`}
           >
-            {i18n.t('ops.inbox.settle')} ({i18n.money(payableMinor, round.currency)})
+            {i18n.t('ops.inbox.settle')}{' '}
+            <span className={ui.dataText}>({i18n.money(payableMinor, round.currency)})</span>
           </button>
         )}
         {canRefund && refundDebtMinor > 0 && (
@@ -142,7 +159,8 @@ export function VisitRoundCard({
             onClick={() => onManualRefund(round)}
             data-testid={`detail-manual-refund-${round.id}`}
           >
-            {i18n.t('ops.checks.manualRefundBtn')} ({i18n.money(refundDebtMinor, round.currency)})
+            {i18n.t('ops.checks.manualRefundBtn')}{' '}
+            <span className={ui.dataText}>({i18n.money(refundDebtMinor, round.currency)})</span>
           </button>
         )}
         {canVoid && round.state === 'ACCEPTED' && (

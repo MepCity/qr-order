@@ -19,30 +19,33 @@
   align-items: center;
   gap: 0.4rem;
   padding: 0.35rem 0.7rem;
-  border-radius: 4px;
-  border: 1px solid #98a2b3;
-  font-size: 0.875rem;
-  font-weight: 600;
-  background: #f9fafb;
-  color: #101828;
+  border-radius: 3px;
+  border: 1px solid var(--line);
+  font-family: var(--display);
+  font-size: 0.9375rem;
+  font-weight: 700;
+  letter-spacing: 0.012em;
+  text-transform: uppercase;
+  background: var(--band);
+  color: var(--ink);
 }
 
 .connLive {
-  border-color: #067647;
-  background: #ecfdf3;
-  color: #065f46;
+  border-color: var(--accent-strong);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
 }
 
 .connWarn {
-  border-color: #b54708;
-  background: #fffaeb;
-  color: #7a2e0e;
+  border-color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 10%, var(--paper));
+  color: var(--warn);
 }
 
 .connError {
-  border-color: #b42318;
-  background: #fef3f2;
-  color: #912018;
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 8%, var(--paper));
+  color: var(--danger);
 }
 
 .boardGrid {
@@ -59,9 +62,10 @@
 }
 
 .column {
-  background: #f2f4f7;
-  border: 1px solid #d0d5dd;
-  border-radius: 6px;
+  font-size: 1rem;
+  background: var(--band);
+  border: 1px solid var(--line);
+  border-radius: 3px;
   padding: 0.75rem;
   display: flex;
   flex-direction: column;
@@ -75,43 +79,61 @@
   align-items: center;
   gap: 0.5rem;
   margin: 0;
-  font-size: 1rem;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1.125rem;
+  line-height: 1.15;
+  letter-spacing: 0.012em;
+  text-transform: uppercase;
+  color: var(--ink);
 }
 
 .ticketCard {
-  background: #ffffff;
-  border: 2px solid #d0d5dd;
-  border-radius: 6px;
-  padding: 0.85rem;
+  font-size: 1rem;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--line);
+  border-radius: 3px;
+  padding: 0.9rem;
   display: flex;
   flex-direction: column;
-  gap: 0.6rem;
+  gap: 0.65rem;
   min-width: 0;
 }
 
+.ticketStateAttention {
+  border-left-color: var(--warn);
+}
+
+.ticketStateReady {
+  border-left-color: var(--accent-strong);
+}
+
+.ticketStateProblem {
+  border-left-color: var(--danger);
+}
+
 .ticketCardNew {
-  border-color: #0b5394;
-  background: #f0f7ff;
-  animation: newTicketPulse 1.2s ease-out 2;
+  background: var(--accent-soft);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ticketCardNew {
+    animation: newTicketPulse 1.2s var(--ease) 2;
+  }
 }
 
 @keyframes newTicketPulse {
   0% {
-    box-shadow: 0 0 0 0 rgba(11, 83, 148, 0.35);
+    background: color-mix(in srgb, var(--accent) 22%, var(--paper));
   }
   100% {
-    box-shadow: 0 0 0 8px rgba(11, 83, 148, 0);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ticketCardNew {
-    animation: none;
+    background: var(--accent-soft);
   }
 }
 
 .ticketCardPending {
-  opacity: 0.72;
+  background: var(--band);
 }
 
 .ticketHeader {
@@ -119,25 +141,38 @@
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
-  gap: 0.4rem;
-  border-bottom: 1px solid #e4e7ec;
+  gap: 0.45rem;
+  border-bottom: 1px solid var(--line);
   padding-bottom: 0.45rem;
 }
 
 .ageTimer {
+  font-family: var(--display);
   font-variant-numeric: tabular-nums;
   font-weight: 700;
-  font-size: 0.9375rem;
-  color: #344054;
+  font-size: 1.125rem;
+  line-height: 1.1;
+  letter-spacing: 0.012em;
+  color: var(--ink);
+}
+
+.amountDisplay {
+  font-family: var(--display);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  font-size: 1.125rem;
+  line-height: 1.15;
+  letter-spacing: 0.012em;
+  color: var(--ink);
 }
 
 .noteBox {
-  background: #fffaeb;
-  border: 1px solid #f79009;
-  border-radius: 4px;
-  padding: 0.35rem 0.55rem;
-  font-size: 0.875rem;
-  color: #7a2e0e;
+  background: color-mix(in srgb, var(--warn) 10%, var(--paper));
+  border: 1px solid var(--warn);
+  border-radius: 3px;
+  padding: 0.4rem 0.6rem;
+  font-size: 0.9375rem;
+  color: var(--warn);
   word-break: break-word;
 }
 
@@ -151,7 +186,7 @@
 }
 
 .itemRow {
-  border-bottom: 1px dashed #e4e7ec;
+  border-bottom: 1px dashed var(--line);
   padding-bottom: 0.45rem;
   display: flex;
   flex-direction: column;
@@ -168,26 +203,27 @@
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.45rem;
 }
 
 .voidedText {
   text-decoration: line-through;
-  color: #667085;
+  color: color-mix(in srgb, var(--ink) 74%, var(--paper));
 }
 
 .selectionList {
   margin: 0;
   padding-left: 1rem;
-  font-size: 0.85rem;
-  color: #344054;
+  font-size: 0.9375rem;
+  color: color-mix(in srgb, var(--ink) 74%, var(--paper));
 }
 
-.touchBtn {
+/* Doubled so the size wins over ui.module.css `.button` whichever stylesheet loads last. */
+.touchBtn.touchBtn {
   min-height: 44px;
   min-width: 44px;
   padding: 0.55rem 0.95rem;
-  font-size: 0.95rem;
+  font-size: 1rem;
 }
 
 .splitGrid {
@@ -204,20 +240,32 @@
 }
 
 .visitItem {
+  font-size: 1rem;
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
   width: 100%;
   text-align: left;
   padding: 0.75rem;
-  border: 1px solid #d0d5dd;
-  border-radius: 6px;
-  background: #ffffff;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--line);
+  border-radius: 3px;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.visitItem:hover {
+  background: var(--band);
 }
 
 .visitItemActive {
-  border-color: #101828;
-  background: #f2f4f7;
+  border-color: var(--accent-strong);
+  border-left-color: var(--accent-strong);
+  background: var(--accent-soft);
+}
+
+.visitItemActive:hover {
+  background: var(--accent-soft);
 }
 
 .summaryGrid {
@@ -227,18 +275,36 @@
 }
 
 .summaryCell {
-  border: 1px solid #e4e7ec;
-  border-radius: 4px;
-  padding: 0.55rem;
-  background: #f9fafb;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 0.6rem;
+  background: var(--band);
+}
+
+.summaryCell strong {
+  font-family: var(--display);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  font-size: 1.25rem;
+  line-height: 1.15;
+  letter-spacing: 0.012em;
+  color: var(--ink);
 }
 
 .dialogBox {
-  border: 2px solid #101828;
-  border-radius: 6px;
-  background: #ffffff;
+  border: 2px solid var(--ink);
+  border-radius: 3px;
+  background: var(--paper);
   padding: 1rem;
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .visitItem {
+    transition:
+      background-color 0.15s var(--ease),
+      border-color 0.15s var(--ease);
+  }
 }

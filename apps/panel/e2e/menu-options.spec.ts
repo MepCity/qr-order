@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures';
-import { createIsolatedPoint, panelApi } from './helpers';
+import { createIsolatedPoint, panelApi, foldCase } from './helpers';
 
 test.describe('option groups and set-menu choices', () => {
   test('creates/edits/reorders option group + choices (including set-menu choice), attaches to product, and guest sees them', async ({
@@ -123,7 +123,7 @@ test.describe('option groups and set-menu choices', () => {
     const groupFieldset = guestPage.getByTestId(`group-${groupId}`);
     await expect(groupFieldset).toBeVisible();
     // The guest sheet may print names in Turkish capitals; the order is what is checked here.
-    const choiceText = (await groupFieldset.innerText()).toLocaleLowerCase('tr');
+    const choiceText = foldCase(await groupFieldset.innerText());
     expect(choiceText.indexOf('set yan urun')).toBeGreaterThan(-1);
     expect(choiceText.indexOf('duzenlenen secim')).toBeGreaterThan(
       choiceText.indexOf('set yan urun'),

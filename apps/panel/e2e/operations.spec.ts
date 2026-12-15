@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { checkAccessibility, expect, seedRecord, test, webOrigin } from './fixtures';
-import { verifyQrSvgWithBarcodeDetector } from './helpers';
+import { verifyQrSvgWithBarcodeDetector, foldCase } from './helpers';
 
 test.describe('structure, QR links, guest price change (T10), OPEN_VISITS, and 412 conflicts', () => {
   test('creates brand -> branch -> area -> point -> QR link, guest opens it, revoke breaks it', async ({
@@ -76,8 +76,8 @@ test.describe('structure, QR links, guest price change (T10), OPEN_VISITS, and 4
     await expect(guestPage).toHaveTitle(new RegExp(branchName));
     // The guest header upper-cases the point label for display; compare case-insensitively.
     await expect
-      .poll(async () => (await guestPage.locator('body').textContent())?.toLocaleLowerCase('tr'))
-      .toContain(pointLabelTr.toLocaleLowerCase('tr'));
+      .poll(async () => foldCase((await guestPage.locator('body').textContent()) ?? ''))
+      .toContain(foldCase(pointLabelTr));
     await expect(guestPage.getByTestId('point-error')).toHaveCount(0);
 
     // Revoke the QR link in the panel and verify the guest gets not-found

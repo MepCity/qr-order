@@ -1,3 +1,22 @@
+@import '@fontsource-variable/manrope/index.css';
+@import '@fontsource/barlow-condensed/700.css';
+
+:root {
+  --paper: #fff;
+  --ink: #2b1a12;
+  --accent: #12a3b2;
+  --accent-strong: #0a6470;
+  --accent-soft: #e2f4f5;
+  --band: #f3f1ed;
+  --line: #dedad3;
+  --muted: #7b6e66;
+  --danger: #9b341b;
+  --warn: #7a4b00;
+  --display: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  --sans: 'Manrope Variable', system-ui, sans-serif;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
 *,
 *::before,
 *::after {
@@ -5,30 +24,26 @@
 }
 
 html {
-  font-family:
-    system-ui,
-    -apple-system,
-    BlinkMacSystemFont,
-    'Segoe UI',
-    Roboto,
-    sans-serif;
-  line-height: 1.5;
-  color: #1a1a1a;
-  background-color: #f8f8f7;
   -webkit-text-size-adjust: 100%;
 }
 
 body {
   margin: 0;
   min-height: 100vh;
+  background: var(--paper);
+  color: var(--ink);
+  font: 500 0.9375rem/1.45 var(--sans);
+  -webkit-font-smoothing: antialiased;
 }
 
 a {
-  color: #0b5394;
+  color: var(--accent-strong);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 a:hover {
-  color: #073763;
+  color: color-mix(in srgb, var(--accent-strong) 80%, var(--ink));
 }
 
 button,
@@ -41,6 +56,7 @@ textarea {
 
 button {
   cursor: pointer;
+  touch-action: manipulation;
 }
 
 button:disabled,
@@ -48,15 +64,44 @@ input:disabled,
 select:disabled,
 textarea:disabled {
   cursor: not-allowed;
-  opacity: 0.6;
+}
+
+input:disabled,
+select:disabled,
+textarea:disabled {
+  background: var(--band);
+  border-color: var(--line);
+  color: color-mix(in srgb, var(--ink) 74%, var(--paper));
+}
+
+fieldset {
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 0.85rem;
+  margin: 0;
+  min-width: 0;
+}
+
+legend {
+  padding: 0 0.35rem;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1rem;
+  letter-spacing: 0.012em;
+  text-transform: uppercase;
+  color: var(--ink);
 }
 
 :focus-visible {
-  outline: 3px solid #0b5394;
+  outline: 3px solid var(--accent-strong);
   outline-offset: 2px;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto !important;
+  }
+
   *,
   *::before,
   *::after {
@@ -72,7 +117,10 @@ textarea:disabled {
     display: none !important;
   }
 
+  html,
   body {
-    background: #ffffff;
+    background: white;
+    color: black;
+    font-family: system-ui, sans-serif;
   }
 }

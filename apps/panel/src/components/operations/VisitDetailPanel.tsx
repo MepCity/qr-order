@@ -75,8 +75,8 @@ export function VisitDetailPanel({
     >
       <div className={styles.ticketHeader}>
         <div>
-          <h2 className={ui.sectionTitle}>
-            {pointLabel} · <span className={ui.badge}>{visit.mode}</span>
+          <h2 className={ui.sectionTitleData}>
+            {pointLabel} · <span className={ui.badgeData}>{visit.mode}</span>
             {hasInProgress && (
               <>
                 {' '}
@@ -157,7 +157,7 @@ export function VisitDetailPanel({
 
       {visitPayments.length > 0 && (
         <div data-testid="visit-online-payments">
-          <h3>{i18n.t('ops.checks.onlinePayments')}</h3>
+          <h3 className={ui.subTitle}>{i18n.t('ops.checks.onlinePayments')}</h3>
           <ul className={styles.itemList}>
             {visitPayments.map((p) => (
               <li key={p.id} className={styles.itemTop} data-testid={`visit-payment-${p.id}`}>
@@ -176,7 +176,7 @@ export function VisitDetailPanel({
                     </>
                   )}
                 </span>
-                <strong>
+                <strong className={styles.amountDisplay}>
                   {i18n.money(
                     p.capturedMinor ?? p.amountMinor,
                     p.capturedMinor !== null ? (p.capturedCurrency ?? p.currency) : p.currency,
@@ -190,7 +190,7 @@ export function VisitDetailPanel({
 
       {detail.guests.length > 0 && (
         <div>
-          <h3>{i18n.t('ops.checks.guests')}</h3>
+          <h3 className={ui.subTitle}>{i18n.t('ops.checks.guests')}</h3>
           <ul className={styles.itemList}>
             {detail.guests.map((g, idx) => (
               <li key={g.guestId} className={styles.itemTop}>
@@ -198,7 +198,9 @@ export function VisitDetailPanel({
                   {i18n.t('ops.checks.guestLabel', { index: idx + 1 })} ·{' '}
                   {i18n.t('ops.checks.guestRounds', { count: g.rounds })}
                 </span>
-                <strong>{i18n.money(g.spendMinor, currency)}</strong>
+                <strong className={styles.amountDisplay}>
+                  {i18n.money(g.spendMinor, currency)}
+                </strong>
               </li>
             ))}
           </ul>
@@ -206,7 +208,7 @@ export function VisitDetailPanel({
       )}
 
       <div className={ui.stack}>
-        <h3>{i18n.t('ops.checks.rounds')}</h3>
+        <h3 className={ui.subTitle}>{i18n.t('ops.checks.rounds')}</h3>
         {detail.rounds.map((round) => (
           <VisitRoundCard
             key={round.id}

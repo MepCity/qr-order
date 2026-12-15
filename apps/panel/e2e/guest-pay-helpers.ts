@@ -1,4 +1,4 @@
-import { expect, type Page, type Request } from '@playwright/test';
+import { expect, type Locator, type Page, type Request } from '@playwright/test';
 import { minorFromTurkish } from './ops-helpers';
 import { simulatorEnv } from './pay-helpers';
 
@@ -126,25 +126,70 @@ export function requestHeaders(
   );
 }
 
-/** WCAG contrast ratio of a button's own text and background, as the browser painted them. */
-async function buttonContrast(page: Page, testId: string): Promise<number> {
-  return page.getByTestId(testId).evaluate((el) => {
-    const rgb = (value: string): [number, number, number, number] => {
+/**
+ * WCAG contrast ratio of an element's computed text color against its painted background.
+ * When `requireOwnBackground` is true, a transparent background on the element itself fails (0);
+ * otherwise transparent backgrounds composite over ancestor backgrounds down to white.
+ */
+export async function elementContrast(
+  locator: Locator,
+  options: { readonly requireOwnBackground?: boolean } = {},
+): Promise<number> {
+  return locator.evaluate((el, requireOwnBackground) => {
+    const parseRgba = (value: string): [number, number, number, number] => {
       const n = value.match(/[\d.]+/g)?.map(Number) ?? [];
+      if (value.startsWith('color(srgb')) {
+        return [(n[0] ?? 0) * 255, (n[1] ?? 0) * 255, (n[2] ?? 0) * 255, n[3] ?? 1];
+      }
       return [n[0] ?? 0, n[1] ?? 0, n[2] ?? 0, n[3] ?? 1];
+    };
+    const over = (
+      fg: [number, number, number, number],
+      bg: [number, number, number, number],
+    ): [number, number, number, number] => {
+      const a = fg[3];
+      return [
+        fg[0] * a + bg[0] * (1 - a),
+        fg[1] * a + bg[1] * (1 - a),
+        fg[2] * a + bg[2] * (1 - a),
+        1,
+      ];
     };
     const lum = ([r, g, b]: [number, number, number, number]) => {
       const lin = (c: number) =>
         c / 255 <= 0.03928 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4;
       return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
     };
+
     const style = getComputedStyle(el);
-    const bg = rgb(style.backgroundColor);
-    // A transparent button shows what is behind it: no fill of its own is a failure here.
-    if (bg[3] < 1) return 0;
-    const [a, b] = [lum(rgb(style.color)), lum(bg)];
+    const ownBg = parseRgba(style.backgroundColor);
+    if (requireOwnBackground && ownBg[3] < 1) return 0;
+
+    const layers: [number, number, number, number][] = [];
+    let cur: Element | null = el;
+    while (cur) {
+      const bg = parseRgba(getComputedStyle(cur).backgroundColor);
+      if (bg[3] > 0) layers.push(bg);
+      if (bg[3] >= 1) break;
+      cur = cur.parentElement;
+    }
+    let effectiveBg: [number, number, number, number] = [255, 255, 255, 1];
+    for (let i = layers.length - 1; i >= 0; i--) {
+      effectiveBg = over(layers[i]!, effectiveBg);
+    }
+
+    const rawFg = parseRgba(style.color);
+    const opacity = Number.parseFloat(style.opacity);
+    const fgAlpha = Number.isFinite(opacity) ? rawFg[3] * opacity : rawFg[3];
+    const effectiveFg = over([rawFg[0], rawFg[1], rawFg[2], fgAlpha], effectiveBg);
+    const [a, b] = [lum(effectiveFg), lum(effectiveBg)];
     return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-  });
+  }, options.requireOwnBackground ?? false);
+}
+
+/** WCAG contrast ratio of a button's own text and background, as the browser painted them. */
+async function buttonContrast(page: Page, testId: string): Promise<number> {
+  return elementContrast(page.getByTestId(testId), { requireOwnBackground: true });
 }
 
 /**

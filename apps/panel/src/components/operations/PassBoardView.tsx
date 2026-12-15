@@ -99,7 +99,7 @@ export function PassBoardView() {
                     return (
                       <article
                         key={ticket.id}
-                        className={`${styles.ticketCard} ${busy ? styles.ticketCardPending : ''}`}
+                        className={`${styles.ticketCard} ${styles.ticketStateReady} ${busy ? styles.ticketCardPending : ''}`}
                         aria-busy={busy || undefined}
                         data-testid={`pass-ticket-${ticket.id}`}
                       >

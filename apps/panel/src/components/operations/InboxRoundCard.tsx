@@ -29,7 +29,7 @@ export function InboxRoundCard({
 
   return (
     <article
-      className={`${styles.ticketCard} ${busy ? styles.ticketCardPending : ''}`}
+      className={`${styles.ticketCard} ${styles.ticketStateAttention} ${busy ? styles.ticketCardPending : ''}`}
       aria-busy={busy || undefined}
       data-testid={`inbox-round-${round.id}`}
       data-round-state={round.state}
@@ -50,7 +50,9 @@ export function InboxRoundCard({
       </div>
       <div className={ui.muted}>
         {i18n.t(`settings.payment.${round.paymentMethod}`)} ·{' '}
-        <strong>{i18n.money(round.totalMinor, round.currency)}</strong>
+        <strong className={styles.amountDisplay}>
+          {i18n.money(round.totalMinor, round.currency)}
+        </strong>
       </div>
       {round.note && (
         <div className={styles.noteBox}>

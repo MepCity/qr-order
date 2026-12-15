@@ -1,8 +1,9 @@
 .sheet {
-  border: 2px solid #101828;
-  border-radius: 8px;
+  border: 2px solid var(--ink);
+  border-radius: 3px;
   padding: 1.5rem;
-  background: #ffffff;
+  background: var(--paper);
+  color: var(--ink);
   max-width: 340px;
   text-align: center;
   margin-top: 1rem;
@@ -21,11 +22,12 @@
   font-size: 1.25rem;
   font-weight: 700;
   margin: 0;
+  color: var(--ink);
 }
 
 .hint {
   font-size: 0.9375rem;
-  color: #344054;
+  color: color-mix(in srgb, var(--ink) 74%, var(--paper));
   margin: 0.5rem 0 0.75rem;
 }
 
@@ -33,14 +35,24 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.75rem;
   word-break: break-all;
-  color: #344054;
+  color: color-mix(in srgb, var(--ink) 74%, var(--paper));
   margin: 0.5rem 0 0;
 }
 
 @media print {
   .sheet {
-    border: 1px solid #000000;
+    border: 1px solid black;
+    border-radius: 0;
+    background: white;
+    color: black;
+    font-family: system-ui, sans-serif;
     margin: 0 auto;
     page-break-inside: avoid;
+  }
+
+  .label,
+  .hint,
+  .url {
+    color: black;
   }
 }

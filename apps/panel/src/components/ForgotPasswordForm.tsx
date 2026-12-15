@@ -40,7 +40,7 @@ export function ForgotPasswordForm() {
   return (
     <main className={authStyles.container}>
       <section className={authStyles.card}>
-        <h1 className={ui.pageTitle}>{i18n.t('auth.forgotTitle')}</h1>
+        <h1 className={authStyles.title}>{i18n.t('auth.forgotTitle')}</h1>
         <ErrorBanner error={error} />
         {sent ? (
           <SuccessBanner message={i18n.t('auth.forgotSent')} />
@@ -60,7 +60,11 @@ export function ForgotPasswordForm() {
               />
               <FieldError message={fields.email} />
             </div>
-            <button type="submit" className={`${ui.button} ${ui.primary}`} disabled={pending}>
+            <button
+              type="submit"
+              className={`${ui.button} ${ui.primary} ${authStyles.submitBtn}`}
+              disabled={pending}
+            >
               {pending ? i18n.t('action.saving') : i18n.t('auth.forgotSubmit')}
             </button>
           </form>

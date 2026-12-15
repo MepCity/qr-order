@@ -187,7 +187,7 @@ export function PanelShell({ initialMe, children }: { initialMe: Me; children: R
                 ))}
               </select>
             ) : me.tenant ? (
-              <span className={ui.badge} data-testid="active-tenant-badge">
+              <span className={ui.badgeData} data-testid="active-tenant-badge">
                 {me.tenant.name}
                 {me.role ? ` · ${i18n.t(`role.${me.role}`)}` : ''}
               </span>
@@ -206,7 +206,7 @@ export function PanelShell({ initialMe, children }: { initialMe: Me; children: R
             </select>
             <button
               type="button"
-              className={`${ui.button} ${ui.smallBtn}`}
+              className={ui.button}
               onClick={() => void signOut()}
               disabled={busy}
               data-testid="sign-out-btn"

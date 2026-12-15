@@ -23,7 +23,7 @@ export function TenantPickerCard({
           <div key={m.tenantId} className={ui.inlineActions}>
             <button
               type="button"
-              className={`${ui.button} ${ui.primary}`}
+              className={`${ui.button} ${ui.primary} ${ui.buttonData}`}
               disabled={busy}
               onClick={() => onSelect(m.tenantId)}
             >

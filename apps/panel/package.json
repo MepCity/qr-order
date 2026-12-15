@@ -8,6 +8,8 @@
     "e2e": "playwright test"
   },
   "dependencies": {
+    "@fontsource-variable/manrope": "catalog:",
+    "@fontsource/barlow-condensed": "catalog:",
     "@qr/domain": "workspace:*",
     "next": "catalog:",
     "react": "catalog:",

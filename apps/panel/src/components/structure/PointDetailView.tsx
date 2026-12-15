@@ -105,7 +105,7 @@ export function PointDetailView({
         <Link href="/yapi">{i18n.t('action.back')}</Link>
       </div>
       <div className={`${ui.row} no-print`}>
-        <h1 className={ui.pageTitle}>{displayLabel}</h1>
+        <h1 className={ui.pageTitleData}>{displayLabel}</h1>
         <span className={ui.badge}>{i18n.t(`structure.kind.${point.kind}`)}</span>
         {point.archivedAt && <span className={ui.badge}>{i18n.t('status.archived')}</span>}
         {canWrite && (

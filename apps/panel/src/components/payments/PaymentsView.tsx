@@ -47,7 +47,7 @@ export function PaymentsView() {
   if (!canRead) {
     return (
       <div className={ui.card} data-testid="payments-no-permission">
-        <h1>{i18n.t('payments.title')}</h1>
+        <h1 className={ui.pageTitle}>{i18n.t('payments.title')}</h1>
         <p className={ui.muted}>{i18n.t('payments.noPermission')}</p>
       </div>
     );

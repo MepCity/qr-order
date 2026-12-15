@@ -100,7 +100,7 @@ export function MenuSectionsPanel({
     <div className={ui.stack}>
       <div className={`${ui.card} ${ui.stack}`}>
         <div className={ui.row}>
-          <h2 className={ui.sectionTitle}>
+          <h2 className={ui.sectionTitleData}>
             {i18n.t('menu.sections')} · {menu.name}
           </h2>
           <ArchiveFilterSelect

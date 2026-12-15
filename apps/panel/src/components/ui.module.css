@@ -1,9 +1,18 @@
 .card {
-  background: #ffffff;
-  border: 1px solid #d0d5dd;
-  border-radius: 6px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 3px;
   padding: 1rem;
   margin-bottom: 1rem;
+  min-width: 0;
+}
+
+.pageHeader {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  justify-content: space-between;
 }
 
 .row {
@@ -17,73 +26,123 @@
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
+  min-width: 0;
 }
 
 .field {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: 0.3rem;
   min-width: 0;
   flex: 1 1 12rem;
 }
 
+/* In a column the 12rem basis would become a height; a stacked field is only as tall as its content. */
+.stack > .field {
+  flex: 0 0 auto;
+}
+
 .field label {
+  font-family: var(--sans);
   font-size: 0.875rem;
   font-weight: 600;
+  color: var(--ink);
 }
 
 .input,
 .select,
 .textarea {
   width: 100%;
-  min-height: 2.5rem;
-  padding: 0.45rem 0.6rem;
-  border: 1px solid #98a2b3;
-  border-radius: 4px;
-  background: #ffffff;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid color-mix(in srgb, var(--ink) 48%, var(--line));
+  border-radius: 3px;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 1rem;
+  line-height: 1.4;
+}
+
+.input[aria-invalid='true'],
+.select[aria-invalid='true'],
+.textarea[aria-invalid='true'] {
+  border-color: var(--danger);
 }
 
 .textarea {
-  min-height: 4.5rem;
+  min-height: 5rem;
   resize: vertical;
 }
 
 .button {
-  min-height: 2.5rem;
-  padding: 0.45rem 0.9rem;
-  border: 1px solid #344054;
-  border-radius: 4px;
-  background: #ffffff;
-  color: #101828;
-  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0.5rem 0.95rem;
+  border: 1px solid var(--ink);
+  border-radius: 3px;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 0.9375rem;
+  letter-spacing: 0.012em;
+  line-height: 1.15;
+  text-transform: uppercase;
+  text-decoration: none;
 }
 
 .button:hover:not(:disabled) {
-  background: #f2f4f7;
+  background: color-mix(in srgb, var(--ink) 8%, var(--paper));
+  color: var(--ink);
 }
 
 .primary {
-  background: #101828;
-  border-color: #101828;
-  color: #ffffff;
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+  color: var(--paper);
 }
 
 .primary:hover:not(:disabled) {
-  background: #1d2939;
+  background: color-mix(in srgb, var(--accent-strong) 84%, var(--ink));
+  border-color: color-mix(in srgb, var(--accent-strong) 84%, var(--ink));
+  color: var(--paper);
 }
 
 .danger {
-  border-color: #b42318;
-  color: #b42318;
+  background: var(--paper);
+  border-color: var(--danger);
+  color: var(--danger);
 }
 
 .danger:hover:not(:disabled) {
-  background: #fef3f2;
+  background: color-mix(in srgb, var(--danger) 8%, var(--paper));
+  color: var(--danger);
+}
+
+.button:disabled,
+.primary:disabled,
+.danger:disabled {
+  background: var(--band);
+  border-color: var(--line);
+  color: color-mix(in srgb, var(--ink) 74%, var(--paper));
+}
+
+.buttonData {
+  font-family: var(--sans);
+  font-weight: 600;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .smallBtn {
-  min-height: 2rem;
-  padding: 0.25rem 0.6rem;
+  min-height: 36px;
+  padding: 0.3rem 0.65rem;
   font-size: 0.875rem;
 }
 
@@ -95,94 +154,204 @@
 .table {
   width: 100%;
   border-collapse: collapse;
+  font-family: var(--sans);
   font-size: 0.9375rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .table th,
 .table td {
-  border-bottom: 1px solid #e4e7ec;
-  padding: 0.55rem 0.5rem;
+  border-bottom: 1px solid var(--line);
+  padding: 0.55rem 0.6rem;
   text-align: left;
   vertical-align: top;
 }
 
 .table th {
-  font-weight: 600;
-  color: #344054;
+  background: var(--band);
+  color: color-mix(in srgb, var(--ink) 74%, var(--paper));
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 0.8125rem;
+  letter-spacing: 0.012em;
+  text-transform: uppercase;
 }
 
 .badge {
   display: inline-block;
-  padding: 0.125rem 0.45rem;
-  border-radius: 4px;
-  border: 1px solid #d0d5dd;
+  padding: 0.15rem 0.45rem;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  background: var(--band);
+  color: var(--ink);
+  font-family: var(--display);
+  font-weight: 700;
   font-size: 0.8125rem;
-  background: #f9fafb;
+  letter-spacing: 0.012em;
+  line-height: 1.25;
+  text-transform: uppercase;
 }
 
-.badgeWarn {
-  border-color: #b54708;
-  background: #fffaeb;
-  color: #7a2e0e;
+.badgeData {
+  display: inline-block;
+  padding: 0.15rem 0.45rem;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  background: var(--band);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-weight: 600;
+  font-size: 0.8125rem;
+  line-height: 1.3;
+  text-transform: none;
 }
 
 .badgeOk {
-  border-color: #067647;
-  background: #ecfdf3;
-  color: #065f46;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.badgeWarn {
+  border-color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 10%, var(--paper));
+  color: var(--warn);
+}
+
+.badgeBad {
+  border-color: var(--danger);
+  background: var(--paper);
+  color: var(--danger);
+}
+
+.dataText {
+  text-transform: none;
 }
 
 .muted {
-  color: #475467;
+  color: color-mix(in srgb, var(--ink) 74%, var(--paper));
   font-size: 0.875rem;
 }
 
 .inlineActions {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem;
+  gap: 0.45rem;
   align-items: center;
 }
 
+.inlineActions > .input,
+.inlineActions > .select {
+  width: auto;
+  flex: 1 1 10rem;
+}
+
 .checkboxRow {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 0.45rem;
-  min-height: 2.25rem;
+  min-height: 44px;
 }
 
 .sectionTitle {
   margin: 0 0 0.75rem;
-  font-size: 1.125rem;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1.25rem;
+  line-height: 1.15;
+  letter-spacing: 0.012em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.sectionTitleData {
+  margin: 0 0 0.75rem;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1.25rem;
+  line-height: 1.15;
+  letter-spacing: 0.012em;
+  text-transform: none;
+  color: var(--ink);
+}
+
+.subTitle {
+  margin: 0 0 0.5rem;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1.0625rem;
+  line-height: 1.2;
+  letter-spacing: 0.012em;
+  text-transform: uppercase;
+  color: var(--ink);
 }
 
 .pageTitle {
   margin: 0 0 1rem;
-  font-size: 1.5rem;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1.75rem;
+  line-height: 1.1;
+  letter-spacing: 0.012em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.pageTitleData {
+  margin: 0 0 1rem;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1.75rem;
+  line-height: 1.1;
+  letter-spacing: 0.012em;
+  text-transform: none;
+  color: var(--ink);
 }
 
 .tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: 0.25rem;
   margin-bottom: 1rem;
-  border-bottom: 1px solid #d0d5dd;
-  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--line);
 }
 
 .tabLink {
-  padding: 0.4rem 0.75rem;
-  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 0.75rem;
+  border-radius: 3px 3px 0 0;
+  border-bottom: 3px solid transparent;
+  margin-bottom: -1px;
   text-decoration: none;
-  color: #344054;
-  border: 1px solid transparent;
+  color: color-mix(in srgb, var(--ink) 74%, var(--paper));
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 0.9375rem;
+  letter-spacing: 0.012em;
+  text-transform: uppercase;
+}
+
+.tabLink:hover {
+  background: color-mix(in srgb, var(--ink) 6%, var(--paper));
+  color: var(--ink);
 }
 
 .tabLinkActive {
-  background: #101828;
-  color: #ffffff;
+  color: var(--ink);
+  border-bottom-color: var(--accent);
 }
 
 .tabLinkActive:hover {
-  color: #ffffff;
+  color: var(--ink);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .button,
+  .tabLink {
+    transition:
+      background-color 0.15s var(--ease),
+      border-color 0.15s var(--ease),
+      color 0.15s var(--ease);
+  }
 }

@@ -92,7 +92,7 @@ export function OptionChoicesPanel({
   return (
     <div className={`${ui.card} ${ui.stack}`} data-testid="option-choices-panel">
       <div className={ui.row}>
-        <h3 className={ui.sectionTitle}>
+        <h3 className={ui.sectionTitleData}>
           {i18n.t('menu.choices')} · {localize(group.name, i18n.ui, locales[0] ?? 'tr')}
         </h3>
         <ArchiveFilterSelect

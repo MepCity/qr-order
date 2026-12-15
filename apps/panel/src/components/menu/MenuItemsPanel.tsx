@@ -100,7 +100,7 @@ export function MenuItemsPanel({
   return (
     <div className={`${ui.card} ${ui.stack}`} data-testid="menu-items-panel">
       <div className={ui.row}>
-        <h3 className={ui.sectionTitle}>
+        <h3 className={ui.sectionTitleData}>
           {i18n.t('menu.sectionItems')} · {localize(section.name, i18n.ui, locales[0] ?? 'tr')}
         </h3>
         <ArchiveFilterSelect id="items-archived" value={archived} onChange={setArchived} compact />

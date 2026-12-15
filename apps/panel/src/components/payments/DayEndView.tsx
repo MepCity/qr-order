@@ -95,7 +95,7 @@ export function DayEndView() {
   if (!canRead) {
     return (
       <div className={ui.card} data-testid="day-end-no-permission">
-        <h1>{i18n.t('dayEnd.title')}</h1>
+        <h1 className={ui.pageTitle}>{i18n.t('dayEnd.title')}</h1>
         <p className={ui.muted}>{i18n.t('dayEnd.noPermission')}</p>
       </div>
     );
@@ -104,7 +104,7 @@ export function DayEndView() {
   return (
     <div className={ui.stack} data-testid="day-end-page">
       <div className={ui.pageHeader}>
-        <h1>{i18n.t('dayEnd.title')}</h1>
+        <h1 className={ui.pageTitle}>{i18n.t('dayEnd.title')}</h1>
         <div className={ui.inlineActions}>
           {sel.branches.length > 0 && (
             <select

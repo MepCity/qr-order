@@ -31,7 +31,7 @@ export function PaymentDetailLists({
   return (
     <>
       <div>
-        <h3>{i18n.t('payments.sharesTitle')}</h3>
+        <h3 className={ui.subTitle}>{i18n.t('payments.sharesTitle')}</h3>
         {payment.shares.length === 0 ? (
           <p className={ui.muted}>{i18n.t('payments.sharesEmpty')}</p>
         ) : (
@@ -47,7 +47,7 @@ export function PaymentDetailLists({
       </div>
 
       <div>
-        <h3>{i18n.t('payments.holdsTitle')}</h3>
+        <h3 className={ui.subTitle}>{i18n.t('payments.holdsTitle')}</h3>
         {payment.holds.length === 0 ? (
           <p className={ui.muted}>{i18n.t('payments.holdsEmpty')}</p>
         ) : (
@@ -66,7 +66,7 @@ export function PaymentDetailLists({
       </div>
 
       <div>
-        <h3>{i18n.t('payments.refundsTitle')}</h3>
+        <h3 className={ui.subTitle}>{i18n.t('payments.refundsTitle')}</h3>
         {payment.refunds.length === 0 ? (
           <p className={ui.muted}>{i18n.t('payments.refundsEmpty')}</p>
         ) : (
@@ -96,7 +96,7 @@ export function PaymentDetailLists({
       </div>
 
       <div>
-        <h3>{i18n.t('payments.findingsTitle')}</h3>
+        <h3 className={ui.subTitle}>{i18n.t('payments.findingsTitle')}</h3>
         {payment.findings.length === 0 ? (
           <p className={ui.muted}>{i18n.t('payments.findingsEmpty')}</p>
         ) : (

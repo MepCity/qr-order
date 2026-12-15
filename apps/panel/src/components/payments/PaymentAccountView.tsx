@@ -116,7 +116,7 @@ export function PaymentAccountView() {
   if (!canConfigure) {
     return (
       <div className={ui.card} data-testid="payment-account-no-permission">
-        <h1>{i18n.t('payAccount.title')}</h1>
+        <h1 className={ui.pageTitle}>{i18n.t('payAccount.title')}</h1>
         <p className={ui.muted}>{i18n.t('payAccount.noPermission')}</p>
       </div>
     );
@@ -128,7 +128,7 @@ export function PaymentAccountView() {
   return (
     <div className={ui.stack} data-testid="payment-account-page">
       <div className={ui.pageHeader}>
-        <h1>{i18n.t('payAccount.title')}</h1>
+        <h1 className={ui.pageTitle}>{i18n.t('payAccount.title')}</h1>
       </div>
       <ErrorBanner error={actionError ?? loadError} message={notice} />
       {loadError !== undefined && (

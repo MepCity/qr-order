@@ -47,7 +47,7 @@ export function PaymentDetailPanel({
     >
       <div className={styles.ticketHeader}>
         <div>
-          <h2 className={ui.sectionTitle}>
+          <h2 className={ui.sectionTitleData}>
             {payment.orderCode} ·{' '}
             <span className={ui.badge} data-testid="payment-detail-state">
               {i18n.t(paymentStateLabelKey(payment.state))}
@@ -147,13 +147,13 @@ export function PaymentDetailPanel({
           {i18n.t('payments.field.businessDay')}: {payment.businessDay}
         </span>
         {payment.unallocatedMinor > 0 && (
-          <span className={`${ui.badge} ${ui.badgeWarn}`}>
+          <span className={`${ui.badgeData} ${ui.badgeWarn}`}>
             {i18n.t('payments.field.unallocated')}:{' '}
             {i18n.money(payment.unallocatedMinor, payment.capturedCurrency ?? payment.currency)}
           </span>
         )}
         {payment.refundingMinor > 0 && (
-          <span className={`${ui.badge} ${ui.badgeWarn}`}>
+          <span className={`${ui.badgeData} ${ui.badgeWarn}`}>
             {i18n.t('payments.field.refunding')}:{' '}
             {i18n.money(payment.refundingMinor, payment.capturedCurrency ?? payment.currency)}
           </span>

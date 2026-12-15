@@ -15,13 +15,13 @@
   margin: 0;
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: 0.4rem 0.75rem;
+  gap: 0.45rem 0.75rem;
   font-size: 0.9375rem;
 }
 
 .dl dt {
   font-weight: 600;
-  color: #344054;
+  color: color-mix(in srgb, var(--ink) 74%, var(--paper));
 }
 
 .dl dd {
@@ -30,10 +30,10 @@
 }
 
 .windowRow {
-  border: 1px solid #e4e7ec;
-  border-radius: 4px;
-  padding: 0.6rem;
-  background: #f9fafb;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 0.65rem;
+  background: var(--band);
 }
 
 .daysRow {

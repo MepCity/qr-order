@@ -4,6 +4,7 @@ import { useI18n } from '../i18n/context';
 import { errorMessageSpec } from '../lib/errors';
 import type { FieldDiff } from '../lib/etag';
 import styles from './Feedback.module.css';
+import ui from './ui.module.css';
 
 export function ErrorBanner({
   error,
@@ -87,7 +88,7 @@ export function ConflictBanner({
         </table>
       )}
       <div className={styles.actions}>
-        <button type="button" onClick={onDismiss}>
+        <button type="button" className={`${ui.button} ${ui.smallBtn}`} onClick={onDismiss}>
           {i18n.t('conflict.dismiss')}
         </button>
       </div>

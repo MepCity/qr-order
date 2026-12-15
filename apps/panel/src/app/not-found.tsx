@@ -8,7 +8,7 @@ export default async function NotFound() {
   return (
     <main id="main" className={styles.container}>
       <div className={styles.card}>
-        <h1>{translate(ui, 'notFound.title')}</h1>
+        <h1 className={styles.title}>{translate(ui, 'notFound.title')}</h1>
         <p>{translate(ui, 'notFound.body')}</p>
         <p className={styles.links}>
           <Link href="/">{translate(ui, 'notFound.back')}</Link>

@@ -38,7 +38,7 @@ export function CallList({
             return (
               <article
                 key={call.id}
-                className={`${styles.ticketCard} ${busy ? styles.ticketCardPending : ''}`}
+                className={`${styles.ticketCard} ${call.state === 'ACKNOWLEDGED' ? styles.ticketStateReady : styles.ticketStateAttention} ${busy ? styles.ticketCardPending : ''}`}
                 aria-busy={busy || undefined}
                 data-testid={`call-card-${call.id}`}
                 data-call-state={call.state}

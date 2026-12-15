@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures';
-import { createIsolatedPoint, panelApi } from './helpers';
+import { createIsolatedPoint, panelApi, foldCase } from './helpers';
 
 test.describe('menus, reorder, choice overrides, and bindings', () => {
   test('builds menu -> section -> items, reorders, overrides choice, and switches point binding', async ({
@@ -118,9 +118,9 @@ test.describe('menus, reorder, choice overrides, and bindings', () => {
     await guestPage.goto(pt.guestUrl);
     const bodyText = await guestPage.locator('#section-icecek').innerText();
     // The guest menu prints product names in Turkish capitals; the order is what is checked here.
-    const second = `Ikinci ${tag}`.toLocaleLowerCase('tr');
-    const first = `Birinci ${tag}`.toLocaleLowerCase('tr');
-    const lowerBody = bodyText.toLocaleLowerCase('tr');
+    const second = foldCase(`Ikinci ${tag}`);
+    const first = foldCase(`Birinci ${tag}`);
+    const lowerBody = foldCase(bodyText);
     expect(lowerBody.indexOf(second)).toBeGreaterThan(-1);
     expect(lowerBody.indexOf(first)).toBeGreaterThan(lowerBody.indexOf(second));
     expect(bodyText).toContain('220');

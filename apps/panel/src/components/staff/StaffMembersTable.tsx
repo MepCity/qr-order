@@ -71,7 +71,7 @@ export function StaffMembersTable({
                         <strong>{member.displayName}</strong>{' '}
                         {isSelf && <span className={ui.badge}>{i18n.t('staff.selfLabel')}</span>}
                         {member.state === 'DISABLED' && (
-                          <span className={`${ui.badge} ${ui.badgeWarn}`}>
+                          <span className={`${ui.badge} ${ui.badgeBad}`}>
                             {i18n.t('status.disabled')}
                           </span>
                         )}

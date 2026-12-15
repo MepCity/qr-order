@@ -361,6 +361,19 @@ Garson ve hesap düğmeleri, siparişlerim, hesap ve ödeme, ödeme dönüş say
 | F10 | D    | Ödeme dönüş sayfası işletme bilgisini taşımaz; üst şerit boş bir çizgidir.                                                                                                                                                                    | Dönüş ucuna işletme adı eklenince marka işaretini gösterin. |
 | F11 | D    | Hareketi azaltma testi yalnız betikle başlatılan canlandırmaları yakalar. Yükleniyor ve "menü alınamadı" ekranlarının görünüm testi yok. Hesap ekranı tutar seçimiyle (bölüşme, özel tutar) elle denenmedi; yalnız tarayıcı testinde sınandı. | Saha denemesinde bakın.                                     |
 
+## F3 işletme paneli tasarımı (15 Aralık 2026)
+
+Panelin tamamı onaylı tasarıma geçirildi. Opus bağımsız inceledi: işleyiş, yetki, alan, sütun, test kimliği ve erişilebilir adlarda değişiklik yok; veri (ad, e-posta, tutar, kod) büyük harfe çevrilmiyor. Açık kalanlar:
+
+| No  | Önem | Bulgu                                                                                                                                                                                                  | Öneri                                         |
+| --- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------- |
+| F12 | D    | Rozet kontrastı testi yalnız sınanan sayfalarda görünen rozetleri ölçer; uyarı, olumsuz ve olumlu türleri hesapla doğrulandı (6,4; 7,2; 6,0), tarayıcıda ölçülmedi.                                    | Her türü gösteren örnek veriyle test ekleyin. |
+| F13 | D    | Renk testi geçişli zemin, adlandırılmış renk ve yüzde 50 yarıçaplı hap biçimi yakalamaz.                                                                                                               | Kuralı genişletin.                            |
+| F14 | D    | Yatay taşma yalnız 360 pikselde ve dört sayfada sınanır; 768 ve 1280 sınanmaz. Elle bakılanlar: giriş, özet, istasyon panosu, ürünler, ödemeler (1280).                                                | Saha denemesinde tablet genişliğine bakın.    |
+| F15 | D    | Dikey yığındaki alanlar 12rem yüksekliğe geriliyordu (`ui.module.css` `.field`; tasarımdan önce de vardı), giriş formunda büyük boşluk bırakıyordu. Düzeltildi; panelin diğer formları elle taranmadı. | Saha denemesinde formlara bakın.              |
+
+Bu turda ayrıca panel testlerindeki ad karşılaştırması sağlamlaştırıldı (`foldCase`): rastgele üretilen ad "w" ile "i" içerdiğinde büyük harf kuralı farklı çalışıyor, `9d8b36b` için otomatik denetim bu yüzden düşmüştü.
+
 ## Dış denetim (`a91ada8`, 14 Aralık 2026)
 
 İkinci yapay zekânın bağımsız denetimi. Dört bulgu kendi testleriyle gösterildi; ilgili kod ana oturumca okunarak doğrulandı. C aşaması bu kalemler kapanmadan kapatılmaz.
