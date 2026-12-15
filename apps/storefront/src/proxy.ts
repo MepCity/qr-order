@@ -9,6 +9,9 @@ const API_PREFIX = '/api/v1/';
 
 const GUEST_PAGE = /^\/q\/([^/]+)$/;
 
+/** The guest's return page from a provider: /odeme/{return code} (the API's return code form). */
+const PAY_RETURN_PAGE = /^\/odeme\/[A-Za-z0-9_-]{43}$/;
+
 function contentSecurityPolicy(nonce: string) {
   const dev = process.env.NODE_ENV === 'development';
   return [
@@ -68,6 +71,18 @@ export async function proxy(request: NextRequest) {
   }
   const nonce = btoa(crypto.randomUUID());
   const policy = contentSecurityPolicy(nonce);
+  if (request.method === 'POST' && PAY_RETURN_PAGE.test(pathname)) {
+    // A hosted payment page (iyzico) sends the guest's browser back with a cross-site form POST
+    // (a `token` field). The page is a GET: 303 to the same address, from any origin, without
+    // reading or trusting the body; no cookie is read or set and nothing changes. What happened
+    // to the payment is the payments service's answer, which the page polls for.
+    const response = new NextResponse(null, {
+      status: 303,
+      headers: { Location: pathname + search, 'Cache-Control': 'no-store' },
+    });
+    response.headers.set('Content-Security-Policy', policy);
+    return response;
+  }
   const headers = new Headers(request.headers);
   headers.delete(POINT_HEADER);
   const point = GUEST_PAGE.exec(pathname)?.[1];

@@ -63,6 +63,8 @@ export const trPay = {
   'buyer.phone': 'Telefon',
   'buyer.identityNumber': 'Kimlik numarası',
   'buyer.address': 'Adres',
+  'buyer.city': 'Şehir',
+  'buyer.country': 'Ülke',
   'buyer.consent':
     'Bu bilgilerin yalnızca ödeme işlemi için ödeme kuruluşuna iletilmesini onaylıyorum.',
   'buyer.requiredError': 'Zorunlu alanları doldurun ve onay kutusunu işaretleyin.',

@@ -61,6 +61,8 @@ export const enPay: Readonly<Record<keyof typeof trPay, Message>> = {
   'buyer.phone': 'Phone',
   'buyer.identityNumber': 'Identity number',
   'buyer.address': 'Address',
+  'buyer.city': 'City',
+  'buyer.country': 'Country',
   'buyer.consent':
     'I agree to share these details with the payment provider solely to process this payment.',
   'buyer.requiredError': 'Please fill in all required fields and confirm consent.',

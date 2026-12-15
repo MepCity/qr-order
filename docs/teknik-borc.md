@@ -374,6 +374,20 @@ Panelin tamamı onaylı tasarıma geçirildi. Opus bağımsız inceledi: işleyi
 
 Bu turda ayrıca panel testlerindeki ad karşılaştırması sağlamlaştırıldı (`foldCase`): rastgele üretilen ad "w" ile "i" içerdiğinde büyük harf kuralı farklı çalışıyor, `9d8b36b` için otomatik denetim bu yüzden düşmüştü.
 
+## G4a iyzico bağdaştırıcısı (15 Aralık 2026)
+
+İki bağımsız inceleme yapıldı. Kapananlar: kapanmış ödemenin oturum ömrü içinde ödenmesinin fark edilmemesi (sonradan sorma kuralı), iade yazımında hata gövdesinin kanıt sayılması, durumu boş ya da kimliği okunamayan iade kaydının "yok" sayılması, sonradan sormanın hata hâlinde döngüye girmesi, çekirdekte sağlayıcı adına koşullar.
+
+| No   | Önem   | Açık kalem                                                                                                                                                                                              | Ne yapılacak                                                                                     | Aşama | Durum |
+| ---- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ----- | ----- |
+| G4-1 | Yüksek | Bağdaştırıcı gerçek iyzico test hesabıyla hiç çalıştırılmadı; tüm sözleşme belgeden.                                                                                                                    | Deneme aracı ve uçtan uca deneme; sonuç tahsilat.md'ye işlenir.                                  | G4    | Açık  |
+| G4-2 | Orta   | Ödenmemiş ya da süresi dolmuş bağlantının sorgu yanıtı bilinmiyor; 5086/5087 dışındaki hata "bilinmiyor" sayılır. Yarıda kalan ödeme PENDING kalır, kapanmış ödeme 24 saat sonra bulgu üretebilir.      | Deneme aracının `--token` çıktısındaki kod eşlemeye eklenir; iyzico anahtarı ondan önce açılmaz. | G4    | Açık  |
+| G4-3 | Orta   | Bildirim imzası (`X-IYZ-SIGNATURE-V3`) hesapta açık değilse her bildirim reddedilir; güvenlik sonradan sorma kuralına kalır.                                                                            | Test hesabında denenir; gerekirse iyzico desteğinden açtırılır.                                  | G4    | Açık  |
+| G4-4 | Orta   | Raporlama kapalı (varsayılan): gün sonu mutabakatı iyzico'ya sormaz, başlangıç yanıtı kaybolan ödeme ve referanssız iade çözülemez. Rapor satırı bağlantı kodunu taşımadığı için liste yeteneği kapalı. | Raporlamanın testte çalıştığı doğrulanınca eşleştirme anahtarı tasarlanır.                       | G4    | Açık  |
+| G4-5 | Orta   | Misafirden sekiz alıcı alanı isteniyor (kimlik numarası dahil); masada ağır bir form.                                                                                                                   | iyzico ile yerinde satışta zorunlu alanlar netleştirilir; karar işletme sahibinde.               | G4    | Açık  |
+| G4-6 | Düşük  | Sağlayıcı anahtarı kapalıyken bekleyen sonradan sorma işleri süresiz bekler ve 24 saat sınırı işlemez.                                                                                                  | Kapatma sırasında bekleyen işler için bulgu.                                                     | I     | Açık  |
+| G4-7 | Düşük  | Dönüşteki 303 yanıtına güvenlik başlıklarının eklendiği tarayıcıda doğrulanmadı.                                                                                                                        | Uçtan uca denemede yanıt başlıkları okunur.                                                      | G4    | Açık  |
+
 ## Dış denetim (`a91ada8`, 14 Aralık 2026)
 
 İkinci yapay zekânın bağımsız denetimi. Dört bulgu kendi testleriyle gösterildi; ilgili kod ana oturumca okunarak doğrulandı. C aşaması bu kalemler kapanmadan kapatılmaz.

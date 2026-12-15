@@ -1,10 +1,52 @@
-import type { FindingKind, PaymentState, RefundState } from '@qr/domain';
-import type { MessageKey } from '../i18n/messages';
+import {
+  PROVIDER_FORMS,
+  type FindingKind,
+  type PaymentProvider,
+  type PaymentState,
+  type ProviderCredentialField,
+  type ProviderForm,
+  type RefundState,
+} from '@qr/domain';
+import { CATALOGS, FALLBACK_UI, type MessageKey } from '../i18n/messages';
 import type { AccountBlockedReason, RefundBlockedReason } from './payment-types';
 
-/** Providers the API currently accepts in PUT /v1/admin/payment-account (decision 59). */
-export const ACCEPTED_PAYMENT_PROVIDERS = ['SIMULATOR'] as const;
-export type AcceptedPaymentProvider = (typeof ACCEPTED_PAYMENT_PROVIDERS)[number];
+/**
+ * The providers the panel offers, with their modes and credential labels: PROVIDER_FORMS of
+ * @qr/domain, the panel-safe half of the providers' descriptors (@qr/payments, which the panel
+ * does not depend on). The API refuses anything else (decision 59).
+ */
+export const ACCEPTED_PAYMENT_PROVIDERS: readonly PaymentProvider[] = PROVIDER_FORMS.map(
+  (form) => form.provider,
+);
+
+/** The provider the form starts with: the first offered. */
+export const DEFAULT_PAYMENT_PROVIDER: PaymentProvider = (PROVIDER_FORMS[0] as ProviderForm)
+  .provider;
+
+const isMessageKey = (key: string): key is MessageKey =>
+  Object.hasOwn(CATALOGS[FALLBACK_UI] ?? {}, key);
+
+/** The form of an offered provider (the first one for anything else). */
+export function providerForm(provider: PaymentProvider): ProviderForm {
+  return (
+    PROVIDER_FORMS.find((form) => form.provider === provider) ?? (PROVIDER_FORMS[0] as ProviderForm)
+  );
+}
+
+/** The provider's name in the panel's catalog (payAccount.provider.*). */
+export function providerLabelKey(provider: PaymentProvider): MessageKey {
+  const key = `payAccount.provider.${provider}`;
+  return isMessageKey(key) ? key : 'payAccount.field.provider';
+}
+
+/** The label of one credential input, as the provider's form names it (default keys otherwise). */
+export function credentialLabelKey(
+  form: ProviderForm,
+  name: ProviderCredentialField['name'],
+): MessageKey {
+  const key = form.credentialFields.find((field) => field.name === name)?.labelKey;
+  return key !== undefined && isMessageKey(key) ? key : `payAccount.${name}`;
+}
 
 /** The proxied CSV path of a branch's day-end report for the day the screen shows. */
 export function buildDayReportCsvUrl(
@@ -51,6 +93,7 @@ export const FINDING_KIND_LABELS: Readonly<Record<FindingKind, MessageKey>> = {
   PROVIDER_PENDING_STALE: 'finding.kind.PROVIDER_PENDING_STALE',
   RECONCILIATION_GAP: 'finding.kind.RECONCILIATION_GAP',
   PROVIDER_DATA_MISSING: 'finding.kind.PROVIDER_DATA_MISSING',
+  PROVIDER_RECHECK_UNRESOLVED: 'finding.kind.PROVIDER_RECHECK_UNRESOLVED',
 };
 
 /** Maps a reconciliation finding kind to its catalog label key. */

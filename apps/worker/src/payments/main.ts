@@ -1,4 +1,4 @@
-import { ProviderRegistry, SimulatorAdapter } from '@qr/payments/service';
+import { IyzicoAdapter, ProviderRegistry, SimulatorAdapter } from '@qr/payments/service';
 import pg from 'pg';
 import { EXIT, describe, type CliOptions } from '../cli-main.js';
 import { PaymentsConfigError, loadPaymentsConfig, type PaymentsConfig } from './config.js';
@@ -41,9 +41,20 @@ export function jsonLog(out: (line: string) => void, err: (line: string) => void
 }
 
 export function buildRegistry(
-  config: Pick<PaymentsConfig, 'simulatorOrigin' | 'simulatorRefundLookup' | 'httpTimeoutMs'>,
+  config: Pick<
+    PaymentsConfig,
+    'simulatorOrigin' | 'simulatorRefundLookup' | 'httpTimeoutMs' | 'iyzicoReporting'
+  >,
 ) {
   const registry = new ProviderRegistry();
+  // iyzico in sandbox (TEST) only, always registered: the database hands out its accounts' work
+  // only while payments.iyzicoEnabled is on (decision 58). There is no LIVE iyzico adapter.
+  registry.register(
+    new IyzicoAdapter({
+      reporting: config.iyzicoReporting,
+      http: { timeoutMs: config.httpTimeoutMs },
+    }),
+  );
   // The simulator is a provider like any other; its origin is configurable in local mode only,
   // and the database hands out its accounts' work only while payments.simulatorEnabled is on.
   if (config.simulatorOrigin)

@@ -6,14 +6,12 @@ import {
   type PaymentAccountMode,
   type PaymentProvider,
 } from '@qr/domain';
-import { BUYER_FIELDS, isBuyerField, type BuyerField } from '@qr/payments';
+import { providerDescriptor } from '@qr/payments';
 import { z } from 'zod';
 import { ApiError, type FieldIssue } from '../errors.js';
 import { CSV_LOCALES } from './day-report-csv.js';
 import { businessDaySchema } from './ledger-pages.js';
 
-const SIMULATOR_MERCHANT_PATTERN = /^sim_[A-Za-z0-9]{16}$/;
-const SIMULATOR_SECRET_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const MAX_AMOUNT_MINOR = Number.MAX_SAFE_INTEGER;
 
 const noNul = (value: string) => !value.includes('\0');
@@ -62,23 +60,11 @@ export const resolveRefundBody = z.strictObject({
   reason: reasonText,
 });
 
-export interface SimulatorCredentialInput {
-  readonly merchantId: string;
-  readonly secret: string;
-  readonly buyerFields?: readonly BuyerField[];
+export interface PaymentAccountInput {
+  readonly provider: PaymentProvider;
+  readonly mode: PaymentAccountMode;
+  readonly credential: Readonly<Record<string, unknown>>;
 }
-
-export type PaymentAccountInput =
-  | {
-      readonly provider: 'SIMULATOR';
-      readonly mode: 'TEST';
-      readonly credential: SimulatorCredentialInput;
-    }
-  | {
-      readonly provider: Exclude<PaymentProvider, 'SIMULATOR'>;
-      readonly mode: PaymentAccountMode;
-      readonly credential: Readonly<Record<string, unknown>>;
-    };
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -121,56 +107,16 @@ export function parsePaymentAccountBody(raw: unknown): PaymentAccountInput {
   const validMode = mode as PaymentAccountMode;
   const validCred = credential as Record<string, unknown>;
 
-  if (validProvider !== 'SIMULATOR') {
-    return { provider: validProvider, mode: validMode, credential: validCred };
-  }
-  if (validMode !== 'TEST') {
+  // The provider's own shape check of the credential (its descriptor), when it has one.
+  const check = providerDescriptor(validProvider)?.checkCredential;
+  if (!check) return { provider: validProvider, mode: validMode, credential: validCred };
+  const checked = check(validCred, validMode);
+  if (!checked.ok) {
     throw new ApiError(400, 'INVALID_REQUEST', {
-      fields: [{ field: 'mode', reason: 'simulator accounts must use TEST mode' }],
+      fields: checked.issues.map((issue) => ({ field: issue.field, reason: issue.reason })),
     });
   }
-  for (const key of Object.keys(validCred)) {
-    if (key !== 'merchantId' && key !== 'secret' && key !== 'buyerFields') {
-      fields.push({ field: 'credential', reason: 'unknown credential field' });
-      break;
-    }
-  }
-  const { merchantId, secret, buyerFields } = validCred;
-  if (typeof merchantId !== 'string' || !SIMULATOR_MERCHANT_PATTERN.test(merchantId)) {
-    fields.push({ field: 'credential.merchantId', reason: 'invalid format' });
-  }
-  if (typeof secret !== 'string' || !SIMULATOR_SECRET_PATTERN.test(secret)) {
-    fields.push({ field: 'credential.secret', reason: 'invalid format' });
-  }
-  let parsedBuyerFields: BuyerField[] | undefined;
-  if (buyerFields !== undefined) {
-    if (!Array.isArray(buyerFields) || buyerFields.length > BUYER_FIELDS.length) {
-      fields.push({ field: 'credential.buyerFields', reason: 'invalid buyer fields list' });
-    } else {
-      const seen: BuyerField[] = [];
-      for (const entry of buyerFields) {
-        if (!isBuyerField(entry) || seen.includes(entry)) {
-          fields.push({ field: 'credential.buyerFields', reason: 'invalid buyer fields list' });
-          break;
-        }
-        seen.push(entry);
-      }
-      parsedBuyerFields = seen;
-    }
-  }
-  if (fields.length > 0) throw new ApiError(400, 'INVALID_REQUEST', { fields });
-
-  return {
-    provider: 'SIMULATOR',
-    mode: 'TEST',
-    credential: {
-      merchantId: merchantId as string,
-      secret: secret as string,
-      ...(parsedBuyerFields && parsedBuyerFields.length > 0
-        ? { buyerFields: parsedBuyerFields }
-        : {}),
-    },
-  };
+  return { provider: validProvider, mode: validMode, credential: checked.credential };
 }
 
 /**

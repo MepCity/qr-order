@@ -43,7 +43,20 @@ describe('payments service configuration', () => {
       leaseSeconds: 60,
       httpTimeoutMs: 10_000,
     });
-    expect(buildRegistry(config).size).toBe(0);
+    // iyzico's sandbox adapter is always registered (its platform switch decides); no LIVE one.
+    expect(buildRegistry(config).size).toBe(1);
+    expect(buildRegistry(config).get('SIMULATOR', 'TEST')).toBeUndefined();
+    expect(buildRegistry(config).get('IYZICO', 'TEST')).toBeDefined();
+    expect(buildRegistry(config).get('IYZICO', 'LIVE')).toBeUndefined();
+    expect(config.iyzicoReporting).toBe(false);
+    expect(buildRegistry(config).get('IYZICO', 'TEST')?.capabilities).toMatchObject({
+      refundLookup: false,
+      list: false,
+      cancel: false,
+    });
+    const reporting = loadPaymentsConfig({ ...env, QR_IYZICO_REPORTING: 'on' });
+    expect(reporting.iyzicoReporting).toBe(true);
+    expect(buildRegistry(reporting).get('IYZICO', 'TEST')?.capabilities.refundLookup).toBe(true);
     const sim = loadPaymentsConfig({ ...env, QR_SIMULATOR_ORIGIN: 'http://127.0.0.1:4555' });
     expect(buildRegistry(sim).get('SIMULATOR', 'TEST')).toBeDefined();
     expect(buildRegistry(sim).get('SIMULATOR', 'LIVE')).toBeUndefined();
@@ -82,6 +95,7 @@ describe('payments service configuration', () => {
       { QR_SIMULATOR_ORIGIN: 'http://127.0.0.1:4555', QR_SIMULATOR_REFUND_LOOKUP: 'no' },
       'QR_SIMULATOR_REFUND_LOOKUP',
     ],
+    [{ QR_IYZICO_REPORTING: 'yes' }, 'QR_IYZICO_REPORTING'],
     [{ QR_PAYMENTS_BATCH_SIZE: '101' }, 'QR_PAYMENTS_BATCH_SIZE'],
     [{ QR_PAYMENTS_LEASE_SECONDS: '4' }, 'QR_PAYMENTS_LEASE_SECONDS'],
     [{ QR_PAYMENTS_HTTP_TIMEOUT_MS: '30000' }, 'QR_PAYMENTS_LEASE_SECONDS'],

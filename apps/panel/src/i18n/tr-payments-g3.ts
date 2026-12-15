@@ -14,6 +14,7 @@ export const trPaymentsG3 = {
   'finding.kind.PROVIDER_PENDING_STALE': 'Sağlayıcıda uzun süredir bekleyen işlem',
   'finding.kind.RECONCILIATION_GAP': 'Mutabakat yapılamayan gün boşluğu',
   'finding.kind.PROVIDER_DATA_MISSING': 'Sağlayıcı kaydında eksik tutar veya para birimi',
+  'finding.kind.PROVIDER_RECHECK_UNRESOLVED': 'Sağlayıcıya geç soruya yanıt alınamadı',
   'finding.resolveGone': 'Bu iade artık çözüm beklemiyor.',
 
   'finding.closed': 'Kapandı',

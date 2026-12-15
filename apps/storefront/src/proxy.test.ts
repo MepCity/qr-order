@@ -132,3 +132,49 @@ describe('API request bodies', () => {
     expect(otherRes.headers.get('x-middleware-request-x-qr-token')).toBeNull();
   });
 });
+
+describe('the provider return page', () => {
+  const code = 'A'.repeat(20) + '_-' + 'z'.repeat(21);
+  const form = (path: string, origin = 'https://sandbox-cpp.iyzipay.com') =>
+    new NextRequest(
+      new Request('http://localhost' + path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded', origin },
+        body: 'token=MARKER-TOKEN-1',
+      }),
+    );
+
+  it('answers a cross-site form POST to /odeme/<code> with 303 to the same address', async () => {
+    for (const origin of ['https://sandbox-cpp.iyzipay.com', 'null', 'https://evil.example']) {
+      const response = await proxy(form('/odeme/' + code, origin));
+      expect(response.status).toBe(303);
+      expect(response.headers.get('location')).toBe('/odeme/' + code);
+      expect(response.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+      expect(response.headers.get('cache-control')).toBe('no-store');
+      expect(response.headers.get('set-cookie')).toBeNull();
+      expect(await response.text()).toBe('');
+    }
+    const query = await proxy(form('/odeme/' + code + '?lang=tr'));
+    expect(query.headers.get('location')).toBe('/odeme/' + code + '?lang=tr');
+  });
+
+  it('leaves a POST to any other path and a GET of the page as they were', async () => {
+    for (const path of [
+      '/odeme/' + code.slice(1),
+      '/odeme/' + code + 'x',
+      '/odeme/' + code + '/x',
+      '/odeme/' + code.slice(1) + '.',
+      '/odeme',
+      '/q/abc',
+      '/',
+    ]) {
+      const response = await proxy(form(path));
+      expect(response.status, path).toBe(200);
+      expect(response.headers.get('location')).toBeNull();
+      expect(response.headers.get('x-middleware-next')).toBe('1');
+    }
+    const page = await proxy(new NextRequest('http://localhost/odeme/' + code));
+    expect(page.status).toBe(200);
+    expect(page.headers.get('x-middleware-next')).toBe('1');
+  });
+});

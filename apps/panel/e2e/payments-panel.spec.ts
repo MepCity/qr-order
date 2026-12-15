@@ -112,6 +112,9 @@ test.describe('Online payments — panel refund, force settle & double-tap prote
           payPosts += 1;
         }
       });
+      // The button is disabled until the bill's default amount is chosen; a click on a disabled
+      // button would send nothing and prove nothing.
+      await expect(guest.page.getByTestId('bill-pay-submit')).toBeEnabled({ timeout: 15_000 });
       await guest.page.getByTestId('bill-pay-submit').evaluate((el) => {
         (el as HTMLButtonElement).click();
         (el as HTMLButtonElement).click();

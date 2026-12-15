@@ -27,6 +27,12 @@ export interface PaymentsConfig {
    * an UNKNOWN refund goes to staff at once (decision 60, REFUND_UNRESOLVED).
    */
   readonly simulatorRefundLookup: boolean;
+  /**
+   * Whether the iyzico adapter may use iyzico's reporting service (QR_IYZICO_REPORTING, `off` by
+   * default because reporting in sandbox is unconfirmed): a payment's status when its start answer
+   * was lost, and refund lookups (capabilities.refundLookup). docs/tahsilat.md "G4a".
+   */
+  readonly iyzicoReporting: boolean;
   readonly batchSize: number;
   readonly leaseSeconds: number;
   readonly concurrency: number;
@@ -92,6 +98,10 @@ export function loadPaymentsConfig(
   if (lookupRaw !== undefined && (!simulatorRaw || (lookupRaw !== 'on' && lookupRaw !== 'off')))
     bad.push('QR_SIMULATOR_REFUND_LOOKUP');
   const simulatorRefundLookup = lookupRaw !== 'off';
+  const reportingRaw = env.QR_IYZICO_REPORTING;
+  if (reportingRaw !== undefined && reportingRaw !== 'on' && reportingRaw !== 'off')
+    bad.push('QR_IYZICO_REPORTING');
+  const iyzicoReporting = reportingRaw === 'on';
   const number = (name: string, fallback: number, min: number, max: number) => {
     const value = positiveInteger(env, name, fallback);
     if (value === undefined || value < min || value > max) {
@@ -141,6 +151,7 @@ export function loadPaymentsConfig(
     hookBase,
     simulatorOrigin,
     simulatorRefundLookup,
+    iyzicoReporting,
     ...settings,
   };
 }

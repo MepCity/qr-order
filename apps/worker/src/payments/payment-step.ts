@@ -31,7 +31,7 @@ import { STALE, type ClaimedPayment, type PaymentOutcome } from './db.js';
 /** The provider's session ends two minutes before ours, so its outcome lands within our bound. */
 const SESSION_MARGIN_MS = 2 * 60_000;
 
-type Claimed = ClaimedPayment & {
+export type Claimed = ClaimedPayment & {
   readonly payment_id: string;
   readonly order_code: string;
   readonly return_code: string;
@@ -126,7 +126,7 @@ export async function handlePayment(
  * LOW 8: what the provider answered is about this payment: our order code, and the reference we
  * know (if any). Otherwise a REFERENCE_CONFLICT finding, and nothing is recorded from it.
  */
-async function sameOrder(
+export async function sameOrder(
   ctx: StepContext,
   claimed: Claimed,
   status: ProviderPayment,
@@ -291,7 +291,7 @@ async function cancelPayment(
  * Records a definite provider state. `unpaid`: what an ended unpaid payment is recorded as
  * (CANCELLED when the guest asked to give up), otherwise the provider's own word.
  */
-async function applyStatus(
+export async function applyStatus(
   ctx: StepContext,
   claimed: Claimed,
   lease: Lease,
@@ -322,13 +322,23 @@ async function applyStatus(
  */
 export async function record(
   ctx: StepContext,
-  claimed: { readonly payment_id: string; readonly account_id: string },
+  claimed: {
+    readonly payment_id: string;
+    readonly account_id: string;
+    readonly provider: string;
+    readonly account_mode: string;
+  },
   lease: Lease,
   outcome: PaymentOutcome,
   reference: string | null,
   capture: { amountMinor: number; currency: string; at: Date | null } | null = null,
   event: string | null = null,
 ): Promise<string> {
+  // A session the provider cannot close may still be paid after an unpaid end: asked again.
+  const recheckMs =
+    outcome === 'CAPTURED'
+      ? null
+      : ctx.accounts.sessionOutlivesMs(claimed.provider, claimed.account_mode);
   let result;
   try {
     result = await ctx.db.recordOutcome(
@@ -338,6 +348,7 @@ export async function record(
       capture,
       event,
       lease.token,
+      recheckMs,
     );
   } catch (error) {
     const { code, constraint } = pgError(error);
@@ -350,6 +361,7 @@ export async function record(
       capture,
       event,
       lease.token,
+      recheckMs,
     );
   }
   const name = typeof result?.result === 'string' ? result.result : 'MISSING';

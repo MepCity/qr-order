@@ -100,6 +100,7 @@ describe('paymentHooks', () => {
   const second = randomUUID();
   const full = randomUUID();
   const iyzico = randomUUID();
+  const paytr = randomUUID();
   const stored: { account: string; digest: Buffer; sealed: Buffer; version: number }[] = [];
   const logs: LogEntry[] = [];
   const fake = {
@@ -109,7 +110,9 @@ describe('paymentHooks', () => {
           ? 'SIMULATOR'
           : id === iyzico
             ? 'IYZICO'
-            : null,
+            : id === paytr
+              ? 'PAYTR'
+              : null,
       ),
     record: (id: string, digest: Buffer, sealed: Buffer, version: number) => {
       if (id === full) return Promise.resolve('FULL');
@@ -185,7 +188,12 @@ describe('paymentHooks', () => {
     expect((await post(randomUUID(), '{}')).status).toBe(404);
     expect((await post('not-an-id', '{}')).status).toBe(404);
     // A provider without an adapter has no notification profile (decision 59).
-    expect((await post(iyzico, '{}')).status).toBe(404);
+    expect((await post(paytr, '{}')).status).toBe(404);
+    // iyzico's sandbox adapter has one: its signature header is stored, its body up to 8 KiB.
+    expect((await post(iyzico, '{}', { 'x-iyz-signature-v3': 'a'.repeat(64) })).status).toBe(200);
+    expect(stored.at(-1)?.account).toBe(iyzico);
+    const iyzicoBig = new Uint8Array(8 * 1024 + 1).fill(0x61);
+    expect((await post(iyzico, iyzicoBig)).status).toBe(413);
     // The simulator's profile takes at most 2 KiB (its notifications are far smaller); the
     // endpoint's ceiling for any profile stays 64 KiB.
     expect(SIMULATOR_HOOK_PROFILE.bodyLimit).toBe(2048);

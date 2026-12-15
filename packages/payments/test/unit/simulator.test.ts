@@ -233,8 +233,8 @@ describe('simulator adapter', () => {
     const m = await l.merchant({ requireBuyer: true });
     // The admin API (main entry) and the adapter read the same fields from the credential.
     expect(l.adapter.requiredBuyerFields(m.credential)).toEqual(['name', 'email']);
-    expect(requiredBuyerFields('SIMULATOR', m.credential)).toEqual(['name', 'email']);
-    expect(requiredBuyerFields('IYZICO', m.credential)).toBeNull();
+    expect(requiredBuyerFields('SIMULATOR', m.credential, 'TEST')).toEqual(['name', 'email']);
+    expect(requiredBuyerFields('IYZICO', m.credential, 'TEST')).toBeNull();
     expect(
       l.adapter.requiredBuyerFields(
         Buffer.from(JSON.stringify({ merchantId: m.merchantId, secret: m.secret })),

@@ -59,7 +59,11 @@ describe('package boundary', () => {
     const reached = [...seen].map((file) => file.slice(src.length + 1)).sort();
     expect(reached).not.toContain('open.ts');
     expect(reached).not.toContain('service.ts');
-    expect(reached.filter((file) => file.startsWith('simulator'))).toEqual([]);
+    // The simulator's descriptor (plain data, pure functions) is the one file of its folder the
+    // main entry may reach (PROVIDER_DESCRIPTORS); its server, engine and adapter never.
+    expect(reached.filter((file) => file.startsWith('simulator'))).toEqual([
+      'simulator/descriptor.ts',
+    ]);
     expect(reached.filter((file) => file.includes('http-client'))).toEqual([]);
   });
 

@@ -62,6 +62,7 @@ const SERVICE = [
   'ledger.claim_refunds(integer,integer)',
   'ledger.complete_refund(uuid,text,text,uuid)',
   'ledger.defer_claim(text,uuid,uuid)',
+  'ledger.end_recheck(uuid,text,uuid)',
   'ledger.expire_prepaid_rounds(integer)',
   'ledger.find_payment(uuid,text)',
   'ledger.mark_event(uuid,text,text,text,bigint,text,text,timestamp with time zone,uuid)',
@@ -70,6 +71,7 @@ const SERVICE = [
   'ledger.reconcile_window(uuid,timestamp with time zone,timestamp with time zone)',
   'ledger.record_finding(uuid,text,text,uuid,uuid,text,date,jsonb)',
   'ledger.record_outcome(uuid,text,bigint,text,text,timestamp with time zone,uuid,uuid)',
+  'ledger.record_outcome(uuid,text,bigint,text,text,timestamp with time zone,uuid,uuid,integer)',
   'ledger.release_refund(uuid,uuid)',
 ];
 const HOOKS = ['ledger.hook_account(uuid)', 'ledger.hook_record(uuid,bytea,bytea,integer)'];
@@ -485,6 +487,43 @@ describe('payment accounts', () => {
       code: '23514',
       constraint: 'payments_online_disabled',
     });
+    w.accounts.b = (await setAccount(w, w.as.otherOwner)).id;
+    // 0013: city and country are buyer fields (eight in all); an unknown name still is not.
+    const eight = [
+      'name',
+      'surname',
+      'email',
+      'phone',
+      'identityNumber',
+      'address',
+      'city',
+      'country',
+    ];
+    const all = await op(
+      w.staff,
+      w.as.otherOwner,
+      'ledger.set_payment_account($1, $2, $3, 1, $4, $5, $6)',
+      ['SIMULATOR', 'TEST', randomBytes(48), fingerprint(), nextCredentialVersion(), eight],
+    );
+    expect(all).toMatchObject({ id: w.accounts.b, buyerFields: eight });
+    for (const fields of [
+      ['city', 'fax'],
+      [...eight, 'name'],
+      ['country', null],
+    ])
+      expect(
+        await failure(
+          op(w.staff, w.as.otherOwner, 'ledger.set_payment_account($1, $2, $3, 1, $4, $5, $6)', [
+            'SIMULATOR',
+            'TEST',
+            randomBytes(48),
+            fingerprint(),
+            nextCredentialVersion(),
+            fields,
+          ]),
+        ),
+      ).toMatchObject({ constraint: 'payment_accounts_buyer_fields' });
+    // Back to an account that requires nothing of the buyer, for the tests that follow.
     w.accounts.b = (await setAccount(w, w.as.otherOwner)).id;
   });
 });

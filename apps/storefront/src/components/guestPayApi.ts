@@ -8,6 +8,8 @@ export const GUEST_BUYER_FIELDS = [
   'phone',
   'identityNumber',
   'address',
+  'city',
+  'country',
 ] as const;
 
 export type GuestBuyerField = (typeof GUEST_BUYER_FIELDS)[number];

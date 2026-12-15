@@ -105,6 +105,8 @@ export type PaymentEventState = (typeof PAYMENT_EVENT_STATES)[number];
  * reconciliation deferral window (24 h after the UTC day ended). RECONCILIATION_GAP: claim_
  * reconciliation moved past unreconciled days beyond the catch-up window. PROVIDER_DATA_MISSING:
  * a provider's successful record lacked amountMinor or currency during reconciliation.
+ * PROVIDER_RECHECK_UNRESOLVED: a payment ended unpaid at a provider whose sessions outlive their
+ * end was asked about once more, and no definite answer came for 24 hours (0014).
  */
 export const FINDING_KINDS = Object.freeze([
   'MISSING_PROVIDER',
@@ -122,6 +124,7 @@ export const FINDING_KINDS = Object.freeze([
   'PROVIDER_PENDING_STALE',
   'RECONCILIATION_GAP',
   'PROVIDER_DATA_MISSING',
+  'PROVIDER_RECHECK_UNRESOLVED',
 ] as const);
 export type FindingKind = (typeof FINDING_KINDS)[number];
 

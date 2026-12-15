@@ -5,7 +5,10 @@ import { useRef, useState, type FormEvent } from 'react';
 import { useI18n } from '../../i18n/context';
 import {
   ACCEPTED_PAYMENT_PROVIDERS,
-  type AcceptedPaymentProvider,
+  DEFAULT_PAYMENT_PROVIDER,
+  credentialLabelKey,
+  providerForm,
+  providerLabelKey,
 } from '../../lib/payment-helpers';
 import { FieldError } from '../Feedback';
 import ui from '../ui.module.css';
@@ -25,8 +28,9 @@ export function PaymentAccountForm({
   readonly onSave: (input: SavePaymentAccountInput) => Promise<void>;
 }) {
   const { i18n } = useI18n();
-  const [provider, setProvider] = useState<AcceptedPaymentProvider>(ACCEPTED_PAYMENT_PROVIDERS[0]);
-  const [mode, setMode] = useState<PaymentAccountMode>('TEST');
+  const [provider, setProvider] = useState<PaymentProvider>(DEFAULT_PAYMENT_PROVIDER);
+  const form = providerForm(provider);
+  const [mode, setMode] = useState<PaymentAccountMode>(form.modes[0] ?? 'TEST');
   const [merchantId, setMerchantId] = useState('');
   const [formError, setFormError] = useState<string | undefined>(undefined);
   // Secret is kept strictly uncontrolled and cleared synchronously on submit so it never lingers in state or DOM.
@@ -71,15 +75,16 @@ export function PaymentAccountForm({
             value={provider}
             disabled={busy}
             onChange={(e) => {
-              const next = e.target.value as AcceptedPaymentProvider;
-              setProvider(next);
-              if (next === 'SIMULATOR') setMode('TEST');
+              const next = providerForm(e.target.value as PaymentProvider);
+              setProvider(next.provider);
+              // The first mode the provider has (all offered providers: TEST only).
+              setMode(next.modes[0] ?? 'TEST');
             }}
             data-testid="pa-provider-select"
           >
             {ACCEPTED_PAYMENT_PROVIDERS.map((p) => (
               <option key={p} value={p}>
-                {i18n.t(`payAccount.provider.${p}`)}
+                {i18n.t(providerLabelKey(p))}
               </option>
             ))}
           </select>
@@ -90,18 +95,22 @@ export function PaymentAccountForm({
             id="pa-mode"
             className={ui.select}
             value={mode}
-            disabled={busy || provider === 'SIMULATOR'}
+            disabled={busy || form.modes.length < 2}
             onChange={(e) => setMode(e.target.value as PaymentAccountMode)}
             data-testid="pa-mode-select"
           >
-            <option value="TEST">{i18n.t('payAccount.mode.TEST')}</option>
+            {form.modes.map((m) => (
+              <option key={m} value={m}>
+                {i18n.t(`payAccount.mode.${m}`)}
+              </option>
+            ))}
           </select>
         </div>
       </div>
 
       <div className={ui.row}>
         <div className={ui.field}>
-          <label htmlFor="pa-merchant-id">{i18n.t('payAccount.merchantId')}</label>
+          <label htmlFor="pa-merchant-id">{i18n.t(credentialLabelKey(form, 'merchantId'))}</label>
           <input
             id="pa-merchant-id"
             type="text"
@@ -114,7 +123,7 @@ export function PaymentAccountForm({
           />
         </div>
         <div className={ui.field}>
-          <label htmlFor="pa-secret">{i18n.t('payAccount.secret')}</label>
+          <label htmlFor="pa-secret">{i18n.t(credentialLabelKey(form, 'secret'))}</label>
           <input
             ref={secretRef}
             id="pa-secret"

@@ -195,6 +195,13 @@ export interface ProviderAdapter {
   readonly mode: PaymentAccountMode;
   readonly capabilities: Capabilities;
   /**
+   * How long a session the provider cannot close may still be paid after we recorded it ended
+   * unpaid (FAILED, EXPIRED, CANCELLED); null when an ended session can never be paid. With a
+   * value, the payments service asks once more about such a payment that long after its end
+   * (ledger.payments.recheck_at, 0014) and records a late capture if there was one.
+   */
+  readonly sessionOutlivesMs: number | null;
+  /**
    * The buyer fields this credential needs (requiredBuyerFields in the main entry decides the
    * same for the admin API, from the same credential, before it is sealed).
    */

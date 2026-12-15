@@ -52,6 +52,11 @@ export class Accounts {
     private readonly keys: ReadonlyMap<number, PrivateSealingKey>,
   ) {}
 
+  /** The adapter's sessionOutlivesMs (null without an adapter): see ProviderAdapter. */
+  sessionOutlivesMs(provider: string, mode: string): number | null {
+    return this.registry.get(provider, mode)?.sessionOutlivesMs ?? null;
+  }
+
   bind(row: AccountRow): Binding {
     const adapter = this.registry.get(row.provider, row.account_mode);
     if (!adapter) return { ok: false, reason: 'NO_ADAPTER' };

@@ -26,7 +26,7 @@ interface ClaimColumns {
 }
 
 export interface ClaimedPayment extends AccountColumns, ClaimColumns {
-  readonly action: 'OPEN' | 'ASK' | 'EXPIRE' | 'CANCEL' | 'BLOCKED';
+  readonly action: 'OPEN' | 'ASK' | 'EXPIRE' | 'CANCEL' | 'RECHECK' | 'BLOCKED';
   readonly payment_id: string | null;
   readonly request_key: string | null;
   readonly state: string | null;
@@ -148,7 +148,10 @@ export class PaymentsDb {
     ]);
   }
 
-  /** `claim`: the event's claim when `event` is given, else the payment's. */
+  /**
+   * `claim`: the event's claim when `event` is given, else the payment's. `recheckMs`: the
+   * adapter's sessionOutlivesMs; an unpaid end with a reference is then asked about again (0014).
+   */
   recordOutcome(
     payment: string,
     outcome: PaymentOutcome,
@@ -156,8 +159,9 @@ export class PaymentsDb {
     capture: Capture | null,
     event: string | null,
     claim: Claim,
+    recheckMs: number | null = null,
   ) {
-    return this.one('ledger.record_outcome($1, $2, $3, $4, $5, $6, $7, $8)', [
+    return this.one('ledger.record_outcome($1, $2, $3, $4, $5, $6, $7, $8, $9)', [
       payment,
       outcome,
       capture?.amountMinor ?? null,
@@ -166,7 +170,17 @@ export class PaymentsDb {
       capture?.at ?? null,
       event,
       claim,
+      recheckMs,
     ]);
+  }
+
+  /** What asking again about a RECHECK payment gave (ledger.end_recheck, 0014). */
+  async endRecheck(payment: string, answer: 'SETTLED' | 'UNKNOWN', claim: Claim) {
+    const { rows } = await this.db.query<{ r: string | null }>(
+      'SELECT ledger.end_recheck($1, $2, $3) AS r',
+      [payment, answer, claim],
+    );
+    return rows[0]?.r ?? null;
   }
 
   completeRefund(refund: string, outcome: RefundOutcome, reference: string | null, claim: Claim) {

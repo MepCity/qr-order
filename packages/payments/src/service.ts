@@ -17,4 +17,7 @@ export {
 } from './http-client.js';
 export { ProviderRegistry } from './registry.js';
 export { SimulatorAdapter, type SimulatorAdapterOptions } from './simulator/adapter.js';
+export { IyzicoAdapter, iyzicoPageAllowed, type IyzicoAdapterOptions } from './iyzico/adapter.js';
+export { classifyRetrieve, type RetrieveVerdict } from './iyzico/mapping.js';
+export { IYZICO_SESSION_OUTLIVES_MS } from './iyzico/protocol.js';
 export type * from './provider.js';

@@ -28,7 +28,8 @@
     "typecheck": "tsc -p tsconfig.test.json",
     "test": "vitest run test/unit",
     "keygen": "node dist/cli/keygen.js",
-    "simulator": "node dist/cli/simulator.js"
+    "simulator": "node dist/cli/simulator.js",
+    "iyzico:probe": "node dist/cli/iyzico-probe.js"
   },
   "dependencies": {
     "@qr/domain": "workspace:*"

@@ -82,7 +82,12 @@ export async function handleEvent(
     ctx.log('warn', 'event_provider_unknown', { ...fields, reason: status.reason });
     return defer(ctx, 'EVENT', eventId, lease, status.reason);
   }
-  const claimed = { payment_id: found.payment_id, account_id: row.account_id };
+  const claimed = {
+    payment_id: found.payment_id,
+    account_id: row.account_id,
+    provider: row.provider,
+    account_mode: row.account_mode,
+  };
   const answerReference = status.kind === 'payment' ? safeReference(status.reference) : null;
   if (
     status.kind === 'payment' &&

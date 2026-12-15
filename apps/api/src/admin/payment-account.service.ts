@@ -1,6 +1,7 @@
 import type { PaymentAccountMode, PaymentProvider } from '@qr/domain';
 import {
   credentialFingerprint,
+  providerDescriptor,
   requiredBuyerFields,
   seal,
   type BuyerField,
@@ -114,10 +115,12 @@ export class PaymentAccountService {
       if (tenantId === null) throw notFound('NOT_FOUND');
       const input = parsePaymentAccountBody(rawBody);
       if (this.publicKey === null) throw new ApiError(503, 'PAYMENTS_UNAVAILABLE');
-      if (input.provider !== 'SIMULATOR') {
-        // Providers without a verified adapter are refused (decision 59; G4 enables them).
-        throw conflict('PROVIDER_DISABLED');
-      }
+      // Providers and modes without a verified adapter are refused (decision 59): the provider's
+      // descriptor names its modes (iyzico: TEST only, G4a; PAYTR has none yet). Whether the
+      // platform has the provider on is the database's answer (payment_accounts_provider_disabled,
+      // 409 PROVIDER_DISABLED).
+      const descriptor = providerDescriptor(input.provider);
+      if (!descriptor?.modes.includes(input.mode)) throw conflict('PROVIDER_DISABLED');
       const existing = await callOp<readonly RawPaymentAccount[]>(
         db,
         'SELECT ledger.list_payment_accounts() AS r',
@@ -135,7 +138,8 @@ export class PaymentAccountService {
       const credentialVersion = maxVersion + 1;
       const credBytes = Buffer.from(JSON.stringify(input.credential), 'utf8');
       try {
-        const buyerFields = requiredBuyerFields(input.provider, credBytes);
+        // The descriptor's reading of the credential (iyzico: sandbox keys only).
+        const buyerFields = requiredBuyerFields(input.provider, credBytes, input.mode);
         if (buyerFields === null) {
           throw new ApiError(400, 'INVALID_REQUEST', {
             fields: [{ field: 'credential', reason: 'invalid credential' }],

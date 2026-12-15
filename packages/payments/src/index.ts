@@ -25,6 +25,7 @@ export { credentialFingerprint } from './digest.js';
 export {
   HOOK_BODY_LIMIT,
   HOOK_PROFILES,
+  IYZICO_HOOK_PROFILE,
   SIMULATOR_HOOK_PROFILE,
   encodeEnvelope,
   envelopeDigest,
@@ -32,9 +33,7 @@ export {
   type HookProfile,
   type HookReply,
 } from './hooks.js';
-export {
-  BUYER_FIELDS,
-  isBuyerField,
-  requiredBuyerFields,
-  type BuyerField,
-} from './buyer-fields.js';
+export { IYZICO_BUYER_FIELDS, parseIyzicoCredential } from './iyzico/credential.js';
+export { BUYER_FIELDS, isBuyerField, type BuyerField } from './buyer-fields.js';
+export type { ProviderDescriptor } from './descriptor.js';
+export { PROVIDER_DESCRIPTORS, providerDescriptor, requiredBuyerFields } from './providers.js';

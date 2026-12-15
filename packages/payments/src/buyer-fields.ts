@@ -1,9 +1,8 @@
 /**
  * The buyer fields a provider may require, and which ones an account's credential requires
- * (docs/tahsilat.md "G2b için kesin kurallar"). The admin API learns them here from the
- * credential before sealing it and passes them to ledger.set_payment_account; the guest API
- * reads them from ledger.guest_bill (`buyerFields`) and asks the guest for exactly those. The
- * payments service's adapter decides the same from the same credential.
+ * (docs/tahsilat.md "G2b için kesin kurallar"). Which ones a credential requires is its
+ * provider's descriptor's answer (requiredBuyerFields, providers.ts); the guest API reads them
+ * from ledger.guest_bill (`buyerFields`) and asks the guest for exactly those.
  */
 
 export const BUYER_FIELDS = Object.freeze([
@@ -13,6 +12,8 @@ export const BUYER_FIELDS = Object.freeze([
   'phone',
   'identityNumber',
   'address',
+  'city',
+  'country',
 ] as const);
 
 /** Buyer fields an adapter may require; the guest gives exactly these, with consent. */
@@ -34,22 +35,4 @@ export function credentialBuyerFields(value: unknown): readonly BuyerField[] | n
     fields.push(field);
   }
   return fields;
-}
-
-/**
- * What the credential of `provider` requires of the buyer; null when the credential is not one
- * of the provider's, or the provider has no adapter (decision 59).
- */
-export function requiredBuyerFields(
-  provider: string,
-  credential: Uint8Array,
-): readonly BuyerField[] | null {
-  if (provider !== 'SIMULATOR') return null;
-  try {
-    const value: unknown = JSON.parse(Buffer.from(credential).toString('utf8'));
-    if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
-    return credentialBuyerFields((value as Record<string, unknown>).buyerFields);
-  } catch {
-    return null;
-  }
 }

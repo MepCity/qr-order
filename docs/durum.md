@@ -2,7 +2,7 @@
 
 Bu belge, konuşma geçmişi olmadan projeyi devralacak kişi veya yapay zekâ içindir. Her aşama sonunda güncellenir.
 
-Son güncelleme: 14 Aralık 2026.
+Son güncelleme: 15 Aralık 2026.
 
 ## Ürün
 
@@ -28,7 +28,14 @@ A–E aşamaları kapandı: personel hesapları, oturumlar, davet ve parola sıf
 
 G aşaması (tahsilat) yalnız simülatörle kuruldu: G1 `cda6400`, G2a `902bc3e`, G2b `b6c7d5c`, G3 ekranlar `b76e8d6`, kapanış incelemesi düzeltmeleri `7cb2176`. G simülatörle kapandı, canlıya hazır değil: gerçek sağlayıcı bağdaştırıcısı yok (G4, işletme sahibinin iyzico veya PayTR test hesabını bekler) `b76e8d6` üzerindeki dış denetimin mali doğruluk bulguları finansal doğruluk turunda kapatıldı (aşağıda "Sırada" kaleminde).
 
-Yok: kasa ve yazarkasa bağlantısı, oda hesabı, gerçek sağlayıcıyla tahsilat.
+G4a (15 Aralık 2026): iyzico bağdaştırıcısı yalnız test ortamı (sandbox) için yazıldı; canlı yol kayıtlı değil ve erişilemez. Sözleşme iyzico belgelerinden ve resmî SDK kaynaklarından çıkarıldı; **gerçek test hesabıyla henüz denenmedi**, bu yüzden "iyzico ile çalışıyor" denemez. Belgede doğrulanamayan noktalar (süresi dolmuş bağlantının yanıtı, raporlama servisinin testte çalışması, bildirim imzasının hesapta açık olması) `pnpm --filter @qr/payments iyzico:probe` aracıyla, hesap sahibinin kendi terminalinde çözülecek; araç anahtarları gizli girişle alır ve hiçbir yere yazmaz. Ayrıntı: [tahsilat.md](tahsilat.md) "G4a" ve "Yeni sağlayıcı eklemek".
+
+- Sağlayıcıya özgü her şey kendi klasöründedir (`packages/payments/src/iyzico/`, `simulator/`); çekirdek, sağlayıcı tanımları listesini dolaşır ve sağlayıcı adına koşul içermez.
+- Genel eklemeler: alıcı alanlarına şehir ve ülke (`0013`), ödeme sayfasından form gönderimiyle dönüş (303), kapatılamayan oturumlar için "sonradan bir kez daha sor" kuralı (`0014`, `recheck_at`; 24 saat yanıt alınamazsa `PROVIDER_RECHECK_UNRESOLVED` bulgusu).
+- İş bölümü: Neon haftalık kotası %1 olduğu için (sıfırlanma 20 Aralık) uygulama Opus'a, dar düzeltmeler Sonnet'e verildi; iki tur bağımsız Opus incelemesi yapıldı.
+- Sıradaki: deneme aracının çıktısıyla eşlemeyi kesinleştirmek, ardından kalıcı deneme kurulumu (I1, Mac mini) ve test hesabıyla uçtan uca deneme.
+
+Yok: kasa ve yazarkasa bağlantısı, oda hesabı, canlı sağlayıcıyla tahsilat.
 
 Doğrulama (`7cb2176`, ana oturumun kendi çalıştırması):
 

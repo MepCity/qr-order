@@ -145,27 +145,27 @@ describe('lanes and accounts', { timeout: 90_000 }, () => {
   });
 
   it('a provider without an adapter: no hook profile (404), its items end once (decision 59)', async () => {
-    await s.owner.query("SELECT ledger.set_platform_switch('payments.iyzicoEnabled', true)");
+    await s.owner.query("SELECT ledger.set_platform_switch('payments.paytrEnabled', true)");
     try {
       const e = await newTenant('pe');
-      const credential = Buffer.from('{"apiKey":"MARKER-IYZICO-KEY-3391"}');
+      const credential = Buffer.from('{"apiKey":"MARKER-PAYTR-KEY-3391"}');
       const publicKey = parsePublicKey(s.keys.publicKey);
       const account = await staffCall<{ id: string }>(
         s.staff,
         e.staffToken,
         'ledger.set_payment_account($1, $2, $3, $4, $5, $6, $7)',
         [
-          'IYZICO',
+          'PAYTR',
           'TEST',
           seal(publicKey, credential, {
             purpose: 'credential',
             tenantId: e.id,
-            provider: 'IYZICO',
+            provider: 'PAYTR',
             mode: 'TEST',
             credentialVersion: 1,
           }),
           publicKey.version,
-          credentialFingerprint(e.id, 'IYZICO', 'TEST', credential),
+          credentialFingerprint(e.id, 'PAYTR', 'TEST', credential),
           1,
           [],
         ],
@@ -203,7 +203,7 @@ describe('lanes and accounts', { timeout: 90_000 }, () => {
       expect(unusable.map((f) => (f.details as { reason: string }).reason)).toEqual(['NO_ADAPTER']);
       expect(count('payments_account_unusable', account.id)).toBe(1);
     } finally {
-      await s.owner.query("SELECT ledger.set_platform_switch('payments.iyzicoEnabled', false)");
+      await s.owner.query("SELECT ledger.set_platform_switch('payments.paytrEnabled', false)");
     }
   });
 
@@ -488,7 +488,7 @@ describe('lanes and accounts', { timeout: 90_000 }, () => {
       leaks(s, {
         name: 'MARKER-NAME-8812',
         email: 'marker-8812@example.com',
-        iyzico: 'MARKER-IYZICO-KEY-3391',
+        paytr: 'MARKER-PAYTR-KEY-3391',
       }),
     ).toEqual([]);
   });

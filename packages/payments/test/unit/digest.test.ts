@@ -92,9 +92,10 @@ describe('hook envelopes', () => {
       body: 'OK',
     });
     // Decision 59: a provider without an adapter has no profile (its accounts' endpoint is 404).
-    expect(hookProfile('IYZICO')).toBeUndefined();
+    // IYZICO has its sandbox adapter since G4a.
+    expect(hookProfile('IYZICO')?.headers).toEqual(['x-iyz-signature-v3']);
     expect(hookProfile('PAYTR')).toBeUndefined();
-    expect(Object.keys(HOOK_PROFILES)).toEqual(['SIMULATOR']);
+    expect(Object.keys(HOOK_PROFILES)).toEqual(['SIMULATOR', 'IYZICO']);
     expect(hookProfile('toString')).toBeUndefined();
     expect(hookProfile('__proto__')).toBeUndefined();
   });

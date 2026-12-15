@@ -102,16 +102,34 @@ describe('payments API — the payment account', () => {
     expect(badCred.status).toBe(400);
     expect(badCred.text).not.toContain(secretMarker);
 
-    // Provider whose platform switch is off is refused with 409 PROVIDER_DISABLED.
-    for (const provider of ['IYZICO', 'PAYTR']) {
+    // A provider or mode without an adapter (PAYTR, iyzico LIVE), or whose platform switch is
+    // off (iyzico TEST here), is refused with 409 PROVIDER_DISABLED.
+    const sandboxCred = {
+      merchantId: 'sandbox-' + secretMarker,
+      secret: 'sandbox-' + secretMarker,
+    };
+    for (const [provider, mode, credential] of [
+      ['IYZICO', 'LIVE', { apiKey: secretMarker }],
+      ['IYZICO', 'TEST', sandboxCred],
+      ['PAYTR', 'TEST', { apiKey: secretMarker }],
+    ] as const) {
       const refused = await adminCall(api, 'PUT', 'payment-account', {
         cookie: ownerCookie,
-        body: { provider, mode: 'TEST', credential: { apiKey: secretMarker } },
+        headers: { 'If-Match': `"${account.version as number}"` },
+        body: { provider, mode, credential },
       });
       expect(refused.status).toBe(409);
       expect(refused.data).toEqual({ statusCode: 409, message: 'PROVIDER_DISABLED' });
       expect(refused.text).not.toContain(secretMarker);
     }
+    // An iyzico TEST credential that is not two sandbox keys is no credential (before any switch).
+    const notSandbox = await adminCall(api, 'PUT', 'payment-account', {
+      cookie: ownerCookie,
+      headers: { 'If-Match': `"${account.version as number}"` },
+      body: { provider: 'IYZICO', mode: 'TEST', credential: { apiKey: secretMarker } },
+    });
+    expect(notSandbox.status).toBe(400);
+    expect(notSandbox.text).not.toContain(secretMarker);
 
     // Rotate credential: credentialVersion bumps to 2, version bumps to 2. The account exists, so
     // the write names its version (finding 9 of the G2b review; tested on its own below).
@@ -275,5 +293,105 @@ describe('payments API — the payment account', () => {
     expect(Date.parse(rotated.data.unusableAt)).toBeLessThan(Date.parse(rotated.data.updatedAt));
     const again = await adminCall(api, 'GET', 'payment-account', { cookie: t.ownerCookie });
     expect(again.data.account).toMatchObject({ usable: true, blockedReason: null });
+  });
+
+  it('takes an iyzico sandbox account with eight buyer fields, and stores its notifications', async () => {
+    const eight = [
+      'name',
+      'surname',
+      'email',
+      'phone',
+      'identityNumber',
+      'address',
+      'city',
+      'country',
+    ];
+    const marker = 'MARKER-IYZICO-' + randomUUID();
+    await api.admin.query("SELECT ledger.set_platform_switch('payments.iyzicoEnabled', true)");
+    try {
+      const t = await setupPaymentsTenant(api, su, { account: false });
+      // A live key on a TEST account is refused like any unusable credential.
+      for (const credential of [
+        { merchantId: 'live-' + marker, secret: 'sandbox-' + marker },
+        { merchantId: 'sandbox-' + marker, secret: marker },
+        { merchantId: 'sandbox-' + marker, secret: 'sandbox-' + marker, extra: 'x' },
+      ]) {
+        const refused = await adminCall(api, 'PUT', 'payment-account', {
+          cookie: t.ownerCookie,
+          body: { provider: 'IYZICO', mode: 'TEST', credential },
+        });
+        expect(refused.status).toBe(400);
+        expect(refused.data).toMatchObject({ message: 'INVALID_REQUEST' });
+        expect(refused.text).not.toContain(marker);
+      }
+      const put = await adminCall(api, 'PUT', 'payment-account', {
+        cookie: t.ownerCookie,
+        body: {
+          provider: 'IYZICO',
+          mode: 'TEST',
+          credential: { merchantId: 'sandbox-' + marker, secret: 'sandbox-s-' + marker },
+        },
+      });
+      expect(put.status).toBe(200);
+      expect(put.data).toMatchObject({
+        provider: 'IYZICO',
+        mode: 'TEST',
+        buyerFields: eight,
+        usable: true,
+      });
+      expect(put.text).not.toContain(marker);
+      const accountId = put.data.id as string;
+
+      // Its notification URL takes iyzico's body with the signature header and stores it.
+      const body = JSON.stringify({ paymentConversationId: 'x', token: 't', status: 'SUCCESS' });
+      const hook = await fetch(`${api.origin}/v1/hooks/payments/${accountId}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-iyz-signature-v3': 'a'.repeat(64) },
+        body,
+      });
+      expect(hook.status).toBe(200);
+      expect(await hook.text()).toBe('OK');
+      const stored = await su.query(
+        'SELECT count(*)::int AS n FROM ledger.payment_events WHERE account_id = $1',
+        [accountId],
+      );
+      expect(stored.rows[0].n).toBe(1);
+      // The iyzico profile's body limit (8 KiB) holds.
+      const big = await fetch(`${api.origin}/v1/hooks/payments/${accountId}`, {
+        method: 'POST',
+        body: 'x'.repeat(8 * 1024 + 1),
+      });
+      expect(big.status).toBe(413);
+
+      // The guest is asked for the eight fields; a start without the city is refused.
+      const g = client(api);
+      const guest = await g.guest(t.fx.token);
+      const bill = await g.request(t.fx.token, 'bill', 'GET', guest);
+      expect(bill.data.buyerFields).toEqual(eight);
+      const order = await g.submit(t.fx.token, guest, await g.cartFor(t.fx.token, 'PAY_LATER'));
+      expect(order.status).toBe(201);
+      const buyer = {
+        name: 'Ada',
+        surname: 'Lovelace',
+        email: 'ada@example.com',
+        phone: '+905551234567',
+        identityNumber: '74300864791',
+        address: 'Deneme Mah. 1',
+        country: 'Turkey',
+      };
+      const start = await fetch(`${api.origin}/v1/q/${t.fx.token}/payments`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer ' + guest,
+          'Idempotency-Key': randomUUID(),
+        },
+        body: JSON.stringify({ scope: 'OWN', buyer, buyerConsent: true }),
+      });
+      expect(start.status).toBe(422);
+      expect(await start.json()).toEqual({ statusCode: 422, message: 'BUYER_DATA_REQUIRED' });
+    } finally {
+      await api.admin.query("SELECT ledger.set_platform_switch('payments.iyzicoEnabled', false)");
+    }
   });
 });

@@ -16,6 +16,7 @@ export const enPaymentsG3: Readonly<Record<keyof typeof trPaymentsG3, string>> =
   'finding.kind.PROVIDER_PENDING_STALE': 'Stale pending transaction at provider',
   'finding.kind.RECONCILIATION_GAP': 'Unreconciled day gap',
   'finding.kind.PROVIDER_DATA_MISSING': 'Missing amount or currency in provider record',
+  'finding.kind.PROVIDER_RECHECK_UNRESOLVED': 'Late provider check without an answer',
   'finding.resolveGone': 'This refund no longer needs resolving.',
 
   'finding.closed': 'Closed',

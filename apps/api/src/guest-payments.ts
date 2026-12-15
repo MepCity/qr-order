@@ -38,6 +38,8 @@ const buyerInputSchema = z.strictObject({
   phone: boundedField(32).optional(),
   identityNumber: boundedField(32).optional(),
   address: boundedField(500).optional(),
+  city: boundedField(100).optional(),
+  country: boundedField(100).optional(),
 });
 
 export const startPaymentBody = z

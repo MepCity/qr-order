@@ -67,6 +67,8 @@ export class SimulatorAdapter implements ProviderAdapter {
     resumeSession: boolean;
     refundLookup: boolean;
   }>;
+  /** The simulator closes its sessions: an ended one is never paid. */
+  readonly sessionOutlivesMs = null;
   /** One client (and breaker) per account: one merchant's outage does not stop another's work. */
   private readonly clients = new Map<string, ProviderHttp>();
 

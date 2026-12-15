@@ -2,7 +2,12 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ProviderRegistry, SimulatorAdapter, parsePrivateKeys } from '@qr/payments/service';
+import {
+  ProviderRegistry,
+  SimulatorAdapter,
+  parsePrivateKeys,
+  type ProviderAdapter,
+} from '@qr/payments/service';
 import { randomUUID } from 'node:crypto';
 import { parsePublicKey, seal } from '@qr/payments';
 import { CONTROL_HEADER, startSimulator, type RunningSimulator } from '@qr/payments/simulator';
@@ -73,6 +78,8 @@ export interface ServiceOptions {
   readonly maxRounds?: number;
   /** The simulator's origin as the adapter calls it (a closed port: nothing is ever sent). */
   readonly origin?: string;
+  /** Registers this instead of the simulator adapter (a test double around it). */
+  readonly wrap?: (simulator: SimulatorAdapter) => ProviderAdapter;
 }
 
 export interface Paid {
@@ -184,18 +191,21 @@ export async function stack(): Promise<Stack> {
     return fetch(input, init);
   };
   const service = (options: ServiceOptions = {}) => {
+    const wrap = options.wrap ?? ((simulator: SimulatorAdapter) => simulator);
     const registry = new ProviderRegistry([
-      new SimulatorAdapter({
-        origin: options.origin ?? sim.origin,
-        refundLookup: options.refundLookup ?? true,
-        http: {
-          timeoutMs: options.timeoutMs ?? 1_500,
-          safeRetries: 1,
-          retryDelayMs: 20,
-          breaker: { failureThreshold: 4, openMs: 300 },
-          fetch: counting,
-        },
-      }),
+      wrap(
+        new SimulatorAdapter({
+          origin: options.origin ?? sim.origin,
+          refundLookup: options.refundLookup ?? true,
+          http: {
+            timeoutMs: options.timeoutMs ?? 1_500,
+            safeRetries: 1,
+            retryDelayMs: 20,
+            breaker: { failureThreshold: 4, openMs: 300 },
+            fetch: counting,
+          },
+        }),
+      ),
     ]);
     return new PaymentsService({
       db: pool,

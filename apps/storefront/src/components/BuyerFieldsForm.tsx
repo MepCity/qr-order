@@ -20,6 +20,8 @@ export const EMPTY_BUYER_DRAFT: BuyerDraft = {
     phone: '',
     identityNumber: '',
     address: '',
+    city: '',
+    country: '',
   },
   consent: false,
 };
@@ -38,6 +40,8 @@ const FIELD_INPUT_TYPE: Readonly<Record<GuestBuyerField, { type: string; autoCom
     phone: { type: 'tel', autoComplete: 'tel' },
     identityNumber: { type: 'text', autoComplete: 'off' },
     address: { type: 'text', autoComplete: 'street-address' },
+    city: { type: 'text', autoComplete: 'address-level2' },
+    country: { type: 'text', autoComplete: 'country-name' },
   };
 
 /** Validates required buyer fields and consent; returns trimmed values to send once (never store). */

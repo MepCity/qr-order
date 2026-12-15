@@ -13,6 +13,7 @@ import {
 import { PaymentsDb, type DeferKind, type PaymentsQueryable } from './db.js';
 import { handleEvent } from './event-step.js';
 import { handlePayment } from './payment-step.js';
+import { handleRecheck } from './recheck-step.js';
 import { reconcile, type ReconcileResult } from './reconcile.js';
 import { handleRefund } from './refund-step.js';
 
@@ -121,7 +122,8 @@ export class PaymentsService {
       'PAYMENT',
       (n) => db.claimPayments(n, lease),
       (row) => row.payment_id,
-      handlePayment,
+      (ctx, row, lease) =>
+        row.action === 'RECHECK' ? handleRecheck(ctx, row, lease) : handlePayment(ctx, row, lease),
       result,
     );
     result.refunds = await this.step(

@@ -1,26 +1,15 @@
 import { createHash } from 'node:crypto';
 import type { PaymentProvider } from '@qr/domain';
+import type { HookProfile } from './hook-profile.js';
+import { PROVIDER_DESCRIPTORS } from './providers.js';
 
 /**
- * What the hooks endpoint needs to know of a provider without any secret: which request headers
- * belong to a notification (a signature header, for instance) and what to answer. The adapters
- * of `@qr/payments/service` answer with the same profile (their acknowledge()).
+ * The hooks endpoint's side of notifications: each provider's profile (from its descriptor) and
+ * the stored envelope of a notification.
  */
-
-/** The endpoint's answer to an accepted notification. */
-export interface HookReply {
-  readonly status: number;
-  readonly contentType: string;
-  readonly body: string;
-}
-
-export interface HookProfile {
-  /** Lower-case header names stored with the body (at most 4, each value at most 256 bytes). */
-  readonly headers: readonly string[];
-  readonly reply: HookReply;
-  /** The largest raw body this provider sends; larger is refused (413) before anything else. */
-  readonly bodyLimit: number;
-}
+export type { HookProfile, HookReply } from './hook-profile.js';
+export { IYZICO_HOOK_PROFILE } from './iyzico/descriptor.js';
+export { SIMULATOR_HOOK_PROFILE } from './simulator/descriptor.js';
 
 /** The largest notification body of any profile (docs/tahsilat.md "Bildirimler"). */
 export const HOOK_BODY_LIMIT = 64 * 1024;
@@ -28,18 +17,16 @@ const HEADER_VALUE_LIMIT = 256;
 const ENVELOPE_FORMAT = 0x01;
 
 /**
- * The profile of each provider that has an adapter (decision 59: a provider without one does not
- * exist for the system; its accounts' endpoint answers 404, like an unknown account). IYZICO and
- * PAYTR get theirs with their adapters in G4. The simulator's notification is a few hundred bytes.
+ * The profile of each provider that has one, from the providers' descriptors (decision 59: a
+ * provider without a descriptor does not exist for the system; its accounts' endpoint answers
+ * 404, like an unknown account).
  */
-export const SIMULATOR_HOOK_PROFILE: HookProfile = Object.freeze({
-  headers: Object.freeze(['x-sim-signature']),
-  reply: Object.freeze({ status: 200, contentType: 'text/plain; charset=utf-8', body: 'OK' }),
-  bodyLimit: 2 * 1024,
-});
-
 export const HOOK_PROFILES: Readonly<Partial<Record<PaymentProvider, HookProfile>>> = Object.freeze(
-  { SIMULATOR: SIMULATOR_HOOK_PROFILE },
+  Object.fromEntries(
+    PROVIDER_DESCRIPTORS.flatMap((descriptor) =>
+      descriptor.hookProfile ? [[descriptor.provider, descriptor.hookProfile]] : [],
+    ),
+  ),
 );
 
 export function hookProfile(provider: string): HookProfile | undefined {

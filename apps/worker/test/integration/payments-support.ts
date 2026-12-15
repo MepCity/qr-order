@@ -236,7 +236,7 @@ export async function setAccount(
       publicKey.version,
       credentialFingerprint(tenantId, 'SIMULATOR', 'TEST', credential),
       credentialVersion,
-      requiredBuyerFields('SIMULATOR', credential) ?? [],
+      requiredBuyerFields('SIMULATOR', credential, 'TEST') ?? [],
     ],
   );
   return account.id;
